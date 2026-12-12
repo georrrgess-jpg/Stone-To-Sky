@@ -1,0 +1,33 @@
+{
+  "name": "stone-to-sky",
+  "version": "1.0.0",
+  "description": "Stone to Sky — landscape mobile tower defense across eight eras of one river valley",
+  "scripts": {
+    "dev": "node build.mjs --watch --serve",
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node tools/run.mjs tools/tests.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/georrrgess-jpg/Stone-To-Sky.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/georrrgess-jpg/Stone-To-Sky/issues"
+  },
+  "homepage": "https://github.com/georrrgess-jpg/Stone-To-Sky#readme",
+  "devDependencies": {
+    "@fontsource/lilita-one": "^5.3.1",
+    "@fontsource/lora": "^5.3.1",
+    "@fontsource/nunito": "^5.3.1",
+    "@fontsource/passion-one": "^5.3.1",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "type": "module"
+}

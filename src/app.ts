@@ -1,0 +1,157 @@
+// App shell: owns the save, the canvas world, the frame loop and screen switching.
+import type { EraId } from './types';
+import { audio, SfxName, SfxOpts } from './audio';
+import { ERA_COLOR, FINISH_COLOR, MAP_ERA } from './data/eras';
+import { MAPS, fullRiverCamp, BuiltMap, validateMaps } from './data/maps';
+import { Save, cleared, equippedIn, loadSave, persist, interruptedReveal } from './meta/save';
+import { World } from './render/world';
+import { Battle, BattleConfig, DT, SimEvent, State } from './sim/battle';
+import { h } from './ui/dom';
+import { t } from './strings';
+import type { BattleScreen } from './ui/battle';
+
+export interface SavedBattle { cfg: BattleConfig; st: State; snapshot: string | null; mid: string | null }
+export interface Screen { el: HTMLElement; frame?(now: number, dt: number): void; resize?(): void; destroy?(): void }
+
+const SHOT_SFX: Record<string, SfxName> = { stone: 'shot_sling', arrow: 'shot_arrow', javelin: 'shot_arrow', musket: 'shot_gun', ball: 'shot_cannon', shell: 'shot_cannon', net: 'shot_net', rock: 'drop', pot: 'shot_pot', boulder: 'drop', press: 'shot_steam', pulse: 'shot_pulse', signal: 'bell', bolt: 'shot_bolt', railshot: 'shot_rail' };
+
+export class App {
+  save: Save;
+  world: World;
+  ui: HTMLElement;
+  screen: Screen | null = null;
+  battle: BattleScreen | null = null;
+  problems: string[];
+  private last = 0;
+  private sfxAt: Record<string, number> = {};
+  private toastEl: HTMLElement | null = null;
+  makers!: { home: (app: App, open?: string) => Screen; battle: (app: App, b: Battle) => BattleScreen };
+
+  constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
+    this.save = loadSave();
+    this.world = new World(canvas);
+    this.ui = ui;
+    this.problems = validateMaps();
+    this.applySettings();
+    const wake = () => { audio.init(); };
+    window.addEventListener('pointerdown', wake, { passive: true });
+    window.addEventListener('keydown', wake);
+    window.addEventListener('resize', () => this.resize());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { this.stash(); audio.suspend(); if (this.battle) this.battle.pause(true); } else audio.resume();
+    });
+    window.addEventListener('pagehide', () => this.stash());
+  }
+  start() {
+    this.resize();
+    // a chest reveal cut short by closing the game picks up where it stopped
+    this.home(interruptedReveal(this.save) ? 'chests' : undefined);
+    requestAnimationFrame((ts) => this.frame(ts));
+  }
+  applySettings() {
+    const s = this.save.settings;
+    audio.setVolumes(s.music, s.sfx); audio.setMuted(s.mute);
+    document.documentElement.classList.toggle('reduced', s.reduced);
+  }
+  persist() { persist(this.save); }
+  sfx(name: SfxName, opts?: SfxOpts) {
+    const now = performance.now();
+    if (now - (this.sfxAt[name] || 0) < 55) return;
+    this.sfxAt[name] = now;
+    audio.sfx(name, opts);
+  }
+  buzz(ms = 12) { if (this.save.settings.haptics && navigator.vibrate) { try { navigator.vibrate(ms); } catch { /* not supported */ } } }
+  toast(text: string) {
+    if (this.toastEl) this.toastEl.remove();
+    const el = (this.toastEl = h('div', { class: 'toast', role: 'status' }, text));
+    this.ui.appendChild(el);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 2200);
+  }
+  trim(era: EraId): string { return FINISH_COLOR[equippedIn(this.save, era, 'trim')] || ERA_COLOR[era].trim; }
+  crew(era: EraId): string { return FINISH_COLOR[equippedIn(this.save, era, 'crew')] || ERA_COLOR[era].crew; }
+
+  // ── screens ────────────────────────────────────────────────────────────────
+  private show(s: Screen) {
+    if (this.screen) { if (this.screen.destroy) this.screen.destroy(); this.screen.el.remove(); }
+    this.screen = s;
+    this.ui.appendChild(s.el);
+    this.resize();
+  }
+  home(open?: string) {
+    this.battle = null;
+    this.show(this.makers.home(this, open));
+    audio.playMusic('menu');
+  }
+  /** The map definition a config plays on (River Camp is full length after its first win). */
+  mapFor(cfg: BattleConfig): BuiltMap {
+    if (cfg.mapId === 'river_camp' && (cfg.mode === 'run' || (cfg.mode === 'replay' && cleared(this.save, 'river_camp')))) return fullRiverCamp();
+    return MAPS[cfg.mapId];
+  }
+  startBattle(cfg: BattleConfig, saved?: SavedBattle) {
+    const map = this.mapFor(cfg);
+    const b = new Battle(map, cfg, saved ? saved.st : undefined);
+    if (saved) { b.snapshot = saved.snapshot; b.midSnapshot = saved.mid; }
+    const s = this.makers.battle(this, b);
+    this.battle = s;
+    this.show(s);
+    audio.playMusic(MAP_ERA[cfg.mapId]);
+  }
+  /** Keep an interrupted match so Resume can pick it up (previews are never saved). */
+  stash() {
+    const b = this.battle;
+    if (b && b.b.st.cfg.mode !== 'preview' && (b.b.st.phase === 'plan' || b.b.st.phase === 'wave')) {
+      this.save.battle = { cfg: b.b.st.cfg, st: b.b.st, snapshot: b.b.snapshot, mid: b.b.midSnapshot } as SavedBattle;
+    }
+    this.persist();
+  }
+  resumeBattle(): boolean {
+    const sb = this.save.battle as SavedBattle | null;
+    if (!sb || !sb.st || !MAPS[sb.cfg.mapId] || sb.st.v !== 1) { this.save.battle = null; return false; }
+    this.startBattle(sb.cfg, JSON.parse(JSON.stringify(sb)));
+    return true;
+  }
+
+  resize() {
+    this.world.resize();
+    if (this.screen && this.screen.resize) this.screen.resize();
+  }
+  private frame(ts: number) {
+    const now = ts / 1000;
+    const dt = Math.min(0.1, this.last ? now - this.last : 0.016);
+    this.last = now;
+    if (this.world.resize() && this.screen && this.screen.resize) this.screen.resize();
+    if (this.screen && this.screen.frame) this.screen.frame(now, dt);
+    requestAnimationFrame((x) => this.frame(x));
+  }
+  /** Turn simulation events into sound and effects. */
+  simEvents(events: SimEvent[], now: number, quiet = false) {
+    for (const e of events) {
+      this.world.event(e, now);
+      if (quiet) continue;
+      const pan = e.x !== undefined ? Math.max(-0.8, Math.min(0.8, ((e.x - this.world.vx) / (this.world.w / this.world.scale)) * 2 - 1)) : 0;
+      switch (e.type) {
+        case 'shot': case 'line': if (SHOT_SFX[e.s || '']) this.sfx(SHOT_SFX[e.s!], { pan, vol: 0.7 }); break;
+        case 'hit': this.sfx('hit_soft', { pan, vol: 0.5 }); break;
+        case 'burst': this.sfx(e.s === 'pot' ? 'burn' : 'hit_hard', { pan, vol: 0.7 }); break;
+        case 'kill': this.sfx('pop', { pan, vol: 0.5 }); break;
+        case 'leak': this.sfx('leak'); this.sfx('gate_hit'); this.buzz(40); break;
+        case 'place': this.sfx('place', { material: e.s as SfxOpts['material'] }); break;
+        case 'upgrade': this.sfx('upgrade'); break;
+        case 'final': this.sfx('final'); break;
+        case 'sell': this.sfx('sell'); break;
+        case 'undo': this.sfx('undo'); break;
+        case 'link': this.sfx('link'); break;
+        case 'block': this.sfx('block', { pan, vol: 0.6 }); break;
+        case 'stun': case 'snare': this.sfx('stun', { pan, vol: 0.5 }); break;
+        case 'boss_call': case 'boss_split': this.sfx('horn'); break;
+        case 'tide': case 'detour': this.sfx('bell', { vol: 0.6 }); break;
+        case 'project': this.sfx('project'); break;
+        case 'wave_start': this.sfx('wave_start'); break;
+        case 'wave_clear': this.sfx('wave_clear'); break;
+        case 'boost': case 'runner': this.sfx('coin', { pan, vol: 0.4 }); break;
+      }
+    }
+  }
+  text = t;
+}
+export { DT };
