@@ -6,7 +6,7 @@ import { extname, join, normalize } from 'node:path';
 
 const args = new Set(process.argv.slice(2));
 const dev = args.has('--watch') || args.has('--serve');
-const out = 'dist';
+const out = process.env.OUT || 'dist';
 
 function copyStatic() {
   mkdirSync(out, { recursive: true });
