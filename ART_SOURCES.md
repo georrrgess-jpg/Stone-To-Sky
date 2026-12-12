@@ -212,3 +212,26 @@ Shared opening (the last two sheets say "each on a tiny round base of grass or p
 - `src/gen/masks.ts` — per-era 200 × 113 water bitmasks
 
 Not generated with Higgsfield: enemies, effects, UI icons, chests, audio (made in code).
+
+## Second batch: three new eras (Norse Age, Renaissance, Jazz Age)
+
+Same model and settings (nano_banana_3, 16:9, 2k, PNG; sheets with a transparent background). Backgrounds are edits of BG_MIDDLE using the Stone Age v2 wording ("repaint ONLY the man-made things in place"); tower and collectible sheets use SHEET_MIDDLE as the style and grid reference. All 8 images were usable on the first try: 8 × 0.75 = **6 credits**, no retries.
+
+| # | Output file | Kind | Job id | References |
+|---|---|---|---|---|
+| 22 | assets/bg/norse.webp | background | 29aad4c8-16bb-4ec7-970a-581f28c96d39 | BG_MIDDLE |
+| 23 | assets/bg/renaissance.webp | background | 433a493c-ad7a-4fb0-b389-d601af52efe2 | BG_MIDDLE |
+| 24 | assets/bg/jazz.webp | background | 3da9ca75-4098-4525-821c-783b90f80523 | BG_MIDDLE |
+| 25 | assets/towers/norse.webp | tower sheet | 30a71099-b73e-48a9-8451-522ab84faa67 | SHEET_MIDDLE |
+| 26 | assets/towers/renaissance.webp | tower sheet | 21acb646-e405-4601-a3d6-18c10c03b8d0 | SHEET_MIDDLE |
+| 27 | assets/towers/jazz.webp | tower sheet | 3207777e-8ce8-4ebc-833b-639fea014fb2 | SHEET_MIDDLE |
+| 28 | assets/items/norse_renaissance.webp | cosmetic sheet (6 × 4) | 913ef8a1-19a4-4d06-88e6-6674af22cda8 | SHEET_MIDDLE |
+| 29 | assets/items/jazz.webp | cosmetic sheet (6 × 2) | f4155ef0-e512-4e4f-9019-4439b007805a | SHEET_MIDDLE |
+
+Water mask IoU against the Middle Ages valley: norse 0.927, renaissance 0.952, jazz 0.933. Every sheet sliced into its full set (15 tower sprites each, 24 + 12 cosmetics).
+
+Contents in brief:
+- **norse**: axe thrower platform, turf-roofed shield ring, longship jetty, fire beacon, longhouse; finals Twin Axes / Bearded Axe, More Shields / Iron Rims, Swift Oars / Big Longship, Big Blaze / Twin Beacons; dragon-post stockade gate; Dragon Hall. Valley: turf longhouses, stave church, boat shed with two longships, plank bridge, barley field.
+- **renaissance**: crossbow loggia, pike square, sun mirror, fireworks cart, printing house; finals Arbalest Pair / Great Arbalest, More Pikes / Long Pikes, Wide Mirror / Twin Mirrors, Grand Finale / Big Bloom; marble gate; Great Dome. Valley: stucco hill city with a cathedral dome, inventor's water-wheel workshop, arched bridge with shops, formal garden and vineyard.
+- **jazz**: biplane hangar, klaxon tower, fire engine, airship mooring mast, art deco garage; finals Two Planes / Fast Climb, Wide Horn / Twin Horns, Big Tank / Two Hoses, Bigger Blimp / Two Blimps; sunburst gate; Grand Theatre. Valley: cream art deco town, airship on a mast, boathouse, steel arch bridge with a streetcar, bandstand park and victory garden.
+- Collectibles as listed in `src/data` (12 per era, the last of each is the era's legendary).
