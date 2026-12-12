@@ -187,3 +187,7 @@ h1, h2, h3, p { margin: 0; }
 .page { background: linear-gradient(180deg, var(--paper), var(--paper-2)); }
 .rewards > .sheet-title, .rewards > .proj-row { grid-column: 1 / -1; }
 .proj-row { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+/* Tall windows: keep a 4:3 stage centred instead of cropping the valley. */
+@media (max-aspect-ratio: 4/3) { #app { inset: auto 0; top: 50%; height: 75vw; transform: translateY(-50%); } }
+#rotate { position: fixed; }
+@media (max-aspect-ratio: 4/3) { :root { --u: clamp(5px, 1.04vw, 10px); } }

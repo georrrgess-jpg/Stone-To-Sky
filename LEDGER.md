@@ -1,0 +1,51 @@
+# Stone to Sky · progress ledger
+
+## Completed
+
+- Project: TypeScript + esbuild, one `dist/game.js`, local fonts and art, `npm run dev` / `build` / `typecheck` / `test`.
+- Data: 8 eras, 40 maps (road sets, build spots, wave scripts, star challenges, rules), 32 towers, 64 final
+  upgrades, 8 support buildings, 78 project options, 96 collection items, 32 tower tests, 12 weekly challenges.
+  All text in `src/strings.ts` by stable ID. Definitions are validated when the game loads.
+- Simulation: fixed 30 Hz, seeded, plain-JSON state; planning and wave phases; First / Strongest / Crowd;
+  one upgrade then two finals; free first switch then 25%; sell 75% (full in the same break); undo; projects with
+  preview and undo; retry wave; restart from the project; mid-wave save and resume; 1× and 2×.
+- Progression: River Camp lesson → Thorns + first chest; arrival → two districts → next → finale; tower unlock
+  rules; three stars per map; era badge and landmark finish; crew banners; tower mastery.
+- River Chests: 12 sources per era, cap of 12, tier weights 55/30/12/3 over unowned tiers, Your Pick on the sixth
+  opening, no duplicates, debit and item saved together before the reveal, interrupted reveal resumes at
+  start-up, live odds, pin, defer, open-all summary, replay track after the finale.
+- Challenges: tower tests, three-map runs with boosts and records, weekly challenge with a stamp book and
+  town decorations.
+- Screens: valley home with growing town and displayed finds, map briefing, battle HUD, tower panel, project
+  sheet, pause, win and loss sheets, Towers, Chests (with timed reveal and skip), Challenges, Settings, Timeline.
+  Two layouts each for navigation and battle controls were sketched; the choice is recorded in the README.
+- Art: eight valley backgrounds, eight tower sheets and four collection sheets generated with Higgsfield from the
+  concept art and processed locally; sources in `ART_SOURCES.md`. Enemies, villagers and effects drawn in code.
+- Audio: procedural music per era and sound effects, started only after a tap.
+- Save: version 3 with migration from v1 and v2, damaged-field recovery, in-memory fallback when storage is blocked.
+
+## Tested
+
+- `npm run typecheck`: clean.
+- `npm test`: 40 tests, all passing (rules, arithmetic, determinism, routes, every map / test / weekly by bot,
+  chest sequences, collection attainability, save migration, runs, banners).
+- Balance tool: every map is won by the test bot with the arrival roster and with either project; every weekly and
+  30 of 32 tower tests are won with either final upgrade (Gatehouse and Signal Box only with their first one).
+  These are simulated runs.
+- Browser checks with real touch input at 667×375 and 844×390, and mouse input at 1024×768, 700×900 and 1280×720:
+  lesson, drag and tap placement, project preview / choice / undo, upgrade and switch arithmetic, undo chain,
+  sell refunds, pause, loss and retry, reload and resume, chest reveal with reload mid-way, Your Pick, odds,
+  open-all, tower preview, tower test, three-map run, each era's home and finale, all menu screens,
+  reduced motion and high-contrast roads. No console errors in any run.
+- Gameplay review and visual review were done as separate passes over those runs and their screenshots; fixes
+  made from them are in the git history (drag gesture, lesson difficulty, results sheet, card rail on short
+  screens, enemy size and colour on phones, page inset, chest badge, weekly feature, tall-window stage).
+
+## Pending / not done
+
+- Human playtesting of balance, star challenges and pacing across all 40 maps.
+- Checks on physical phones, Safari and assistive technology (the published artifact was opened once in the
+  artifact viewer: it loads with no errors).
+- Painted enemy and villager sprites; tower animation frames; recorded music.
+- A portrait layout (narrow portrait screens are asked to rotate).
+- Online weekly rotation or shared records (the weekly list is local and follows the device calendar).

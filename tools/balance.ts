@@ -15,9 +15,13 @@ if (problems.length) { console.log('VALIDATION', problems); }
 const out: Record<string, number> = {};
 const report: string[] = [];
 
-function search(label: string, run: (mul: number) => { won: boolean; health: number; healthMax: number }[], target: number, lo = 0.12, hi = 4): number {
-  const ok = (mul: number) => run(mul).some((r) => r.won && r.health >= Math.ceil(r.healthMax * target));
-  if (!ok(lo)) { report.push(`${label}: NOT WINNABLE even at ${lo}`); return lo; }
+function search(label: string, run: (mul: number) => { won: boolean; health: number; healthMax: number }[], target: number, lo0 = 0.12, hi0 = 4): number {
+  // the best choice must finish comfortably, and every choice (either project, either final upgrade) must still win
+  const strict = (mul: number) => { const rs = run(mul); return rs.some((r) => r.won && r.health >= Math.ceil(r.healthMax * target)) && rs.every((r) => r.won && r.health >= Math.ceil(r.healthMax * 0.3)); };
+  const lenient = (mul: number) => run(mul).some((r) => r.won && r.health >= Math.ceil(r.healthMax * target));
+  let ok = strict;
+  if (!ok(lo0)) { ok = lenient; if (!ok(lo0)) { report.push(`${label}: NOT WINNABLE even at ${lo0}`); return lo0; } report.push(`${label}: winnable with one of its two choices only`); }
+  let lo = lo0, hi = hi0;
   for (let i = 0; i < 8; i++) { const mid = (lo + hi) / 2; if (ok(mid)) lo = mid; else hi = mid; }
   return Math.round(lo * 0.9 * 100) / 100; // leave a margin below the bot's limit
 }
