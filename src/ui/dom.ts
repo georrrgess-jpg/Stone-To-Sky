@@ -49,6 +49,19 @@ const ICONS: Record<string, string> = {
   retry: P('M5 12a7 7 0 107-7H8M8 5l3-3M8 5l3 3', 'fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"'),
   timeline: P('M3 12h18M6 12V8M12 12V6M18 12V8', 'stroke="currentColor" stroke-width="2.6" stroke-linecap="round"') + '<circle cx="6" cy="6" r="2" fill="currentColor"/><circle cx="12" cy="4" r="2" fill="currentColor"/><circle cx="18" cy="6" r="2" fill="currentColor"/>',
   eye: P('M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z', 'fill="none" stroke="currentColor" stroke-width="2.2"') + '<circle cx="12" cy="12" r="3" fill="currentColor"/>',
+  // badges, speed, meter and target priority
+  shield: P('M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z', 'fill="#7d8ea3" stroke="#3a2a40" stroke-width="1.6" stroke-linejoin="round"') + P('M12 5.2v14', 'stroke="#c9d4e0" stroke-width="2" opacity=".8"'),
+  bolt: P('M13.5 2L5 13.5h6L9.5 22 19 9.5h-6.2z', 'fill="#f6b93b" stroke="#3a2a40" stroke-width="1.5" stroke-linejoin="round"'),
+  crown: P('M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z', 'fill="#f6b93b" stroke="#3a2a40" stroke-width="1.6" stroke-linejoin="round"') + '<circle cx="12" cy="14.5" r="1.8" fill="#d8432e"/>',
+  boat: P('M2.5 14h19l-3 6h-13z', 'fill="#8a5a2e" stroke="#3a2a40" stroke-width="1.5" stroke-linejoin="round"') + P('M12 3v11M12 4l6 8h-6z', 'fill="#fbf3df" stroke="#3a2a40" stroke-width="1.4" stroke-linejoin="round"'),
+  speed: P('M3 6l8 6-8 6zM12 6l8 6-8 6z', 'fill="currentColor"'),
+  bars: P('M4 20V12M10 20V5M16 20v-9M22 20H2', 'stroke="currentColor" stroke-width="3" stroke-linecap="round"'),
+  first: P('M4 12h11M11 6l6 6-6 6', 'fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"') + P('M20 4v16', 'stroke="currentColor" stroke-width="2.6" stroke-linecap="round"'),
+  strong: P('M3 10h3v4H3zM18 10h3v4h-3zM6 7.5h3v9H6zM15 7.5h3v9h-3zM9 11h6v2H9z', 'fill="currentColor"'),
+  crowd: '<circle cx="12" cy="7" r="3.2" fill="currentColor"/><circle cx="6" cy="15.5" r="3.2" fill="currentColor"/><circle cx="18" cy="15.5" r="3.2" fill="currentColor"/>',
+  early: P('M3 6l7 6-7 6zM11 6l7 6-7 6z', 'fill="currentColor"') + P('M20.5 5v14', 'stroke="currentColor" stroke-width="2.6" stroke-linecap="round"'),
+  info: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/>' + P('M12 11v6', 'stroke="currentColor" stroke-width="2.6" stroke-linecap="round"') + '<circle cx="12" cy="7.5" r="1.6" fill="currentColor"/>',
+  sun: '<circle cx="12" cy="13" r="4.6" fill="#f6b93b"/>' + P('M12 3.5v2.5M4.5 7l1.8 1.6M19.5 7l-1.8 1.6M2.5 14H5M19 14h2.5', 'stroke="#f6b93b" stroke-width="2.2" stroke-linecap="round"'),
 };
 export function icon(name: string, size = 20): HTMLElement {
   return h('span', { class: 'ic', style: `width:${size}px;height:${size}px`, html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name] || ''}</svg>` });
@@ -65,6 +78,20 @@ export function roleChip(role: Role, era: EraId, size = 30): HTMLCanvasElement {
   drawFigure(c, role === 'boss' ? 46 : role === 'heavy' ? 26 : 20, role === 'boss' ? 82 : role === 'heavy' ? 54 : 40, { role, era, t: 0.2, id: 1, dir: 1, moving: false });
   return cv;
 }
+/** Small icons for forecast badges (armored, fast, boss, boat), each with its name as a tooltip. */
+export const BADGE_ICON: Record<string, string> = { armored: 'shield', fast: 'bolt', boss: 'crown', boat: 'boat' };
+export function badgeIcons(badges: string[], size = 14, title?: (b: string) => string): HTMLElement {
+  return h('span', { class: 'badges' }, badges.map((b) => { const i = icon(BADGE_ICON[b] || 'info', size); i.classList.add('bdg', 'bdg-' + b); if (title) i.title = title(b); return i; }));
+}
+/** Replace an element's text only when it changed (avoids layout work in per-frame patches). */
+export function setText(el: Element, text: string) { if (el.textContent !== text) el.textContent = text; }
 export function stars(have: boolean[], size = 16): HTMLElement {
   return h('span', { class: 'stars' }, have.map((on) => { const s = icon('star', size); s.classList.add(on ? 'on' : 'off'); return s; }));
+}
+/** Keep the chosen tab in view in a scrolling tab strip (era tabs on a narrow phone). */
+export function showOnTab(root: HTMLElement) {
+  for (const tab of root.querySelectorAll<HTMLElement>('.tabs .tab.on')) {
+    const strip = tab.parentElement!, tr = tab.getBoundingClientRect(), sr = strip.getBoundingClientRect();
+    if (tr.left < sr.left || tr.right > sr.right) strip.scrollLeft += tr.left - sr.left - (sr.width - tr.width) / 2;
+  }
 }

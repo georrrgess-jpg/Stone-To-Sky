@@ -2,7 +2,7 @@
 import type { EraId } from './types';
 import { audio, SfxName, SfxOpts } from './audio';
 import { ERA_COLOR, FINISH_COLOR, MAP_ERA } from './data/eras';
-import { MAPS, fullRiverCamp, BuiltMap, validateMaps } from './data/maps';
+import { MAPS, fullRiverCamp, BuiltMap, savedSitesFit, validateMaps } from './data/maps';
 import { Save, cleared, equippedIn, loadSave, persist, interruptedReveal } from './meta/save';
 import { World } from './render/world';
 import { Battle, BattleConfig, DT, SimEvent, State } from './sim/battle';
@@ -22,6 +22,9 @@ export class App {
   screen: Screen | null = null;
   battle: BattleScreen | null = null;
   problems: string[];
+  /** True while automated browser checks drive the game: the opening plays instantly and one-time tips stay off.
+   *  Add ?real to the address to get the player experience under automation. */
+  auto: boolean;
   private last = 0;
   private sfxAt: Record<string, number> = {};
   private toastEl: HTMLElement | null = null;
@@ -32,6 +35,7 @@ export class App {
     this.world = new World(canvas);
     this.ui = ui;
     this.problems = validateMaps();
+    this.auto = !!(navigator as Navigator & { webdriver?: boolean }).webdriver && !/[?&]real\b/.test(location.search);
     this.applySettings();
     const wake = () => { audio.init(); };
     window.addEventListener('pointerdown', wake, { passive: true });
@@ -61,10 +65,20 @@ export class App {
     audio.sfx(name, opts);
   }
   buzz(ms = 12) { if (this.save.settings.haptics && navigator.vibrate) { try { navigator.vibrate(ms); } catch { /* not supported */ } } }
+  /** A short message at the top centre, placed under the top controls and any hint so it never covers a button. */
+  /** Drop the current toast at once (a tower panel opening under it, for example). */
+  clearToast() { if (this.toastEl) { this.toastEl.remove(); this.toastEl = null; } }
   toast(text: string) {
     if (this.toastEl) this.toastEl.remove();
     const el = (this.toastEl = h('div', { class: 'toast', role: 'status' }, text));
     this.ui.appendChild(el);
+    const box = this.ui.getBoundingClientRect();
+    let top = 0;
+    this.ui.querySelectorAll('.hud-tl, .hud-tr, .hint:not(.hidden)').forEach((n) => {
+      const r = n.getBoundingClientRect();
+      if (r.height && r.top - box.top < box.height * 0.4) top = Math.max(top, r.bottom - box.top);
+    });
+    el.style.top = Math.round(top + 8) + 'px';
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 2200);
   }
   trim(era: EraId): string { return FINISH_COLOR[equippedIn(this.save, era, 'trim')] || ERA_COLOR[era].trim; }
@@ -100,13 +114,15 @@ export class App {
   stash() {
     const b = this.battle;
     if (b && b.b.st.cfg.mode !== 'preview' && (b.b.st.phase === 'plan' || b.b.st.phase === 'wave')) {
-      this.save.battle = { cfg: b.b.st.cfg, st: b.b.st, snapshot: b.b.snapshot, mid: b.b.midSnapshot } as SavedBattle;
+      // a copy, so later saves never write a battle that has since ended
+      this.save.battle = JSON.parse(JSON.stringify({ cfg: b.b.st.cfg, st: b.b.st, snapshot: b.b.snapshot, mid: b.b.midSnapshot })) as SavedBattle;
     }
     this.persist();
   }
   resumeBattle(): boolean {
     const sb = this.save.battle as SavedBattle | null;
-    if (!sb || !sb.st || !MAPS[sb.cfg.mapId] || sb.st.v !== 1) { this.save.battle = null; return false; }
+    // v1 and v2 battles load (normalizeState fills new fields); a save whose build spots no longer match the map is dropped
+    if (!sb || !sb.st || !sb.cfg || !MAPS[sb.cfg.mapId] || (sb.st.v !== 1 && sb.st.v !== 2) || !savedSitesFit(this.mapFor(sb.cfg), sb.st)) { this.save.battle = null; this.persist(); return false; }
     this.startBattle(sb.cfg, JSON.parse(JSON.stringify(sb)));
     return true;
   }
@@ -149,6 +165,8 @@ export class App {
         case 'wave_start': this.sfx('wave_start'); break;
         case 'wave_clear': this.sfx('wave_clear'); break;
         case 'boost': case 'runner': this.sfx('coin', { pan, vol: 0.4 }); break;
+        case 'early': this.sfx('coin'); break;
+        case 'newRole': this.sfx('bell', { vol: 0.45 }); break;
       }
     }
   }

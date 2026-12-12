@@ -12,15 +12,18 @@ import {
 import { bgPath, spriteEl, spriteRect, image } from '../render/assets';
 import { ERA_LANDMARK, ERA_NAME, finalLine, finalName, itemName, itemPlace, mapName, t, towerLine, towerName } from '../strings';
 import { TIER_COLOR, chestSVG, playReveal, tierSymbol } from './chestart';
-import { btn, clear, h, icon } from './dom';
+import { btn, clear, h, icon, showOnTab } from './dom';
 import type { HomeScreen } from './home';
 
 function page(home: HomeScreen, title: string, cls: string, head: (Node | null)[], body: Node[]): HTMLElement {
+  // re-rendering the same page (a tab tap) must not replay the page's slide-in
+  const same = cls.split(' ')[0], again = !!home.host.querySelector(':scope > .page.' + same + ':not(.out)');
   clear(home.host);
-  const el = h('div', { class: 'page ' + cls },
+  const el = h('div', { class: 'page ' + cls + (again ? ' again' : '') },
     h('div', { class: 'page-head' }, btn(null, 'round small', () => home.close(), 'back', { 'aria-label': t('back') }), h('h2', null, title), ...head),
     h('div', { class: 'page-body' }, ...body));
   home.host.append(el);
+  showOnTab(el);
   return el;
 }
 function eraTabs(s: Save, cur: EraId, pick: (e: EraId) => void, note?: (e: EraId) => string): HTMLElement {
@@ -227,9 +230,10 @@ export function openSettings(home: HomeScreen) {
   const ask = () => { clear(erase); erase.append(h('span', null, t('set.resetAsk')), h('div', { class: 'row' }, btn(t('set.resetYes'), 'ghost danger', () => { eraseSave(); app.save = newSave(); app.applySettings(); home.app.home(); }), btn(t('back'), 'ghost', idle))); };
   const idle = () => { clear(erase); erase.append(h('span', null, t('set.reset')), btn(t('set.reset'), 'ghost danger', ask)); };
   idle();
+  const tips = h('div', { class: 'srow' }, h('span', null, t('tip.reset')), btn(t('tip.reset'), 'ghost', () => { for (const k of Object.keys(app.save.seen)) if (k.startsWith('tip:')) delete app.save.seen[k]; app.persist(); app.toast(t('tip.resetDone')); }, 'info'));
   page(home, t('set.title'), 'settings', [], [h('div', { class: 'list narrow' },
     slider(t('set.musicVol'), 'music', 'set-music'), slider(t('set.soundVol'), 'sfx', 'set-sfx'), toggle(t('set.sound'), 'mute', true), toggle(t('set.haptics'), 'haptics'),
-    toggle(t('set.reduced'), 'reduced'), toggle(t('set.contrast'), 'contrast'), toggle(t('set.speed'), 'fast'), erase, h('p', { class: 'muted' }, t('set.credits')), h('p', { class: 'muted' }, t('line.speedKept')))]);
+    toggle(t('set.reduced'), 'reduced'), toggle(t('set.contrast'), 'contrast'), toggle(t('set.speed'), 'fast'), tips, erase, h('p', { class: 'muted' }, t('set.credits')), h('p', { class: 'muted' }, t('line.speedKept')))]);
 }
 
 // ── Timeline ─────────────────────────────────────────────────────────────────

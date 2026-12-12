@@ -1,36 +1,47 @@
-// Entry point: load local art, then hand over to the app.
+// Entry point: play the opening while the local art loads, then hand over to the app.
 import { App } from './app';
 import { allAssetPaths, bgPath, whenLoaded } from './render/assets';
 import { makeBattle } from './ui/battle';
 import { makeHome } from './ui/home';
-import { h } from './ui/dom';
-import { t } from './strings';
+import { startIntro } from './ui/intro';
 import { botPlan } from './sim/bot';
 import * as meta from './meta/save';
 import { ERAS } from './data/eras';
+import { ERA_ORDER } from './types';
 
 declare const __DEV__: boolean;
 
 function boot() {
   const canvas = document.getElementById('world') as HTMLCanvasElement;
   const ui = document.getElementById('ui') as HTMLElement;
-  const bar = h('i');
-  const splash = h('div', { class: 'splash' }, h('h1', null, t('title')), h('p', null, t('loading')), h('div', { class: 'bar' }, bar));
-  ui.appendChild(splash);
   const app = new App(canvas, ui);
   app.makers = { home: makeHome, battle: makeBattle };
   // test hook: lets the automated UI checks hand planning to the test bot
   (window as unknown as { stoneToSky: App }).stoneToSky = app;
   (app as unknown as { dev: unknown }).dev = { botPlan, meta, ERAS };
-  const first = bgPath(app.save.era);
+  const s = app.save;
+  const reduced = s.settings.reduced || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const intro = startIntro(ui, {
+    era: meta.eraOpen(s, s.era) ? s.era : 'stone',
+    reduced,
+    short: !!s.seen.intro,
+    instant: app.auto && !/[?&]intro\b/.test(location.search),
+    onBegin: () => {
+      if (!app.auto) { s.seen.intro = true; app.persist(); }
+      app.start();
+      app.sfx('unlock');
+    },
+  });
+  // the opening shows Stone Age first, then sweeps through every age: load the paintings in that order
+  const first = bgPath(s.era);
+  const order = [bgPath('stone'), first, ...ERA_ORDER.map(bgPath)];
+  const paths = [...new Set([...order, ...allAssetPaths()])];
   const fonts = (document as Document & { fonts?: { ready: Promise<unknown> } }).fonts;
   Promise.all([
-    whenLoaded([first, ...allAssetPaths().filter((p) => p !== first)], (done, total) => { bar.style.width = Math.round((done / total) * 100) + '%'; }),
+    whenLoaded(paths, (done, total) => intro.progress(done, total)),
     Promise.race([fonts ? fonts.ready : Promise.resolve(), new Promise((r) => setTimeout(r, 2500))]),
   ]).then(() => {
-    splash.classList.add('out');
-    setTimeout(() => splash.remove(), 450);
-    app.start();
+    intro.loaded();
     if (app.problems.length && typeof __DEV__ !== 'undefined' && __DEV__) console.warn('Map checks:', app.problems);
   });
 }

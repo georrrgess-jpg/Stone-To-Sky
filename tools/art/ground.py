@@ -1,7 +1,9 @@
 """Builds src/gen/ground.ts: a 200x113 open-meadow bitmask per era background.
 
 Usage: python3 -I tools/art/ground.py <dir with bg webp/png per era> <out.ts> [preview.png]
-A cell is open ground when most of its pixels are bright meadow green or tan path.
+A cell is open ground when nearly all of its pixels are meadow green. Tan is not counted: in these paintings
+tan is rock, cliff, roof, wall and garden path far more often than buildable dirt. Isolated closed cells
+(grass tufts and flowers) are reopened; lines and blobs of closed cells (fences, bushes, rocks) stay closed.
 """
 import base64
 import sys
@@ -19,8 +21,11 @@ def mask_for(path: Path) -> np.ndarray:
     a = np.asarray(im).astype(np.int32)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     meadow = (g > 120) & (b < 125) & (g - b > 55) & (r > 95) & (r < 235) & (g >= r - 25)
-    tan = (r > 170) & (g > 135) & (g < 215) & (b > 70) & (b < 165) & (r - b > 55) & (r >= g)
-    ok = (meadow | tan).reshape(H, 4, W, 4).mean(axis=(1, 3)) > 0.72
+    ok = meadow.reshape(H, 4, W, 4).mean(axis=(1, 3)) > 0.8
+    closed = ~ok
+    pad = np.pad(closed, 1, constant_values=True)
+    near = sum(pad[1 + dy:H + 1 + dy, 1 + dx:W + 1 + dx].astype(np.int32) for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx)
+    ok = ok | (closed & (near == 0))
     return ok
 
 

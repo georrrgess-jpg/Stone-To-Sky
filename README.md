@@ -46,7 +46,9 @@ npm test
   everything bought since the last wave.
 - **Project**: after the midpoint wave the villagers ask what to build. Hold (or hover) a card to preview it on the
   map; you can change your mind until the next wave starts. The River Camp lesson has no project.
-- **Battle**: Start Wave, 1× / 2×, Pause (Retry Wave, Restart Map, Back to Valley). A battle you leave is saved and
+- **Call early**: once a wave has finished arriving, Call Early starts the next one at once for bonus supplies
+  (up to three waves on the road). The bonus is paid immediately and shown on the button.
+- **Battle**: Start Wave, 1× / 2× / 3×, Pause (Retry Wave, Restart Map, Back to Valley). A battle you leave is saved and
   can be resumed. The gate has 20 health: most enemies cost 1, heavies 3, bosses 10.
 - **Keys** (desktop): Space starts a wave or pauses, `F` toggles speed, `1`–`5` pick a card, `U` undo, Esc cancels.
 
@@ -59,6 +61,16 @@ npm test
   finale, 12 weekly challenges with a stamp book.
 - River Chests: 12 per era from 12 sources, no duplicates, opening six is always Your Pick, live odds, pin,
   defer, open-all, a reveal that survives closing the game, and a replay track after the finale.
+- **Valley Builder**: wins, first clears, stars and daily tasks earn Harvest, which builds and upgrades six
+  buildings per era on the home valley. Each gives a small perk (starting supplies, wave supplies, gate health and
+  so on) in that era's story and replay battles only — tests, weeklies and previews are unaffected. A daily Harvest
+  Basket runs on a 7-day streak, and three daily tasks refresh each day.
+- Battle information: Coming Next strip with armored / fast / boss / boat badges, a card the first time a new
+  enemy type appears, a live damage meter (tap a row to select that tower) and per-tower damage on the results.
+- Armor and armor piercing, crowd-control caps (stun immunity, slow floor, push-back limits), and gentler first
+  three waves on every map.
+- An opening sequence: the valley fades in through mist, the eight ages sweep past with a tower from each, and the
+  title builds from stone to sky. Later launches play a short version; reduced motion shows the last frame.
 - Settings: music and sound volume, mute, vibration, reduced motion, high-contrast roads, start at 2×, erase save.
 
 ## How it is built
@@ -100,12 +112,16 @@ flagged as not yet shown, before any animation starts. Tests use fixed seeds; li
 
 ## What was checked
 
-Automated (`npm test`, 40 tests, about 20 seconds): definitions and text coverage, supply arithmetic, identical
+Automated (`npm test`, 65 tests, about 45 seconds): definitions and text coverage, supply arithmetic, identical
 outcomes at 1× and 2×, both district routes and unlock rules, every map winnable with its arrival roster and with
 either project, branch switch costs, sell and undo rules, project timing and undo, retry and loss recovery,
 mid-wave save and resume, gate costs, save migration (v1, v2, damaged data), chest odds and sequences (Your Pick at
 six, twelve unique, the cap, interrupted reveal), all 96 finds attainable, replay track, all tower tests and
-weeklies, runs, and every final upgrade able to earn its banner.
+weeklies, runs, and every final upgrade able to earn its banner. Since the large update it also runs a deep
+probe over all 40 maps with four bot styles (160 battles: no stuck units, no endless waves, no idle towers with a
+target in reach, no unexplained changes to supplies or gate health), a tower × enemy × lane matrix (276 cells), a
+soak test with save-resumes, retries, early calls and sales replayed step by step, identical results at 1×/2×/3×,
+and save migration up to v4.
 
 Through the real interface in headless Chromium (`tools/ui`), with touch at 667×375 and 844×390 and with a mouse at
 1024×768, 700×900 and 1280×720: the full lesson with tap and drag placement, the project choice with preview and
@@ -115,14 +131,21 @@ tower test, a full three-map run, every era's valley and finale, and every menu 
 
 ## Honest gaps
 
-- **Balance is simulated.** Difficulty numbers come from a test bot playing every map, test and weekly headlessly,
-  with a margin on top. No person has played all 40 maps start to finish. Expect some maps to feel too easy or
+- **Balance is simulated.** Difficulty numbers come from test bots (lazy, mixed, strong, rush) playing every map,
+  test and weekly headlessly with three seeded players each, aiming at an era target for gate health left (74% in
+  the Stone Age down to about 57% in the Future), with a margin on top. On five maps with a single damage tower
+  (mill_creek, west_bank, port_office, rail_pass, roof_garden) a lazy player still wins most runs, and building the
+  dearest tower first is a strong opening on most maps. No person has played all 40 maps start to finish. Expect some maps to feel too easy or
   too tight for a human; `tools/balance.ts` regenerates the numbers.
 - **Stars are untuned.** The third-star challenges are authored per map but were not played for fairness.
-- **Enemies and villagers are drawn in code** (simple figures per era), not painted sprites; towers, backgrounds
-  and collection items are painted.
-- **Towers do not animate** beyond recoil, flashes and projectiles. Later-era visual rules (tides, platforms,
-  blackout) are shown with simple markers.
+- **Enemies and villagers are drawn in code** (animated figures, boats and boss vehicles per era), not painted
+  sprites; towers, backgrounds and collection items are painted.
+- **Tower animation** is wind-up, muzzle flash, recoil, idle breathing, build drop and sell sink on the painted
+  sprite; there are no separate turret pieces, so aim is shown by facing and the muzzle point.
+- **Only the original eight eras.** More eras need new painted valleys and tower sheets; they are planned once
+  image credits are available.
+- **Phone framing**: at 1024×768 a few wide maps cut the gate edge or the leftmost spot slightly, and at 667×375
+  up to about a tenth of the far road ends can be off-screen.
 - **Audio is synthesised** in the browser; there are no recorded tracks.
 - **Weekly challenge** follows the device calendar and a fixed list of 12; there is no server.
 - **Narrow portrait phones** get a "turn your phone" prompt instead of a portrait layout.

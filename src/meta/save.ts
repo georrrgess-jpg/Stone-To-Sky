@@ -6,8 +6,9 @@ import { ERA_ORDER, TIERS, TIER_WEIGHT } from '../types';
 import { ERAS, ITEM, MAP_ERA, itemsOfEra } from '../data/eras';
 import { MAPS } from '../data/maps';
 import { TOWER } from '../data/towers';
+import { ValleyState, bankHarvest, dayKey, emptyValley, festBonus, normValley, track } from './valley';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const SAVE_KEY = 'stone-to-sky.save';
 export const CHEST_CAP = 12;
 
@@ -35,6 +36,7 @@ export interface Save {
   goal: string;
   era: EraId;
   settings: Settings;
+  valley: ValleyState;                  // Valley Builder: Harvest, plots, daily basket and tasks (meta/valley.ts)
   battle: unknown | null;               // { st, snapshot, mid } of an interrupted match
 }
 
@@ -63,6 +65,7 @@ export function newSave(): Save {
     v: SAVE_VERSION, created: Date.now(), maps: {}, towers: ['sling', 'lookout'], proofs: {}, tests: {}, payouts: {}, chests, equipped: {},
     runs: {}, run: null, weekly: { stamps: [], best: {} }, landmark: {}, seen: {}, goal: '', era: 'stone',
     settings: { music: 0.6, sfx: 0.8, mute: false, reduced: false, contrast: false, fast: false, haptics: true, pauseInspect: false },
+    valley: emptyValley(),
     battle: null,
   };
 }
@@ -96,8 +99,11 @@ export function migrate(raw: unknown): Save {
     r.battle = null;
     v = 3;
   }
+  // v3 -> v4: the Valley Builder (Harvest, building plots, daily basket and tasks) starts empty.
+  if (v < 4) { r.valley = r.valley || emptyValley(); v = 4; }
   const s: Save = { ...base, ...r, v: SAVE_VERSION } as Save;
   s.settings = { ...base.settings, ...(r.settings || {}) };
+  s.valley = normValley(r.valley);
   // A damaged field falls back to its default instead of costing the whole save.
   const isObj = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x);
   for (const k of ['maps', 'proofs', 'tests', 'payouts', 'equipped', 'runs', 'landmark', 'seen'] as const) if (!isObj(s[k])) (s as any)[k] = base[k];
@@ -122,11 +128,17 @@ export function migrate(raw: unknown): Save {
     if (c.pending && !c.owned.includes(c.pending.item)) c.pending = null;
   }
   if (!ERA_ORDER.includes(s.era)) s.era = 'stone';
+  if (s.battle && !resumable(s.battle)) s.battle = null;
   grantUnlocks(s);
   return s;
 }
 
 // ── Storage ──────────────────────────────────────────────────────────────────
+/** A saved battle can only be resumed while it is still being played (planning or a wave). */
+export function resumable(battle: unknown): boolean {
+  const st = battle && typeof battle === 'object' ? (battle as { st?: { phase?: unknown } }).st : null;
+  return !!st && typeof st === 'object' && (st.phase === 'plan' || st.phase === 'wave');
+}
 let memory: string | null = null;
 export function loadSave(): Save {
   let text: string | null = null;
@@ -135,6 +147,8 @@ export function loadSave(): Save {
   try { return migrate(JSON.parse(text)); } catch { return newSave(); }
 }
 export function persist(s: Save): boolean {
+  // a won or lost battle is never kept: Resume would open a finished match with no way on
+  if (s.battle && !resumable(s.battle)) s.battle = null;
   const text = JSON.stringify(s);
   memory = text;
   try { localStorage.setItem(SAVE_KEY, text); return true; } catch { return false; }
@@ -256,6 +270,7 @@ export function openChest(s: Save, era: EraId, rnd: () => number, pick?: string,
   c.pending = { n, item, viewed: false };
   c.log.push({ n, item });
   if (c.pin === item) c.pin = '';
+  track(s, dayKey(Date.now()), 'chest', 1); // daily task
   save(s);
   return c.pending;
 }
@@ -298,8 +313,10 @@ export function chestSources(s: Save, era: EraId): { id: string; kind: 'map' | '
 export interface Outcome {
   map: string; mode: 'story' | 'replay' | 'test' | 'run' | 'weekly' | 'preview';
   won: boolean; health: number; healthMax: number; project: number; supplies: number;
-  stats: { leaks: { cost: number }[]; spent: number; sold: number; maxTowers: number; dupKind: boolean; usedSupport: boolean; finals: number; retries: number; proofs: Record<string, number> };
+  stats: { leaks: { cost: number }[]; spent: number; sold: number; maxTowers: number; dupKind: boolean; usedSupport: boolean; finals: number; retries: number; proofs: Record<string, number>; kills?: number; early?: number };
   testTower?: string; challengeId?: string;
+  /** Harvest inputs: a stable id for this battle (a later call for the same battle pays only the difference) and waves cleared */
+  key?: string; wavesDone?: number;
 }
 export function challengeMet(o: Outcome): boolean {
   const m = MAPS[o.map];
@@ -315,6 +332,12 @@ export function challengeMet(o: Outcome): boolean {
     case 'noFinal': return st.finals <= 1;
     case 'fast': return st.retries === 0;
   }
+}
+/** Stars a won battle earns for the Harvest win bonus (story / replay: the map's three stars; challenges count as two). */
+export function starsEarned(o: Outcome): number {
+  if (!o.won) return 0;
+  if (o.mode !== 'story' && o.mode !== 'replay') return 2;
+  return 1 + (o.health >= o.healthMax ? 1 : 0) + (challengeMet(o) ? 1 : 0);
 }
 function bankProofs(s: Save, o: Outcome, out: Reward[]) {
   for (const [fid, n] of Object.entries(o.stats.proofs)) {
@@ -334,6 +357,8 @@ function bankProofs(s: Save, o: Outcome, out: Reward[]) {
  */
 export function applyOutcome(s: Save, o: Outcome, now = Date.now()): Reward[] {
   const out: Reward[] = [];
+  // Harvest is banked for wins and losses alike (run legs in advanceRun); see meta/valley.ts
+  if (o.mode !== 'run') bankHarvest(s, o, starsEarned(o), now);
   if (!o.won || o.mode === 'preview') return out;
   const era = MAP_ERA[o.map];
   const e = ERAS[era];
@@ -383,8 +408,9 @@ export function applyOutcome(s: Save, o: Outcome, now = Date.now()): Reward[] {
     // Full campaign replays after the finale: every third win pays a chest.
     const c = s.chests[era];
     c.replay++;
+    if (festBonus(s, era)) c.replay++; // level-3 shrine: an extra step every second replay win
     out.push({ kind: 'replay', era, n: Math.min(3, c.replay) });
-    if (c.replay >= 3) { c.replay = 0; c.replayPaid++; if (credit(s, era, `replay:${era}:${c.replayPaid}:${now}`)) out.push({ kind: 'chest', era, source: 'replay' }); }
+    if (c.replay >= 3) { c.replay = Math.max(0, c.replay - 3); c.replayPaid++; if (credit(s, era, `replay:${era}:${c.replayPaid}:${now}`)) out.push({ kind: 'chest', era, source: 'replay' }); }
   }
   const starsNow = eraStars(s, era);
   for (const goal of [6, 10, 15]) if (starsBefore < goal && starsNow >= goal) out.push({ kind: 'starGoal', era, n: goal });
@@ -413,6 +439,7 @@ export function boonOffer(run: RunState, rnd: () => number): string[] {
 export function advanceRun(s: Save, o: Outcome, rnd: () => number, now = Date.now()): Reward[] {
   const run = s.run;
   const out: Reward[] = [];
+  if (o.mode === 'run') bankHarvest(s, o, starsEarned(o), now);
   if (!run || !o.won) return out;
   run.health += o.health; run.spent += o.stats.spent; run.retries += o.stats.retries;
   bankProofs(s, o, out);

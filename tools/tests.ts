@@ -6,14 +6,20 @@ import { join } from 'node:path';
 import type { EraId, Role, Tier, WaveDef } from '../src/types';
 import { ERA_ORDER, TIERS, TIER_WEIGHT } from '../src/types';
 import { ENEMY, ERAS, ERA_ECON, ITEM, ITEMS, MAP_ERA, itemsOfEra } from '../src/data/eras';
-import { MAPS, MAP_LIST, fullRiverCamp, grantAfter, validateMaps } from '../src/data/maps';
+import { MAPS, MAP_LIST, fullRiverCamp, grantAfter, savedSitesFit, validateMaps } from '../src/data/maps';
 import type { BuiltMap } from '../src/data/maps';
 import { TOWER, TOWERS, statsOf } from '../src/data/towers';
 import { TESTS, WEEKLIES, testConfig, weeklyConfig, previewConfig } from '../src/data/challenges';
-import { Battle } from '../src/sim/battle';
-import type { BattleConfig, State } from '../src/sim/battle';
-import { botPlan, botPlay } from '../src/sim/bot';
+import { Battle, mitigate, normalizeState, roleArmor, EARLY_AFTER, MAX_OPEN_WAVES } from '../src/sim/battle';
+import type { BattleConfig, Enemy, SimEvent, State } from '../src/sim/battle';
+import { botPlan, botPlay, botBest } from '../src/sim/bot';
+import { makeProbe, probeStep } from '../src/sim/probe';
+import type { BotOptions } from '../src/sim/bot';
+import { deepProbeBattle, towerMatrix, soak, valleyFuzz, watch, watchStep } from './soak';
+import { ARMOR_FLOOR, EARLY_WAVE_HP, PUSH_CAP, PUSH_SHARE, STUCK_LEAK, STUN_IMMUNE, GUARD_SHIELD } from '../src/data/eras';
+import { towerPower } from '../src/data/towers';
 import * as S from '../src/meta/save';
+import * as V from '../src/meta/valley';
 import type { Outcome, Save } from '../src/meta/save';
 import { ALL_UI_IDS, ERA_DECISION, ERA_LANDMARK, ERA_NAME, ITEM_TEXT, MAP_BUILDING, MAP_NAME, PROJECT_TEXT, ROLE_TEXT, TOWER_TEXT, t } from '../src/strings';
 
@@ -320,6 +326,14 @@ test('chapters: the eight-wave River Camp replay is winnable with the four Stone
   eq([m.waves.length, m.lesson, !!m.projects, m.start], [8, false, false, ERA_ECON.stone.start], 'full River Camp shape');
   const r = botPlay(m, { mapId: 'river_camp', mode: 'replay', seed: 7, roster: eraRoster('stone') });
   ok(r.won, 'bot wins full River Camp');
+});
+test('balance: a lazy build (cheapest damage tower only, never upgraded) loses the finales; the mixed plan wins them', () => {
+  // TD brief 7: lazy should lose almost everywhere after the first maps (tools/balance.ts checks every map and seed)
+  const finales = ERA_ORDER.map((e) => ERAS[e].maps[4]);
+  const lazyWins = finales.filter((id) => botPlay(MAPS[id], storyCfg(id), { style: 'lazy', project: 0 }).won);
+  ok(lazyWins.length <= 1, `lazy wins at most one finale (won: ${lazyWins.join(', ') || 'none'})`);
+  const strong = botBest(MAPS.city_gate, storyCfg('city_gate'), { project: 0 }), mixed = botPlay(MAPS.city_gate, storyCfg('city_gate'), { project: 0 });
+  ok(strong.won && strong.health >= mixed.health, 'the strong plan set does at least as well as the mixed plan');
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1056,6 +1070,623 @@ test('banners: each of the 64 final upgrades can prove its effect in a real batt
     }
   }
   eq(missing, [], 'final upgrades whose effect never triggered enough');
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 17. Combat rules and battle flow (TD brief: armor floor, crowd-control caps, early calls, damage meter, probe)
+// ═════════════════════════════════════════════════════════════════════════════
+/** A battle with one hand-made wave list and no towers; `spawnOne` puts an enemy on the first road. */
+function bare(mapId: string, waves?: WaveDef[]): Battle {
+  const m = MAPS[mapId], r = m.routes[0].id;
+  const w = waves || [{ groups: [{ t: 0, role: 'runner', n: 1, gap: 1, route: r }] }, { groups: [{ t: 0, role: 'runner', n: 1, gap: 1, route: r }] }];
+  return new Battle(m, { mapId, mode: 'story', seed: 3, roster: eraRoster(m.era), waves: w, health: 9999, noProject: true, start: 5000 });
+}
+const spawnOne = (b: Battle, role: Role, s = 600, extra: Partial<Enemy> = {}): Enemy => {
+  const e: Enemy = (b as any).spawn({ role, r: 0, hp: 1e6, form: false, w: b.st.wave }, s);
+  Object.assign(e, extra);
+  return e;
+};
+const hurtOf = (b: Battle) => (b as any).hurt.bind(b) as (e: Enemy, hit: number, t: unknown, k?: number, key?: string) => number;
+
+test('combat: armor lets at least 30% through; piercing and shields go through one damage function', () => {
+  eq([mitigate(10, 0), mitigate(10, 5), mitigate(10, 9), mitigate(10, 100), mitigate(10, -3)], [10, 5, 3, 3, 10], 'max(30% of hit, hit - armor)');
+  eq(ARMOR_FLOOR, 0.3, 'floor');
+  ok(roleArmor('heavy') > roleArmor('guard') && roleArmor('guard') > 0 && roleArmor('boss') > 0 && roleArmor('runner') === 0 && roleArmor('scout') === 0, 'guards, heavies and bosses wear armor');
+  for (const mapId of ['reed_creek', 'roof_garden']) {
+    const b = bare(mapId), hurt = hurtOf(b);
+    const heavy = spawnOne(b, 'heavy', 300), runner = spawnOne(b, 'runner', 900);
+    const arm = b.armorOf(heavy);
+    ok(arm === roleArmor('heavy') * b.armorMul && arm > 0, mapId + ' armorOf reads the role and the era scale');
+    near(hurt(heavy, 10, null), mitigate(10, arm), 1e-9, mapId + ' a weak hit on a heavy');
+    near(hurt(heavy, 1000, null), 1000 - arm, 1e-9, mapId + ' a big hit loses only the armor');
+    near(hurt(runner, 10, null), 10, 1e-9, mapId + ' runners have no armor');
+    // per-second sources: armor comes off the per-second amount, then the step share applies
+    near(hurt(heavy, 30, null, 1 / 30), mitigate(30, arm) / 30, 1e-9, mapId + ' damage over time');
+  }
+  // armor piercing: a Rock Drop (ap 2) loses less to a heavy than a Sling of the same hit
+  const b = bare('reed_creek'), hurt = hurtOf(b);
+  const sling = b.place('sling', bestSpot(b, 'sling'))!, rock = b.place('rockdrop', bestSpot(b, 'rockdrop'))!;
+  ok((b.stats(rock).ap || 0) > 0 && !b.stats(sling).ap, 'rock drop pierces, sling does not');
+  const h1 = spawnOne(b, 'heavy', 300), h2 = spawnOne(b, 'heavy', 300);
+  near(hurt(h1, 10, sling), mitigate(10, roleArmor('heavy') * b.armorMul), 1e-9, 'sling vs heavy');
+  near(hurt(h2, 10, rock), mitigate(10, (roleArmor('heavy') - b.stats(rock).ap!) * b.armorMul), 1e-9, 'rock drop vs heavy');
+  // guard aura and formation shields never stack: the stronger one applies once
+  const c = bare('reed_creek'), hc = hurtOf(c);
+  const guard = spawnOne(c, 'guard', 700), shielded = spawnOne(c, 'runner', 705, { form: true });
+  for (let i = 0; i < 4; i++) spawnOne(c, 'runner', 700 + i * 4, { form: true });
+  near(hc(shielded, 10, null), 10 * GUARD_SHIELD, 1e-9, 'guard aura and formation: one shield, not both');
+  near(hc(guard, 100, null), 100 - c.armorOf(guard), 1e-9, 'guards do not shield guards');
+});
+
+test('combat: a stun gives brief immunity, so nothing can be chain-stunned', () => {
+  const b = bare('reed_creek');
+  ok(b.startWave(), 'start'); b.step();
+  const e = b.st.enemies[0], stun = (x: Enemy, s: number) => (b as any).stunE(x, s) as boolean;
+  ok(stun(e, 1), 'first stun lands');
+  ok(!stun(e, 1), 'no second stun while stunned');
+  for (let i = 0; i < 31; i++) b.step();
+  eq(e.stun <= 0, true, 'the stun wore off');
+  ok(!stun(e, 1) && e.stunImm > STUN_IMMUNE - 0.2, 'still immune just after it wore off');
+  for (let i = 0; i < Math.ceil(STUN_IMMUNE * 30) + 1; i++) b.step();
+  ok(stun(e, 1), `stunnable again after ${STUN_IMMUNE} s`);
+  ok(STUN_IMMUNE >= 1.5 && STUN_IMMUNE <= 4, 'immunity in the 1.5-4 s band');
+  // a heavy-stagger Sling on a runner stream: stunned far less than half the time
+  const m = MAPS.reed_creek, r = m.routes[0].id;
+  const c = new Battle(m, { mapId: m.id, mode: 'story', seed: 3, roster: ['sling'], waves: [{ groups: [{ t: 0, role: 'runner', n: 3, gap: 1, route: r }] }, { groups: [{ t: 0, role: 'runner', n: 1, gap: 1, route: r }] }], hpMul: 200, health: 9999, noProject: true, start: 5000 });
+  for (let k = 0; k < 3; k++) { const t = c.place('sling', bestSpot(c, 'sling'))!; c.upgrade(t.id); c.upgrade(t.id, 1); }
+  c.startWave();
+  let stunned = 0, near0 = 0;
+  while (c.st.phase === 'wave') {
+    c.step();
+    for (const x of c.st.enemies) if (c.st.towers.some((t) => Math.hypot(t.x - x.x, t.y - x.y) < c.rangeOf(t))) { near0++; if (x.stun > 0) stunned++; }
+  }
+  ok(near0 > 60 && stunned / near0 < 0.45, `three staggering slings stun a runner ${(100 * stunned / Math.max(1, near0)).toFixed(0)}% of its time in range`);
+});
+
+test('combat: push-back tires, stops at its cap, never takes a unit most of the way home, keeps spacing', () => {
+  const b = bare('reed_creek');
+  ok(b.startWave(), 'start'); b.step();
+  const len = b.routes[0].len;
+  const e = spawnOne(b, 'runner', len * 0.8);
+  const a1 = b.pushBack(e, 300), a2 = b.pushBack(e, 300);
+  ok(a1 === 300 && a2 > 0 && a2 < a1 * 0.6, `a second push moves less (${a1} then ${a2.toFixed(0)})`);
+  let total = a1 + a2;
+  for (let i = 0; i < 10; i++) total += b.pushBack(e, 300);
+  ok(total <= PUSH_CAP + 1e-6 && e.pushAcc <= PUSH_CAP + 1e-6, `capped at ${PUSH_CAP} (got ${total.toFixed(0)})`);
+  eq(b.pushBack(e, 300), 0, 'no push past the cap');
+  for (let i = 0; i < 30 * 8; i++) b.step();
+  ok(e.pushAcc < PUSH_CAP * 0.3, `the push total wears off (${e.pushAcc.toFixed(0)} left after 8 s)`);
+  ok(b.pushBack(e, 100) > 0, 'pushable again once it has worn off');
+  const young = spawnOne(b, 'runner', 100);
+  ok(b.pushBack(young, 300) <= 100 * PUSH_SHARE + 1e-9, 'a unit near the start goes back at most 60% of its way');
+  // two units pushed by the same wave keep their spacing
+  const x = spawnOne(b, 'runner', len * 0.5), y = spawnOne(b, 'runner', len * 0.5 + 40);
+  b.pushBack(x, 150); b.pushBack(y, 150);
+  for (let i = 0; i < 30; i++) b.step();
+  near(y.s - x.s, 40, 1e-6, 'spacing after the push');
+});
+
+test('waves: lighter first three waves on every map (x0.65, 0.8, 0.95); hand-made waves unchanged', () => {
+  eq(EARLY_WAVE_HP, [0.65, 0.8, 0.95], 'factors');
+  for (const m of MAP_LIST) {
+    const b = new Battle(m, storyCfg(m.id));
+    eq([0, 1, 2, 3].map((w) => b.waveHpMul(w)), [0.65, 0.8, 0.95, 1], m.id + ' wave factors');
+    ok(b.startWave(), 'start');
+    const g = m.waves[0].groups.slice().sort((a, c) => a.t - c.t)[0];
+    const sp = b.st.spawns[0];
+    near(sp.hp, ENEMY[sp.role].hp * m.hpMul * (g.hpMul || 1) * (sp.role === 'boss' && m.boss ? m.boss.hp : 1) * 0.65, 1e-6, m.id + ' first spawn is lighter');
+  }
+  eq(new Battle(MAPS.reed_creek, testConfig('sling', 1)).waveHpMul(0), 1, 'tower tests keep their own waves');
+});
+
+test('waves: calling the next wave early stacks at most two, pays a halving bonus, and each wave pays its own grant', () => {
+  const m = MAPS.reed_creek;
+  const b = easy(m.id, { noProject: true, hpMul: 1 }); // no towers: every enemy walks to the gate (9999 health)
+  const before = lite(b.st), start = b.st.supplies;
+  ok(!b.canCallEarly(), 'not during planning');
+  ok(b.startWave(), 'start');
+  ok(!b.canCallEarly(), 'not while the first group is still setting out');
+  let n = 0;
+  while (!b.canCallEarly() && n++ < 30 * 60) b.step();
+  ok(b.st.spawnIdx >= b.st.spawns.length || b.st.waveT >= EARLY_AFTER, 'allowed once the wave has sent its groups (or after a while)');
+  const exp1 = Math.round(m.grant * (0.15 + 0.25 * 1 / (m.waves.length - 1)));
+  eq(b.earlyBonus(), exp1, 'bonus for the first stacked wave');
+  ok(b.callEarly(), 'call wave 2');
+  eq([b.st.supplies, b.st.wave, b.st.open.map((o) => o.w), b.st.stats.early], [start + exp1, 1, [0, 1], 1], 'bonus paid now, wave 2 running alongside wave 1');
+  const events: SimEvent[] = b.events.splice(0);
+  ok(events.some((e) => e.type === 'early' && e.n === 1 && e.a === exp1), 'early event');
+  n = 0;
+  while (!b.canCallEarly() && n++ < 30 * 60) b.step();
+  const exp2 = Math.floor(Math.round(m.grant * (0.15 + 0.25 * 2 / (m.waves.length - 1))) / 2);
+  eq(b.earlyBonus(), exp2, 'halved for the wave already stacked');
+  ok(b.callEarly(), 'call wave 3');
+  eq(b.st.open.length, MAX_OPEN_WAVES, 'three running');
+  ok(!b.canCallEarly() && !b.callEarly() && b.earlyBonus() === 0, 'no more than two stacked');
+  const clears: { n: number; a: number }[] = [];
+  while (b.st.phase === 'wave') {
+    b.step();
+    for (const e of b.events) if (e.type === 'wave_clear') {
+      clears.push({ n: e.n!, a: e.a! });
+      ok(!b.st.enemies.some((x) => x.wave === e.n && x.hp > 0) && !b.st.spawns.slice(b.st.spawnIdx).some((s) => s.w === e.n), `wave ${e.n! + 1} paid only when its own enemies were gone`);
+    }
+    b.events.length = 0;
+  }
+  eq(clears.map((c) => c.n).sort(), [0, 1, 2], 'each wave paid once');
+  ok(clears.every((c) => c.a === grantAfter(m, c.n)), 'each wave paid its own grant');
+  eq([b.st.phase, b.st.wave, b.st.open.length, b.st.supplies], ['plan', 3, 0, start + exp1 + exp2 + 3 * m.grant], 'back to planning before wave 4 with every payment');
+  // retry goes back to the start of the oldest open wave
+  const c = easy(m.id, { noProject: true, hpMul: 1 });
+  c.startWave(); n = 0;
+  while (!c.canCallEarly() && n++ < 30 * 60) c.step();
+  c.callEarly(); for (let i = 0; i < 90; i++) c.step();
+  ok(c.retryWave(), 'retry');
+  eq(lite(c.st), before, 'retry restores the oldest open wave start (bonus undone)');
+  // a loss while two waves run also retries the oldest
+  const d = easy(m.id, { noProject: true, hpMul: 1, health: 6 });
+  d.startWave(); n = 0;
+  while (!d.canCallEarly() && n++ < 30 * 60) d.step();
+  d.callEarly(); d.runWave(600);
+  eq(d.st.phase, 'lost', 'lost with two waves out');
+  ok(d.retryWave() && d.st.wave === 0 && d.st.phase === 'plan', 'retry from the oldest open wave');
+  // the project choice is never skipped by an early call
+  const p = easy(m.id, { hpMul: 1 });
+  while (p.st.wave < m.projectAfter!) { p.startWave(); p.runWave(600); }
+  p.startWave(); n = 0;
+  while (p.st.phase === 'wave' && n++ < 30 * 60) { ok(!p.canCallEarly(), 'no early call into the project choice'); p.step(); }
+  // not in the lesson, and 1x / 2x / 3x stay identical when the bot calls early
+  const lesson = new Battle(MAPS.river_camp, { mapId: 'river_camp', mode: 'story', seed: 1, roster: ['sling', 'lookout'], health: 9999 });
+  lesson.startWave(); for (let i = 0; i < 30 * 30; i++) lesson.step();
+  ok(!lesson.canCallEarly(), 'the lesson keeps its own pace');
+  for (const id of ['reed_creek', 'twin_roads', 'night_fleet', 'sky_city']) {
+    const a = botPlay(MAPS[id], storyCfg(id, 7), { early: true }, 1), x2 = botPlay(MAPS[id], storyCfg(id, 7), { early: true }, 2), x3 = botPlay(MAPS[id], storyCfg(id, 7), { early: true }, 3);
+    ok(a.st.stats.early > 0, id + ' the bot called early');
+    eq(JSON.stringify(x2.st), JSON.stringify(a.st), id + ' 2x with early calls');
+    eq(JSON.stringify(x3.st), JSON.stringify(a.st), id + ' 3x with early calls');
+  }
+});
+
+test('damage meter: books health actually removed per tower, kills once, keeps sold towers and hazards', () => {
+  const b = easy('stone_bend', { start: 5000, noProject: true }); // enemies at 1% health: almost every hit overkills
+  for (const id of ['sling', 'lookout', 'rockdrop', 'thorns']) b.place(id, bestSpot(b, id));
+  const maxHp = new Map<number, number>();
+  let leaked = 0;
+  for (let w = 0; w < 3; w++) {
+    b.startWave();
+    while (b.st.phase === 'wave') { b.step(); for (const e of b.st.enemies) maxHp.set(e.id, e.max); for (const ev of b.events) if (ev.type === 'leak') leaked++; b.events.length = 0; }
+    if (w === 1) {
+      const t = b.st.towers.slice().sort((x, y) => y.dealt - x.dealt)[0];
+      ok(t.dealt > 0 && b.sell(t.id), 'sell the busiest tower');
+      ok(!b.tower(t.id) && b.st.dmg[String(t.id)]?.def === t.def && b.st.dmg[String(t.id)].dmg > 0, `the sold ${t.def} keeps its meter line`);
+    }
+  }
+  eq(leaked, 0, 'nothing leaked');
+  const booked = Object.values(b.st.dmg).reduce((a, d) => a + d.dmg, 0);
+  const total = Array.from(maxHp.values()).reduce((a, x) => a + x, 0);
+  near(booked, total, 1e-6 * total, 'the meter books exactly the health removed (no overkill)');
+  eq(Object.values(b.st.dmg).reduce((a, d) => a + d.kills, 0), b.st.stats.kills, 'kills booked once');
+  eq(b.st.stats.kills, maxHp.size, 'every enemy killed once');
+  for (const t of b.st.towers) if (b.st.dmg[String(t.id)]) near(t.dealt, b.st.dmg[String(t.id)].dmg, 1e-6, t.def + ' tower total matches its meter line');
+  // a hazard project has its own line
+  const hz = MAP_LIST.find((m) => m.projects && m.projects.some((p) => p.type === 'hazard'))!;
+  const i = hz.projects!.findIndex((p) => p.type === 'hazard');
+  const route = hz.projects![i].route!;
+  const h = new Battle(hz, { mapId: hz.id, mode: 'story', seed: 5, roster: eraRoster(hz.era), waves: [{ groups: [{ t: 0, role: 'runner', n: 3, gap: 1, route }] }, { groups: [{ t: 0, role: 'runner', n: 1, gap: 1, route }] }], health: 99, noProject: true });
+  h.chooseProject(i); h.startWave(); h.runWave(600);
+  ok(h.st.dmg.hazard && h.st.dmg.hazard.def === 'hazard' && h.st.dmg.hazard.dmg > 0, hz.id + ' hazard damage is listed separately');
+});
+
+test('probe: the bot plays all 40 maps four ways (mixed, mixed + early calls, lazy, strong + early) with no stuck, idle, broken or unending waves', () => {
+  // deep probe (tools/soak.ts): the sim's probe (bad numbers, over-max health, a unit stuck 6 s with nothing holding
+  // it, unending waves, units ending twice or vanishing) plus: no tower idle 8 s with a reachable enemy in its reach,
+  // no damage to a lane a tower cannot reach or from a sold tower, supplies / gate / kills match each step's events
+  const problems: string[] = [];
+  let secs = 0, frame8 = 0;
+  const plans: BotOptions[] = [{}, { early: true }, { style: 'lazy' }, { style: 'strong', early: true }];
+  for (const m of MAP_LIST) for (const opt of plans) { const r = deepProbeBattle(m, storyCfg(m.id), opt); problems.push(...r.problems); secs += r.seconds; frame8 = Math.max(frame8, r.maxFrame8); }
+  eq(problems.slice(0, 8), [], 'probe findings');
+  ok(frame8 < 300, `events in one UI frame (8 steps) stay well under the sim's 400-event queue (worst ${frame8})`);
+  note(`deep probe: ${MAP_LIST.length * plans.length} battles, ${Math.round(secs)} game seconds watched; worst UI frame ${frame8} events`);
+  // the deep probe notices a tower that will not fire, and damage to a lane a tower cannot reach
+  const c = bare('reed_creek');
+  const sl = c.place('sling', bestSpot(c, 'sling'))!;
+  c.startWave();
+  const w = watch(c);
+  (c as any).spawn({ role: 'runner', r: sl.rr, hp: 1e6, form: false, w: 0 }, sl.rs);
+  c.st.enemies.forEach((x) => { x.spd = 0; x.s = sl.rs; x.x = sl.rx; x.y = sl.ry; });
+  for (let i = 0; i < 30 * 10; i++) { sl.cd = 99; watchStep(w); }
+  ok(w.problems.some((x) => x.includes('idle')), 'a tower that never fires at a unit in its reach is reported: ' + w.problems.slice(0, 2));
+  const target = c.st.enemies[0]; target.lane = 'water';
+  (c as any).hurt(target, 5, sl);
+  ok(w.problems.some((x) => x.includes('cannot reach')), 'a hit on a lane the tower cannot reach is reported');
+  // the probe does notice a frozen unit, and the sim writes it off as a leak after STUCK_LEAK seconds
+  const b = bare('reed_creek');
+  b.startWave(); b.step();
+  const e = b.st.enemies[0]; e.spd = 0;
+  const p = makeProbe(b);
+  let leakAt = -1;
+  while (b.st.phase === 'wave' && b.st.waveT < STUCK_LEAK + 5) { probeStep(p); if (leakAt < 0 && !b.st.enemies.includes(e)) leakAt = b.st.waveT; }
+  ok(p.problems.some((x) => x.includes('stuck')), 'probe reports the frozen unit');
+  ok(leakAt > STUCK_LEAK - 1 && leakAt < STUCK_LEAK + 1 && b.st.stats.leaks.length === 1, `frozen unit leaks after ${STUCK_LEAK} s (at ${leakAt.toFixed(1)} s)`);
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// TD brief 10: tower x role matrix, random-action soak, Valley fuzz (tools/soak.ts)
+// ═════════════════════════════════════════════════════════════════════════════
+test('matrix: every combat tower damages every enemy role on every lane it can reach, books it on itself, is paid each kill once, and never touches a lane it cannot reach', () => {
+  const r = towerMatrix();
+  eq(r.problems.slice(0, 8), [], 'matrix findings');
+  eq(r.skipped, [], 'every tower and lane found a road to test on');
+  eq(r.misses.slice().sort(), ['crewhouse/scout', 'flag/scout', 'gatehouse/scout', 'radio/scout', 'shieldwall/scout'], 'the one designed gap: crews let scouts slip past (chains catch them)');
+  const combat = TOWERS.filter((d) => d.kind !== 'support' && (statsOf(d.id, 0, -1).dmg || 0) > 0);
+  eq(r.cells, combat.reduce((a, d) => a + d.hits.length * 6, 0), 'cells = combat towers x 6 roles x reachable lanes');
+  ok(r.blind >= 40, `lanes a tower cannot reach were checked (${r.blind})`);
+  note(`matrix: ${combat.length} combat towers, ${r.cells} tower x role x lane cells, ${r.blind} blind-lane checks, ${r.runs} runs`);
+});
+
+test('soak: 3 x 1,300 game seconds of random builds, upgrades, switches, sales, undos, early calls, speed and frame changes, retries and save-resume never throw or corrupt a battle; a 1x replay of each ends identically', () => {
+  let secs = 0, battles = 0, resumes = 0, replays = 0, frames = 0;
+  const done: Record<string, number> = {}, problems: string[] = [];
+  for (const seed of [1, 2, 3]) {
+    const r = soak(seed, 1300);
+    problems.push(...r.problems); secs += r.seconds; battles += r.battles; resumes += r.resumes; replays += r.replays; frames += r.frames;
+    for (const [k, n] of Object.entries(r.done)) done[k] = (done[k] || 0) + n;
+  }
+  eq(problems.slice(0, 6), [], 'soak findings');
+  ok(secs >= 3 * 1300 - 1, `game seconds ${secs.toFixed(0)}`);
+  for (const k of ['place', 'up', 'switch', 'sell', 'undo', 'early', 'retry', 'start', 'bot', 'prio', 'project']) ok((done[k] || 0) > 0, `the soak really did "${k}"`);
+  ok(resumes >= 20 && replays === battles, `save-resumes ${resumes}, replays ${replays} of ${battles}`);
+  note(`soak: ${battles} battles, ${Math.round(secs)} game s in ${frames} frames, ${resumes} save-resumes, ${done.retry} retries, ${done.early} early calls, ${done.sell} sales; each battle replayed identically one step at a time at 1x`);
+});
+
+test('valley: random use over many days (clock sometimes set back) keeps every Harvest, plot, basket, task and perk rule', () => {
+  for (const seed of [1, 2, 3, 4]) {
+    const r = valleyFuzz(seed, 3000);
+    eq(r.problems.slice(0, 6), [], 'seed ' + seed);
+    ok((r.done.build || 0) > 100 && (r.done.battle || 0) > 100 && (r.done.basket || 0) > 50, 'it built, banked battles and claimed baskets');
+  }
+});
+
+test('selling: a tower built or improved during a wave has fought and sells for 75%; purchases in the planning break refund in full', () => {
+  const b = easy('reed_creek', { start: 3000, noProject: true });
+  const old = b.place('sling', bestSpot(b, 'sling'))!;
+  b.startWave(); for (let i = 0; i < 45; i++) b.step();
+  eq(b.st.phase, 'wave', 'mid-wave');
+  const mid = b.place('lookout', bestSpot(b, 'lookout'))!;
+  ok(mid && !mid.fresh, 'built during the wave (not fresh)');
+  eq(b.sellValue(mid), Math.floor(mid.spent * 0.75), 'built mid-wave: 75% during the wave');
+  ok(b.upgrade(old.id), 'improve during the wave');
+  eq(b.sellValue(old), Math.floor(old.spent * 0.75), 'an upgrade bought mid-wave: 75% of everything');
+  b.runWave(600); eq(b.st.phase, 'plan', 'wave over');
+  eq([b.sellValue(mid), b.sellValue(old)], [Math.floor(mid.spent * 0.75), Math.floor(old.spent * 0.75)], 'still 75% in the next break');
+  const fresh = b.place('sling', bestSpot(b, 'sling'))!;
+  ok(b.upgrade(fresh.id), 'improve a new tower');
+  eq(b.sellValue(fresh), fresh.spent, 'bought in this break: full refund');
+  ok(b.upgrade(mid.id), 'improve an older tower in the break');
+  eq(b.sellValue(mid), Math.floor((mid.spent - TOWER.lookout.upCost) * 0.75) + TOWER.lookout.upCost, 'older part 75%, this break\'s upgrade in full');
+  const sup = b.st.supplies, v = b.sellValue(mid);
+  ok(b.sell(mid.id), 'sell'); eq(b.st.supplies - sup, v, 'pays what the button shows');
+});
+
+test('projects: swapping away from new build spots refunds what stood there like an undo; Undo keeps working', () => {
+  const m = MAP_LIST.find((x) => x.projects && x.projects.some((p) => p.type === 'sites'))!;
+  const i = m.projects!.findIndex((p) => p.type === 'sites');
+  const b = easy(m.id, { start: 5000 });
+  while (!b.projectReady() && b.st.phase === 'plan') playWave(b);
+  ok(b.projectReady(), m.id + ' project offered');
+  b.chooseProject(i);
+  const def = ERAS[m.era].towers[0];
+  const other = b.place(def, bestSpot(b, def, m.projects![i].sites))!;
+  const before = [b.st.supplies, b.st.stats.spent];
+  const t = b.place(def, m.projects![i].sites![0])!;
+  ok(t && b.upgrade(t.id), 'build and improve on a new spot');
+  b.chooseProject(1 - i);
+  eq([b.st.supplies, b.st.stats.spent, !!b.tower(t.id)], [...before, false], 'refunded in full and the spending total restored');
+  ok(b.st.purchases.every((p) => b.tower(p.tower)), 'no purchases left over for the removed tower');
+  ok(b.undo() && !b.tower(other.id), 'Undo still takes back the last real purchase');
+});
+
+test('save: v1, v2 and v3 saves all reach v4 with an empty valley; migrating twice changes nothing; a saved battle resumes only while its spots fit', () => {
+  const v1 = { cleared: ['river_camp', 'reed_creek'], towers: ['sling', 'lookout', 'thorns'], chests: { stone: 2 }, settings: { music: 0.3 }, era: 'stone' };
+  const v2 = { v: 2, era: 'stone', towers: ['sling', 'lookout', 'thorns'], maps: { river_camp: { wins: 1, stars: [true, false, false], projects: [], show: 0 } }, chests: { stone: { unopened: 1, opened: 0, owned: [] } }, battle: { old: 1 } };
+  const s3 = S.newSave(); clearEra(s3, 'stone');
+  const v3: any = JSON.parse(JSON.stringify(s3)); v3.v = 3; delete v3.valley;
+  for (const [name, raw] of [['v1', v1], ['v2', v2], ['v3', v3]] as const) {
+    const a = S.migrate(JSON.parse(JSON.stringify(raw)));
+    eq([a.v, a.valley], [4, V.emptyValley()], name + ' reaches v4 with an empty valley');
+    eq(JSON.stringify(S.migrate(JSON.parse(JSON.stringify(a)))), JSON.stringify(a), name + ' migrating again changes nothing');
+    ok(S.cleared(a, 'river_camp') && a.towers.includes('thorns'), name + ' progress kept');
+  }
+  // a v3 save holding a battle interrupted mid-wave in the old (state v1) format
+  const id = 'orchard_path';
+  const x = new Battle(MAPS[id], storyCfg(id));
+  for (let w = 0; w < 2; w++) { botPlan(x); playWave(x); }
+  botPlan(x); x.startWave();
+  for (let i = 0; i < 200 && x.st.phase === 'wave'; i++) x.step();
+  const old: any = JSON.parse(JSON.stringify(x.st));
+  old.v = 1; delete old.open; delete old.dmg; delete old.seen;
+  for (const e of old.enemies) { delete e.stunImm; delete e.pushAcc; delete e.burnBy; delete e.prog; delete e.still; }
+  for (const sp of old.spawns) delete sp.w;
+  v3.battle = { cfg: old.cfg, st: old, snapshot: x.snapshot, mid: null };
+  const m = S.migrate(JSON.parse(JSON.stringify(v3)));
+  const sb = m.battle as { cfg: BattleConfig; st: any; snapshot: string };
+  ok(sb && sb.st.v === 1, 'the v3 -> v4 step keeps an interrupted battle');
+  // the app's resume rule (app.ts resumeBattle): state v1 or v2 whose spots still fit the map
+  ok((sb.st.v === 1 || sb.st.v === 2) && savedSitesFit(MAPS[id], sb.st), 'it fits the map, so it resumes');
+  const y = new Battle(MAPS[id], sb.cfg, JSON.parse(JSON.stringify(sb.st))); y.snapshot = sb.snapshot;
+  const w = watch(y); w.exactMeter = false; // kills made before the save are not on the (newer) damage meter
+  while (y.st.phase === 'wave') watchStep(w);
+  eq(w.problems, [], 'the resumed wave plays on cleanly'); eq(y.st.phase, 'plan', 'and ends');
+  ok(y.retryWave() && y.st.wave === 2, 'the wave-start copy still works after resuming');
+  const moved = JSON.parse(JSON.stringify(sb.st)); moved.towers[0].x += 30;
+  const gone = JSON.parse(JSON.stringify(sb.st)); gone.sitesOpen.push('s99');
+  ok(!savedSitesFit(MAPS[id], moved) && !savedSitesFit(MAPS[id], gone), 'a battle whose spots moved or vanished is dropped instead');
+});
+
+test('save: a battle that ends (lost or won) is never kept for Resume, even when the save holds the live state', () => {
+  const id = 'reed_creek', s = S.newSave(); win(s, 'river_camp');
+  const b = new Battle(MAPS[id], { ...storyCfg(id), health: 1 });
+  b.startWave();
+  // app.stash() keeps a reference to the live state, not a copy
+  s.battle = { cfg: b.st.cfg, st: b.st, snapshot: b.snapshot, mid: b.midSnapshot };
+  S.persist(s); ok(S.loadSave().battle !== null, 'a battle in a wave is kept'); // no localStorage here: the session copy is used
+  for (let i = 0; i < 30 * 300 && b.st.phase === 'wave'; i++) b.step();
+  eq(b.st.phase, 'lost', 'with no towers and 1 gate health the battle is lost');
+  S.persist(s);
+  ok(s.battle === null && S.loadSave().battle === null, 'the lost battle is dropped from the save, so Home offers no frozen Resume');
+  ok(b.retryWave() && b.st.phase === 'plan', 'Retry Wave on the loss sheet still works on the live battle');
+  const lostRaw: any = JSON.parse(JSON.stringify(s)); lostRaw.battle = { cfg: b.st.cfg, st: { ...JSON.parse(JSON.stringify(b.st)), phase: 'lost' }, snapshot: b.snapshot, mid: null };
+  eq(S.migrate(lostRaw).battle, null, 'a lost battle already on a device is dropped on load');
+  lostRaw.battle.st.phase = 'won';
+  eq(S.migrate(lostRaw).battle, null, 'and so is a won one');
+  lostRaw.battle.st.phase = 'plan';
+  ok(S.migrate(lostRaw).battle !== null && S.resumable(S.migrate(lostRaw).battle), 'a battle in planning is kept');
+});
+
+test('waves: no early call in previews or past the last wave; challenges pay no early bonus', () => {
+  const pc = previewConfig('sling', 1), pv = new Battle(MAPS[pc.mapId], pc);
+  pv.startWave();
+  for (let i = 0; i < 30 * 20 && pv.st.phase === 'wave'; i++) { ok(!pv.canCallEarly() && !pv.callEarly(), 'previews keep their own pace'); pv.step(); }
+  const tc = testConfig('sling', 1), tb = new Battle(MAPS[tc.mapId], { ...tc, health: 999 });
+  tb.startWave();
+  let n = 0;
+  while (!tb.canCallEarly() && n++ < 30 * 60 && tb.st.phase === 'wave') tb.step();
+  ok(tb.canCallEarly(), 'a tower test can call early');
+  const s0 = tb.st.supplies;
+  eq(tb.earlyBonus(), 0, 'no bonus where waves pay no grant'); ok(tb.callEarly(), 'call'); eq(tb.st.supplies, s0, 'nothing paid');
+  const e = easy('reed_creek', { noProject: true, hpMul: 1 });
+  while (e.st.wave < e.totalWaves - 1) { e.startWave(); e.runWave(600); }
+  e.startWave();
+  for (let i = 0; i < 30 * 30 && e.st.phase === 'wave'; i++) { ok(!e.canCallEarly(), 'nothing to call during the last wave'); e.step(); }
+});
+
+test('forecast: badges for armored, fast, boss and boat groups; a newRole event marks each first sighting', () => {
+  const seen = new Set<string>();
+  for (const m of MAP_LIST) for (let i = 0; i < m.waves.length; i++) for (const f of new Battle(m, storyCfg(m.id)).forecast(i)) {
+    for (const bd of f.badges) seen.add(bd);
+    eq(f.badges.includes('armored'), roleArmor(f.role) > 0, `${m.id} ${f.role} armored badge`);
+    eq(f.badges.includes('boss'), f.role === 'boss', `${m.id} boss badge`);
+    eq(f.badges.includes('fast'), f.role === 'scout', `${m.id} ${f.role} fast badge`);
+  }
+  eq(Array.from(seen).sort(), ['armored', 'boat', 'boss', 'fast'], 'all four badges appear somewhere');
+  const id = 'castle_siege';
+  const b = new Battle(MAPS[id], storyCfg(id));
+  const firsts: string[] = [];
+  const spawned = new Set<string>();
+  while (b.st.phase !== 'won' && b.st.phase !== 'lost') {
+    botPlan(b); b.startWave();
+    while (b.st.phase === 'wave') { b.step(); for (const e of b.st.enemies) spawned.add(e.role); for (const ev of b.events) if (ev.type === 'newRole') firsts.push(ev.s!); b.events.length = 0; }
+  }
+  eq(firsts.length, new Set(firsts).size, 'each role announced once');
+  eq(firsts.slice().sort(), Array.from(spawned).sort(), 'every role that appeared was announced');
+  eq(b.st.seen.slice().sort(), Array.from(spawned).sort(), 'seen roles kept in the battle state');
+});
+
+test('upgrades: each basic and final upgrade is at least as supply-efficient as a second tower', () => {
+  const short: string[] = [];
+  for (const d of TOWERS) {
+    if (d.kind === 'support') continue;
+    const p0 = towerPower(d.id, 0, -1);
+    if (towerPower(d.id, 1, -1) / p0 < 1 + d.upCost / d.cost - 1e-9) short.push(`${d.id} basic`);
+    for (const br of [0, 1]) if (towerPower(d.id, 2, br) / p0 < (d.cost + d.upCost + d.finalCost) / d.cost - 1e-9) short.push(d.finals[br].id);
+    // the basic upgrade is a felt jump in raw damage, and range does not shrink at any level
+    const s0 = statsOf(d.id, 0, -1), s1 = statsOf(d.id, 1, -1);
+    if (s0.dmg > 0 && s1.dmg / s0.dmg < 1.35 && d.kind !== 'zone') short.push(`${d.id} basic damage +${Math.round((s1.dmg / s0.dmg - 1) * 100)}%`);
+    for (const br of [0, 1]) if (statsOf(d.id, 2, br).range < s1.range - 1e-9 && d.kind !== 'zone') short.push(`${d.finals[br].id} loses range`);
+  }
+  eq(short, [], 'upgrades below a second tower\'s value');
+});
+
+test('resume: a battle saved before these rules (state v1) loads and plays on', () => {
+  const id = 'orchard_path';
+  const a = new Battle(MAPS[id], storyCfg(id));
+  for (let w = 0; w < 2; w++) { botPlan(a); playWave(a); }
+  botPlan(a); a.startWave();
+  for (let i = 0; i < 200 && a.st.phase === 'wave'; i++) a.step();
+  const old: any = JSON.parse(JSON.stringify(a.st));
+  old.v = 1; delete old.open; delete old.dmg; delete old.seen;
+  for (const e of old.enemies) { delete e.stunImm; delete e.pushAcc; delete e.burnBy; delete e.prog; delete e.still; }
+  for (const sp of old.spawns) delete sp.w;
+  const b = new Battle(MAPS[id], old.cfg, old);
+  eq([b.st.v, b.st.open.map((o) => o.w), typeof b.st.dmg], [2, [a.st.wave], 'object'], 'filled in');
+  const p = makeProbe(b);
+  while (b.st.phase === 'wave') probeStep(p);
+  eq(p.problems, [], 'probe on the resumed wave');
+  eq(b.st.phase, a.st.phase === 'wave' ? 'plan' : a.st.phase, 'the resumed wave ends');
+  eq(normalizeState(JSON.parse(JSON.stringify(b.st))).v, 2, 'normalising twice is harmless');
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Valley Builder: Harvest, plots and perks, daily basket and tasks (meta/valley.ts)
+// ═════════════════════════════════════════════════════════════════════════════
+const at = (day: string, hour = 12) => new Date(`${day}T${String(hour).padStart(2, '0')}:00:00`).getTime(); // local time
+function battleOut(map: string, o: Partial<Outcome> = {}): Outcome {
+  return { map, mode: 'story', won: true, health: 20, healthMax: 20, project: -1, supplies: 0, stats: { ...cleanStats(), kills: 0 }, ...o };
+}
+test('valley: a v3 save migrates to v4 with all progress kept and an empty valley; v4 round trips', () => {
+  const s3 = S.newSave(); clearEra(s3, 'stone'); win(s3, 'clay_dock'); S.openChest(s3, 'stone', S.seededRandom(2), undefined, noSave);
+  const old: any = JSON.parse(JSON.stringify(s3)); old.v = 3; delete old.valley;
+  const m = S.migrate(old);
+  eq(m.v, 4, 'version 4'); eq(S.SAVE_VERSION, 4, 'current version');
+  eq([m.maps, m.towers, m.chests, m.payouts, m.proofs, m.era], [s3.maps, s3.towers, s3.chests, s3.payouts, s3.proofs, s3.era], 'v3 progress kept');
+  eq(m.valley, V.emptyValley(), 'valley starts empty');
+  // a v4 save with builder data is unchanged by migrate
+  const s4 = S.newSave(); V.earn(s4, 500); V.buildPlot(s4, 'stone', 'homes', '2026-03-02'); V.claimBasket(s4, '2026-03-02');
+  eq(JSON.stringify(S.migrate(JSON.parse(JSON.stringify(s4)))), JSON.stringify(s4), 'v4 round trip');
+  // damaged builder data is repaired without touching the rest
+  const bad: any = JSON.parse(JSON.stringify(s4)); bad.valley.harvest = -50; bad.valley.plots = { 'stone:homes': 9, 'mars:homes': 2, 'stone:castle': 1 }; bad.valley.daily = 'x'; bad.valley.basket = null;
+  const fixed = S.migrate(bad);
+  eq([fixed.valley.harvest, fixed.valley.plots, fixed.valley.daily.tasks, fixed.valley.basket.last], [0, { 'stone:homes': 3 }, [], ''], 'damaged valley repaired');
+  eq(S.migrate({ v: 3, maps: {} }).valley, V.emptyValley(), 'a v3 save without the field');
+  ok(S.migrate({ v: 4, valley: 'oops' }).valley.harvest === 0, 'a broken valley field falls back to empty');
+});
+test('valley: Harvest pays once per battle; a loss keeps what it earned; first win of the day x1.5; replays pay less', () => {
+  const s = S.newSave(), d1 = at('2026-03-02'), d2 = at('2026-03-03');
+  // the money only changes through earn / spend
+  eq([V.earn(s, 10.7), V.spend(s, 11), V.spend(s, 4), s.valley.harvest, s.valley.total], [10, false, true, 6, 10], 'earn and spend');
+  V.spend(s, 6);
+  // a loss first: 50 kills, 3 waves cleared -> 10 + 6 = 16, no win bonus, no first-win bonus
+  const key = 'river_camp:story:77:0';
+  S.applyOutcome(s, battleOut('river_camp', { won: false, health: 0, key, wavesDone: 3, stats: { ...cleanStats(), kills: 50 } }), d1);
+  eq(s.valley.harvest, 16, 'a loss keeps what was earned so far');
+  eq(S.cleared(s, 'river_camp'), false, 'no stars or clear on a loss');
+  // Retry Wave, then a win of the same battle: worth (100 kills / 5) + 3 waves x 2 + win 20 x (0.6 + 0.2 x 3) = 20 + 6 + 24 = 50, x1.5 first win today = 75
+  S.applyOutcome(s, battleOut('river_camp', { key, wavesDone: 3, stats: { ...cleanStats(), kills: 100 } }), d1 + 5);
+  eq(s.valley.harvest, 75, 'the win pays only the difference: the battle pays 75 in total');
+  eq(V.lastHarvest(), { kind: 'harvest', n: 59, first: true }, 'what the result sheet shows');
+  S.applyOutcome(s, battleOut('river_camp', { key, wavesDone: 3, stats: { ...cleanStats(), kills: 100 } }), d1 + 6);
+  eq(s.valley.harvest, 75, 'banking the same battle again pays nothing');
+  // a second win on the same map and day: replay x0.6, no first-win bonus: 50 x 0.6 = 30
+  S.applyOutcome(s, battleOut('river_camp', { mode: 'replay', key: 'river_camp:replay:5:0', wavesDone: 3, stats: { ...cleanStats(), kills: 100 } }), d1 + 7);
+  eq(s.valley.harvest, 105, 'replay on the same day');
+  // the next day the first win there pays x1.5 again: 50 x 0.6 x 1.5 = 45
+  S.applyOutcome(s, battleOut('river_camp', { mode: 'replay', key: 'river_camp:replay:6:0', wavesDone: 3, stats: { ...cleanStats(), kills: 100 } }), d2);
+  eq(s.valley.harvest, 150, 'first win of a new day');
+  // stars scale the win bonus: 1 star (health lost, challenge missed) = 20 x 0.8 = 16, x1.5 first win
+  const s2 = S.newSave();
+  const missAll = { leaks: [{ cost: 1 }, { cost: 1 }, { cost: 1 }, { cost: 1 }], spent: 999, sold: 3, maxTowers: 99, dupKind: true, usedSupport: true, finals: 9, retries: 3, proofs: {}, kills: 0 };
+  S.applyOutcome(s2, battleOut('reed_creek', { health: 5, key: 'a', supplies: 0, stats: missAll }), d1);
+  eq(s2.valley.harvest, 24, 'one-star win');
+  // challenges and runs pay (stars count as two); previews never pay
+  const s3 = S.newSave();
+  S.applyOutcome(s3, battleOut('reed_creek', { mode: 'test', testTower: 'sling', key: 't', wavesDone: 5, stats: { ...cleanStats(), kills: 25 } }), d1);
+  eq(s3.valley.harvest, 5 + 10 + 20, 'tower test');
+  S.applyOutcome(s3, battleOut('reed_creek', { mode: 'weekly', challengeId: 'w01', key: 'w', wavesDone: 5, stats: { ...cleanStats(), kills: 25 } }), d1);
+  eq(s3.valley.harvest, 70, 'weekly');
+  S.applyOutcome(s3, battleOut('reed_creek', { mode: 'preview', key: 'p', wavesDone: 5, stats: { ...cleanStats(), kills: 25 } }), d1);
+  eq(s3.valley.harvest, 70, 'previews pay nothing');
+  const s4 = S.newSave(); clearEra(s4, 'stone'); const h0 = s4.valley.harvest;
+  ok(S.startRun(s4, 'stone', [ERAS.stone.maps[1], ERAS.stone.maps[3]]), 'run starts');
+  S.applyOutcome(s4, battleOut(s4.run!.maps[0], { mode: 'run', key: 'r0', wavesDone: 5 }), d1);
+  eq(s4.valley.harvest, h0, 'run legs are not banked by applyOutcome');
+  S.advanceRun(s4, battleOut(s4.run!.maps[0], { mode: 'run', key: 'r0', wavesDone: 5 }), S.seededRandom(1), d1);
+  eq(s4.valley.harvest, h0 + 10 + 20, 'run legs pay through advanceRun');
+  S.advanceRun(s4, battleOut(s4.run!.maps[1], { mode: 'run', won: false, health: 0, key: 'r1', wavesDone: 2 }), S.seededRandom(1), d1);
+  eq(s4.valley.harvest, h0 + 30 + 4, 'a lost run leg keeps its waves');
+});
+test('valley: plot costs rise per level, plots open with the story, three levels, perks capped', () => {
+  for (const e of ERA_ORDER) for (const p of V.PLOTS) {
+    const c = [1, 2, 3].map((l) => V.plotCost(e, p, l));
+    ok(c[0] > 0 && c[0] < c[1] && c[1] < c[2] && c.every((x) => x % 5 === 0), `costs rise ${e}:${p} ${c}`);
+    eq([V.plotCost(e, p, 0), V.plotCost(e, p, 4)], [0, 0], 'no level 0 or 4');
+  }
+  ok(V.plotCost('future', 'homes', 1) > V.plotCost('stone', 'homes', 1), 'later eras cost more');
+  const s = S.newSave(), day = '2026-03-02';
+  eq(V.PLOTS.map((p) => V.canBuild(s, 'stone', p)), ['cost', 'cost', 'locked', 'locked', 'locked', 'locked'], 'a new save: two plots open, nothing affordable');
+  eq(V.canBuild(s, 'bronze', 'homes'), 'locked', 'later eras locked');
+  eq(V.buildPlot(s, 'stone', 'homes', day), 0, 'cannot build without Harvest');
+  V.earn(s, 10000);
+  eq(V.buildPlot(s, 'stone', 'wall', day), 0, 'a locked plot cannot be built');
+  const before = s.valley.harvest;
+  eq([V.buildPlot(s, 'stone', 'homes', day), V.buildPlot(s, 'stone', 'homes', day), V.buildPlot(s, 'stone', 'homes', day), V.buildPlot(s, 'stone', 'homes', day)], [1, 2, 3, 0], 'three levels, then finished');
+  eq(before - s.valley.harvest, V.plotCost('stone', 'homes', 1) + V.plotCost('stone', 'homes', 2) + V.plotCost('stone', 'homes', 3), 'each level paid once');
+  eq(V.canBuild(s, 'stone', 'homes'), 'max', 'finished');
+  win(s, 'river_camp'); eq(V.canBuild(s, 'stone', 'wall'), 'ok', 'the wall opens after River Camp');
+  win(s, 'reed_creek'); win(s, 'stone_bend'); win(s, 'last_harvest');
+  for (const p of V.PLOTS) while (V.buildPlot(s, 'stone', p, day)) { /* max it */ }
+  const pk = V.eraPerks(s, 'stone');
+  eq(pk, { ...V.PERK_CAP, fest: 1 }, 'a finished era gives exactly the capped perks');
+  ok(pk.start + pk.grant <= pk.dmg + 0.08, 'income perks stay modest next to the damage perk');
+  eq(V.eraPerks(s, 'bronze'), { start: 0, grant: 0, dmg: 0, health: 0, sells: 0, fest: 0 }, 'perks are per era');
+  // the level-3 shrine moves the replay chest track an extra step every second replay win
+  const c = s.chests.stone; c.unopened = 0; c.replay = 0;
+  win(s, 'reed_creek'); win(s, 'reed_creek');
+  eq(c.replay, 3 - 3, 'two replay wins with the shrine: 1 + 2 = 3 steps, which pays a chest');
+});
+test('valley: perks reach story and replay battles only; tests, weeklies, runs and previews stay perk-free', () => {
+  const s = S.newSave(); clearEra(s, 'stone'); V.earn(s, 10000);
+  for (const p of V.PLOTS) while (V.buildPlot(s, 'stone', p, '2026-03-02')) { /* max it */ }
+  const base: BattleConfig = { mapId: 'reed_creek', mode: 'story', seed: 3, roster: eraRoster('stone') };
+  const story = V.withPerks(s, base), replay = V.withPerks(s, { ...base, mode: 'replay' });
+  eq(story.perks, { start: 0.08, grant: 0.05, dmg: 0.06, health: 3, sells: 3 }, 'story gets the era perks');
+  eq(replay.perks, story.perks, 'replay too');
+  for (const mode of ['test', 'weekly', 'run', 'preview'] as const) eq(V.withPerks(s, { ...base, mode, perks: story.perks }).perks, undefined, mode + ' never gets perks');
+  eq(V.withPerks(s, { ...base, mapId: 'clay_dock' }).perks, undefined, 'another era has none');
+  eq(V.withPerks(S.newSave(), base), base, 'nothing built: config unchanged');
+  const m = MAPS.reed_creek;
+  const plain = new Battle(m, base), perked = new Battle(m, story);
+  eq([perked.st.supplies - plain.st.supplies, perked.st.health - plain.st.health, perked.st.freeSells, plain.st.freeSells, perked.dmgMul, plain.dmgMul],
+    [Math.round((m.start * 0.08) / 5) * 5, 3, 3, undefined, 1.06, 1], 'start supplies, gate health, free sales, damage');
+  // the sim ignores perks outside story / replay even if a config carries them
+  for (const mode of ['test', 'weekly', 'run', 'preview'] as const) {
+    const b = new Battle(m, { ...base, mode, perks: story.perks });
+    eq([b.st.supplies, b.st.health, b.st.freeSells, b.dmgMul], [plain.st.supplies, plain.st.health, undefined, 1], mode + ' battle ignores perks');
+  }
+  // full-refund sales: the first two sales after their planning break refund in full, then 75%
+  const e = easy('reed_creek', { perks: { sells: 2 } });
+  const ids = freeSites(e).slice(0, 3).map((site) => e.place('sling', site)!.id);
+  playWave(e);
+  const t0 = e.tower(ids[0])!, full = t0.spent;
+  eq([e.sellValue(t0), e.sell(ids[0]), e.sell(ids[1])], [full, true, true], 'two free sales');
+  eq(e.sellValue(e.tower(ids[2])!), Math.floor(full * 0.75), 'then the usual 75%');
+  // wave grant share and damage share
+  const g0 = easy('reed_creek'), g1 = easy('reed_creek', { perks: { grant: 0.05 } });
+  playWave(g0); playWave(g1);
+  const grant = grantAfter(m, 0);
+  eq(g1.st.supplies - g0.st.supplies, Math.round(grant * 0.05), 'wave grant share');
+  const d0 = new Battle(m, { ...base, health: 9999, hpMul: 50 }), d1 = new Battle(m, { ...base, health: 9999, hpMul: 50, perks: { dmg: 0.06 } });
+  for (const b of [d0, d1]) { b.place('sling', bestSpot(b, 'sling')); playWave(b); }
+  const dealt = (b: Battle) => b.st.towers.reduce((a, t) => a + t.dealt, 0);
+  ok(dealt(d1) > dealt(d0), `more damage with the forge perk (${dealt(d1).toFixed(0)} vs ${dealt(d0).toFixed(0)})`);
+  // still deterministic with perks
+  const r1 = new Battle(m, story), r2 = new Battle(m, story);
+  botPlan(r1); botPlan(r2); playWave(r1); playWave(r2);
+  eq(lite(r1.st), lite(r2.st), 'same config, same battle');
+});
+test('valley: the daily basket opens once per day; the streak grows to 7 and a missed day halves it', () => {
+  const s = S.newSave();
+  eq([V.basketReady(s, '2026-03-01'), V.claimBasket(s, '2026-03-01'), V.claimBasket(s, '2026-03-01'), V.basketReady(s, '2026-03-01')], [true, 20, 0, false], 'once per day');
+  const got: number[] = [];
+  for (let d = 2; d <= 9; d++) got.push(V.claimBasket(s, `2026-03-0${d}`.replace('-010', '-10')));
+  eq(got, [25, 30, 35, 40, 45, 60, 60, 60], 'streak bonus up to day 7, then it stays');
+  eq(s.valley.basket.streak, 7, 'streak 7');
+  eq([V.claimBasket(s, '2026-03-12'), s.valley.basket.streak], [30, 3], 'a missed day halves the streak instead of wiping it');
+  eq(V.claimBasket(s, '2026-03-11'), 0, 'an earlier date cannot be claimed again');
+  eq([V.prevDay('2026-03-01'), V.prevDay('2026-01-01'), V.prevDay('2028-03-01')], ['2026-02-28', '2025-12-31', '2028-02-29'], 'calendar steps');
+  eq(V.dayKey(at('2026-03-02', 23)), '2026-03-02', 'local calendar day');
+});
+test('valley: three daily tasks per date, the same for everyone on that date; they move with play and pay once', () => {
+  const s = S.newSave(); clearEra(s, 'stone');
+  const a = V.rollTasks(s, '2026-03-02'), b = V.rollTasks(JSON.parse(JSON.stringify(s)), '2026-03-02');
+  eq(a, b, 'same date, same tasks'); eq(a.length, 3, 'three tasks'); eq(new Set(a.map((x) => x.id)).size, 3, 'all different');
+  const days = Array.from({ length: 20 }, (_, i) => V.rollTasks(s, `2026-04-${String(i + 1).padStart(2, '0')}`).map((x) => x.id).join());
+  ok(new Set(days).size > 10, 'tasks rotate between days');
+  const fresh = S.newSave();
+  for (let i = 1; i <= 28; i++) for (const tk of V.rollTasks(fresh, `2026-02-${String(i).padStart(2, '0')}`)) ok(!['final', 'stars3', 'early', 'chest', 'challenge'].includes(tk.id), 'a new player only gets tasks they can do: ' + tk.id);
+  // play moves them: force a known set for the day
+  const day = '2026-03-02', now = at(day);
+  s.valley.daily = { date: day, tasks: ['kills', 'win', 'build'].map((id) => ({ id, goal: V.TASKS[id].goal, n: 0, reward: V.TASKS[id].reward, claimed: false })) };
+  S.applyOutcome(s, battleOut('reed_creek', { mode: 'replay', won: false, health: 0, key: 'k1', wavesDone: 2, stats: { ...cleanStats(), kills: 70 } }), now);
+  S.applyOutcome(s, battleOut('reed_creek', { mode: 'replay', key: 'k1', wavesDone: 9, stats: { ...cleanStats(), kills: 90 } }), now + 1);
+  eq(s.valley.daily.tasks.map((x) => x.n), [90, 1, 0], 'kills counted once across loss and retry; the win counted');
+  V.earn(s, 1000); V.buildPlot(s, 'stone', 'homes', day);
+  eq(s.valley.daily.tasks.map((x) => x.n), [90, 1, 1], 'building moves the build task');
+  const h = s.valley.harvest;
+  eq([V.claimTask(s, day, 0), V.claimTask(s, day, 1), V.claimTask(s, day, 1), V.claimTask(s, day, 2)], [0, V.TASKS.win.reward, 0, V.TASKS.build.reward], 'finished tasks pay once; unfinished pay nothing');
+  eq(s.valley.harvest - h, V.TASKS.win.reward + V.TASKS.build.reward, 'paid through earn');
+  // a new day replaces the tasks
+  const next = V.ensureDaily(s, '2026-03-03');
+  eq([s.valley.daily.date, next.every((x) => x.n === 0 && !x.claimed)], ['2026-03-03', true], 'new day, new tasks');
+  eq(V.builderNews(S.newSave(), day), 1, 'a new player sees the basket as news');
 });
 
 // ── summary ──────────────────────────────────────────────────────────────────

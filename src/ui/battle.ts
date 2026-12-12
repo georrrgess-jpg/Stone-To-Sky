@@ -1,17 +1,59 @@
 // Battle screen: HUD, tower cards, selection panel, building projects, pause and results.
+// The HUD is built once and patched in place: each part keeps a signature of its inputs and is only rebuilt when
+// that changes, so kills, shots and leaks never rebuild the card rail or the tower panel.
 import type { Priority, Role } from '../types';
 import type { App, Screen } from '../app';
 import { ENEMY, ERAS, MAP_ERA } from '../data/eras';
-import { TOWER } from '../data/towers';
+import { TOWER, statsOf } from '../data/towers';
 import { Outcome, Reward, advanceRun, applyOutcome, cleared, liveRandom, nextStoryMap, rosterFor } from '../meta/save';
 import { BattleView } from '../render/world';
 import { spriteEl, towerSprite } from '../render/assets';
-import { Battle, DT, Tower } from '../sim/battle';
-import { ERA_LANDMARK, MAP_BUILDING, finalLine, finalName, mapName, projectLine, projectName, roleName, t, towerLine, towerName } from '../strings';
-import { btn, clear, h, icon, roleChip, stars } from './dom';
+import { Battle, DT, SPEEDS, Tower, roleBadges } from '../sim/battle';
+import { audio } from '../audio';
+import { ERA_LANDMARK, MAP_BUILDING, ROLE_TEXT, finalLine, finalName, mapName, projectLine, projectName, roleName, t, towerLine, towerName } from '../strings';
+import { badgeIcons, btn, clear, h, icon, roleChip, setText } from './dom';
+import { lastHarvest, withPerks } from '../meta/valley';
+import { harvestIcon } from './builder';
+import { Tips, TipSpec } from './tips';
 
 const RULE_TEXT: Record<string, string> = { channels: 'rule.channels', crossing: 'rule.crossing', crossing1: 'rule.crossing', formation: 'rule.formation', tide: 'rule.tide', fleet: 'rule.tide', rail: 'rule.rail', platforms: 'rule.platforms', marks: 'rule.marks', power: 'rule.power', blackout: 'rule.blackout', outage: 'rule.blackout', ram: 'rule.ram', crawler: 'rule.crawler', escort: 'rule.converge' };
 const PRIOS: Priority[] = ['first', 'strong', 'crowd'];
+const PER_SEC = new Set(['zone', 'beam', 'patrol', 'block']);
+/** Special stats shown in the upgrade preview: key, label id and how to print a value. */
+const SPECIAL: [string, string, (v: number) => string][] = [
+  ['burst', 'stat.burst', (v) => '×' + v], ['crews', 'stat.crews', (v) => String(v)], ['chain', 'stat.chain', (v) => '×' + v], ['pierce', 'stat.pierce', (v) => String(v)],
+  ['ap', 'stat.ap', (v) => String(Math.round(v * 10) / 10)], ['splash', 'stat.splash', (v) => String(Math.round(v))], ['stagger', 'stat.stun', (v) => v.toFixed(1) + 's'],
+  ['slow', 'stat.slow', (v) => Math.round((1 - v) * 100) + '%'], ['burn', 'stat.burn', (v) => Math.round(v) + '/s'], ['mark', 'stat.mark', (v) => v.toFixed(1) + 's'],
+  ['push', 'stat.push', (v) => String(Math.round(v))], ['radius', 'stat.radius', (v) => String(Math.round(v))], ['guards', 'stat.guards', (v) => String(v)],
+  ['hold', 'stat.hold', (v) => String(Math.round(v * 10) / 10)], ['uses', 'stat.uses', (v) => String(v)],
+];
+const r1 = (v: number) => (Math.abs(v) >= 10 ? String(Math.round(v)) : String(Math.round(v * 10) / 10));
+
+/** One stat line: label, old value, new value (new stats show only the new value). */
+function deltaChips(def: string, lvl: number, br: number, nl: number, nb: number, max = 5): HTMLElement {
+  const a = statsOf(def, lvl, br) as unknown as Record<string, number>, b = statsOf(def, nl, nb) as unknown as Record<string, number>;
+  const perSec = PER_SEC.has(TOWER[def].kind);
+  const rows: HTMLElement[] = [];
+  const add = (label: string, va: number | undefined, vb: number | undefined, fmt: (v: number) => string, betterLow = false) => {
+    if (vb === undefined || vb === va || rows.length >= max) return;
+    const up = va === undefined ? true : betterLow ? vb < va : vb > va;
+    rows.push(h('span', { class: 'dl ' + (up ? 'up' : 'down') }, h('small', null, t(label)), va !== undefined ? h('em', null, fmt(va)) : null, h('b', null, (va === undefined ? '+' : '') + fmt(vb))));
+  };
+  if (a.dmg > 0 || b.dmg > 0) add(perSec ? 'stat.dps' : 'stat.dmg', a.dmg, b.dmg, r1);
+  add('stat.range', Math.round(a.range), Math.round(b.range), (v) => String(v));
+  if (!perSec && a.cd > 0 && b.cd > 0) add('stat.rate', Math.round(100 / a.cd) / 100, Math.round(100 / b.cd) / 100, (v) => v.toFixed(2));
+  for (const [k, label, fmt] of SPECIAL) add(label, a[k], b[k], fmt, k === 'slow');
+  return h('span', { class: 'deltas' }, rows);
+}
+/** Current key numbers for the panel header line. */
+function statLine(def: string, lvl: number, br: number): HTMLElement {
+  const s = statsOf(def, lvl, br), perSec = PER_SEC.has(TOWER[def].kind);
+  const parts: [string, string][] = [];
+  if (s.dmg > 0) parts.push([t(perSec ? 'stat.dps' : 'stat.dmg'), r1(s.dmg) + (s.burst && s.burst > 1 ? '×' + s.burst : '')]);
+  if (s.range) parts.push([t('stat.range'), String(Math.round(s.range))]);
+  if (!perSec && s.cd > 0) parts.push([t('stat.rate'), (1 / s.cd).toFixed(2)]);
+  return h('div', { class: 'panel-stats' }, parts.map(([k, v]) => h('span', null, h('small', null, k), h('b', null, v))));
+}
 
 export class BattleScreen implements Screen {
   el: HTMLElement;
@@ -21,37 +63,55 @@ export class BattleScreen implements Screen {
   speed = 1;
   private acc = 0;
   private done = false;
+  /** paused by a tip that waits for "Got it" */
+  private held = false;
+  private panelSx = 0;
   private drag: { def: string; x: number; y: number; moved: boolean; id: number } | null = null;
   private els: Record<string, HTMLElement> = {};
-  private sig = '';
+  private sig: Record<string, string> = {};
   private down: { x: number; y: number } | null = null;
   private off: (() => void)[] = [];
+  private tips: Tips;
+  private prevSup = -1;
+  private meterOn: boolean;
+  private meterAt = 0;
+  private meterRows: { el: HTMLElement; key: string; spr: HTMLElement; name: HTMLElement; bar: HTMLElement; val: HTMLElement }[] = [];
+  private roleQ: Role[] = [];
+  private roleTimer = 0;
 
   constructor(public app: App, b: Battle) {
     this.b = b;
     const era = b.map.era;
     this.speed = app.save.settings.fast ? 2 : 1;
+    audio.setSpeed(this.speed);
+    this.meterOn = !!app.save.seen['ui:meter'];
     this.view = { battle: b, selected: 0, placing: '', hoverSite: '', linkFor: 0, moving: 0, previewProject: -1, alpha: 1, trim: app.trim(era), crew: app.crew(era), contrast: app.save.settings.contrast, reduced: app.save.settings.reduced, prev: new Map(), hint: '' };
     const E = this.els;
     this.el = h('div', { class: 'battle' },
-      (E.tl = h('div', { class: 'hud hud-tl' })),
+      (E.tl = h('div', { class: 'hud hud-tl' },
+        h('div', { class: 'pill pill-map' }, h('b', null, mapName(b.map.id)), h('span', null, (E.waveN = h('span', null, '')), (E.stack = h('em', { class: 'stack hidden' }, ''))), (E.waveBar = h('i', { class: 'wave-bar' }, h('i')))))),
       h('div', { class: 'hud hud-tr' },
-        (E.sup = h('div', { class: 'pill pill-num', title: t('supplies') }, icon('supplies', 22), (E.supN = h('b', null, '0')))),
-        (E.gate = h('div', { class: 'pill pill-num', title: t('gateHealth') }, icon('gate', 22), (E.gateN = h('b', null, '0')))),
-        (E.speed = btn('1×', 'round', () => this.setSpeed(this.speed === 1 ? 2 : 1), undefined, { 'aria-label': 'Speed' })),
+        (E.sup = h('div', { class: 'pill pill-num pill-sup', title: t('supplies') }, icon('supplies', 22), (E.supN = h('b', null, '0')))),
+        (E.gate = h('div', { class: 'pill pill-num pill-gate', title: t('gateHealth') }, icon('gate', 22), (E.gateN = h('b', null, '0')))),
+        (E.speed = btn('1×', 'round speed', () => this.cycleSpeed(), undefined, { 'aria-label': t('speed'), title: t('speed') + ' (F)' })),
+        (E.meterB = btn(null, 'round meter-b', () => this.toggleMeter(), 'bars', { 'aria-label': t('meter'), title: t('meter') + ' (M)' })),
         btn(null, 'round', () => this.pause(true), 'pause', { 'aria-label': t('pause') })),
-      (E.hint = h('div', { class: 'hint' })),
+      (E.side = h('div', { class: 'side-l' }, (E.role = h('div', { class: 'newrole hidden', 'aria-live': 'polite', role: 'button', title: t('close') })), (E.meter = h('div', { class: 'meter hidden' })))),
+      (E.sideR = h('div', { class: 'side-r' })),
+      (E.hint = h('div', { class: 'hint hidden' })),
       (E.rail = h('div', { class: 'rail' })),
       (E.bl = h('div', { class: 'hud hud-bl' })),
       (E.panel = h('div', { class: 'panel hidden' })),
+      (E.tipHost = h('div', { class: 'tip-host' })),
       (E.over = h('div', { class: 'overlay hidden' })));
+    this.tips = new Tips(app, E.tipHost);
     const cv = app.world.canvas;
     const on = <K extends keyof HTMLElementEventMap>(target: EventTarget, type: K, fn: (e: HTMLElementEventMap[K]) => void) => { target.addEventListener(type, fn as EventListener); this.off.push(() => target.removeEventListener(type, fn as EventListener)); };
     on(cv, 'pointerdown', (e) => { this.down = { x: e.clientX, y: e.clientY }; });
     on(cv, 'pointermove', (e) => { if (this.view.placing || this.view.moving) this.hover(e.clientX, e.clientY); });
     on(cv, 'pointerup', (e) => { if (this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) < 14) this.tap(e.clientX, e.clientY); this.down = null; });
     on(window, 'keydown', (e) => this.key(e as KeyboardEvent));
-    // card drags are tracked on the window so a rebuilt card rail cannot drop the gesture
+    // card drags are tracked on the window so a re-rendered card cannot drop the gesture
     on(window, 'pointermove', (e) => {
       const g = this.drag; if (!g || g.id !== (e as PointerEvent).pointerId) return;
       const pe = e as PointerEvent, v = this.view;
@@ -70,21 +130,34 @@ export class BattleScreen implements Screen {
       if (s) this.build(g.def, s); else this.cancel();
     });
     on(window, 'pointercancel', () => { if (this.drag) { this.drag = null; this.cancel(); } });
+    // the new-enemy card leaves on a tap
+    E.role.addEventListener('click', () => this.dropRole());
     if (b.map.lesson && b.st.towers.length === 0 && b.st.wave === 0) this.view.placing = 'sling';
     this.refresh(true);
     if (b.st.phase === 'wave') this.pause(true);
   }
-  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; }
+  /** The card rail sits along the bottom on squarer screens (same rule as the stylesheet), whatever its length. */
+  private railBottom() { return window.matchMedia('(max-aspect-ratio: 3/2)').matches; }
+  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; this.app.world.avoid = []; clearTimeout(this.roleTimer); this.tips.hide(); }
   resize() {
     const r = this.els.rail.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
-    const bottom = r.width > r.height * 1.5;
+    const bottom = this.railBottom();
     this.app.world.setView(this.b.map.era, this.b.map.cam, this.b.map, bottom ? { l: 6, t: 44, r: 6, b: ui.bottom - r.top + 4 } : { l: 6, t: 44, r: ui.right - r.left + 4, b: 6 });
+    this.placePanel();
+    this.tips.place();
+    this.syncAvoid();
+  }
+  /** Tell the renderer which screen boxes the HUD covers, so road entry markers show beside them, not under them. */
+  private syncAvoid() {
+    const ui = this.el.getBoundingClientRect();
+    this.app.world.avoid = [this.els.bl, this.els.tl, this.el.querySelector('.hud-tr') as HTMLElement].filter((e) => e && e.childElementCount)
+      .map((e) => { const r = e.getBoundingClientRect(); return { l: r.left - ui.left, t: r.top - ui.top, r: r.right - ui.left, b: r.bottom - ui.top }; }).filter((q) => q.r > q.l);
   }
 
   // ── frame loop ─────────────────────────────────────────────────────────────
   frame(now: number, dt: number) {
     const b = this.b, st = b.st;
-    if (!this.paused && st.phase === 'wave') {
+    if (!this.paused && !this.held && st.phase === 'wave') {
       this.acc += dt * this.speed;
       let n = 0;
       while (this.acc >= DT && n++ < 8 && st.phase === 'wave') {
@@ -98,7 +171,13 @@ export class BattleScreen implements Screen {
     } else this.view.alpha = 1;
     if (b.events.length) {
       for (const e of b.events) {
-        if (e.type === 'wave_clear') { if (e.a) this.app.world.floatText(b.map.gate.x - 40, b.map.gate.y, '+' + e.a); this.view.selected = 0; this.app.stash(); }
+        if (e.type === 'wave_clear') {
+          if (e.a) this.app.world.floatText(b.map.gate.x - 40, b.map.gate.y, '+' + e.a);
+          // a wave can clear while a later one is still running: only tidy up once the field is quiet
+          if (st.phase === 'plan') { this.view.selected = 0; this.app.stash(); }
+        }
+        if (e.type === 'leak') this.gateHit(e.n || 1);
+        if (e.type === 'newRole' && e.s) this.queueRole(e.s as Role);
         if (e.type === 'win' || e.type === 'lose') this.finish(e.type === 'win');
         if (e.type === 'retry') this.app.world.setView(b.map.era, b.map.cam, b.map, this.app.world.pad);
       }
@@ -107,8 +186,13 @@ export class BattleScreen implements Screen {
     }
     this.app.world.drawBattle(this.view, now, dt);
     this.refresh(false);
+    if (this.meterOn && now - this.meterAt > 0.25) { this.meterAt = now; this.patchMeter(); }
   }
-  setSpeed(s: number) { this.speed = s; this.app.save.settings.fast = s === 2; this.app.sfx('tap'); this.refresh(true); }
+  setSpeed(s: number) {
+    this.speed = s; this.app.save.settings.fast = s >= 2; audio.setSpeed(s);
+    this.app.sfx('tap'); this.tips.hide('speed'); this.refresh(true);
+  }
+  private cycleSpeed() { const i = SPEEDS.indexOf(this.speed as 1 | 2 | 3); this.setSpeed(SPEEDS[(i + 1) % SPEEDS.length]); }
   pause(on: boolean) {
     if (this.done) return;
     this.paused = on;
@@ -116,10 +200,14 @@ export class BattleScreen implements Screen {
   }
   private key(e: KeyboardEvent) {
     if (this.done) return;
+    if (this.held && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) { e.preventDefault(); this.tips.hide(); return; }
     if (e.key === ' ') { e.preventDefault(); if (this.b.st.phase === 'plan') this.startWave(); else this.pause(!this.paused); }
     else if (e.key === 'Escape') { if (this.view.placing || this.view.selected || this.view.linkFor || this.view.moving) this.cancel(); else this.pause(!this.paused); }
+    else if (this.paused) return;
     else if (e.key === 'u' || e.key === 'z') this.undo();
-    else if (e.key === 'f') this.setSpeed(this.speed === 1 ? 2 : 1);
+    else if (e.key === 'f') this.cycleSpeed();
+    else if (e.key === 'm') this.toggleMeter();
+    else if (e.key === 'e' || e.key === 'n') this.callEarly();
     else if (/^[1-5]$/.test(e.key)) { const id = this.cards()[parseInt(e.key, 10) - 1]; if (id) this.pick(id); }
   }
 
@@ -127,7 +215,7 @@ export class BattleScreen implements Screen {
   private siteAt(cx: number, cy: number, r = 48): string {
     const p = this.app.world.toWorld(cx, cy);
     let best = '', bd = r;
-    for (const id of this.b.st.sitesOpen) { const s = this.b.site(id)!; const d = Math.hypot(s.x - p.x, (s.y - p.y) * 1.3); if (d < bd && !this.b.towerAt(id)) { bd = d; best = id; } }
+    for (const id of this.b.st.sitesOpen) { const s = this.b.site(id); if (!s) continue; const d = Math.hypot(s.x - p.x, (s.y - p.y) * 1.3); if (d < bd && !this.b.towerAt(id)) { bd = d; best = id; } }
     return best;
   }
   private towerAt(cx: number, cy: number): Tower | null {
@@ -138,21 +226,25 @@ export class BattleScreen implements Screen {
   }
   private hover(cx: number, cy: number) { this.view.hoverSite = this.siteAt(cx, cy, 70); }
   private tap(cx: number, cy: number) {
-    if (this.done || this.paused) return;
+    if (this.done || this.paused || this.held) return;
     const b = this.b, v = this.view;
     if (v.placing) { const s = this.siteAt(cx, cy); if (s) this.build(v.placing, s); else if (!b.map.lesson || b.st.towers.length) { const tw = this.towerAt(cx, cy); this.cancel(); if (tw) this.select(tw.id); } else this.say('line.pickSpot'); return; }
     if (v.moving) { const s = this.siteAt(cx, cy); if (s && b.move(v.moving, s)) { v.moving = 0; v.hoverSite = ''; this.refresh(true); } else this.cancel(); return; }
+    // lesson, first build: a tap on a free spot with no card chosen builds the only tower on offer
+    if (b.map.lesson && b.st.towers.length === 0 && b.st.wave === 0 && b.st.phase === 'plan') { const s = this.siteAt(cx, cy); if (s) { this.build('sling', s); return; } }
     const tw = this.towerAt(cx, cy);
     if (v.linkFor) { if (tw && tw.id !== v.linkFor && b.toggleLink(v.linkFor, tw.id)) { this.refresh(true); } else { v.linkFor = 0; this.refresh(true); } return; }
     if (tw) this.select(tw.id === v.selected ? 0 : tw.id); else this.select(0);
   }
   private cancel() { const v = this.view; v.placing = ''; v.hoverSite = ''; v.linkFor = 0; v.moving = 0; v.selected = 0; this.refresh(true); }
   private say(id: string, vars?: Record<string, string | number>) { this.app.toast(t(id, vars)); }
-  private select(id: number) { this.view.selected = id; this.view.linkFor = 0; this.view.moving = 0; if (id) this.app.sfx('tap'); this.refresh(true); }
+  private select(id: number) { this.view.selected = id; this.view.linkFor = 0; this.view.moving = 0; if (id) { this.app.sfx('tap'); this.app.clearToast(); } this.refresh(true); }
   private pick(def: string) {
-    if (this.b.st.supplies < TOWER[def].cost) { this.app.sfx('invalid'); this.say('line.invalid'); return; }
+    if (this.b.st.supplies < TOWER[def].cost) { this.deny(); this.shake(this.els.rail.querySelector(`[data-tower="${def}"]`)); return; }
     this.view.selected = 0; this.view.linkFor = 0; this.view.moving = 0;
-    this.view.placing = this.view.placing === def ? '' : def; this.view.hoverSite = '';
+    // in the lesson's first build the hint says "tap a tower, then a spot": tapping the chosen card keeps it chosen
+    const firstLesson = this.b.map.lesson && this.b.st.towers.length === 0 && this.b.st.wave === 0;
+    this.view.placing = this.view.placing === def && !firstLesson ? '' : def; this.view.hoverSite = '';
     this.app.sfx('tap'); this.refresh(true);
   }
   private build(def: string, site: string) {
@@ -161,6 +253,7 @@ export class BattleScreen implements Screen {
     this.b.place(def, site);
     this.app.buzz();
     this.view.placing = ''; this.view.hoverSite = '';
+    this.tips.hide('build');
     this.refresh(true);
   }
   private undo() { if (this.b.undo()) { this.view.selected = 0; this.refresh(true); } }
@@ -169,7 +262,127 @@ export class BattleScreen implements Screen {
     if (b.st.phase !== 'plan' || this.done) return;
     if (b.projectReady()) { this.showProject(); return; }
     this.cancel();
-    if (b.startWave()) { this.acc = 0; this.app.stash(); this.refresh(true); }
+    if (b.startWave()) { this.acc = 0; this.tips.hide('start'); this.app.stash(); this.refresh(true); }
+  }
+  private callEarly() {
+    const b = this.b;
+    if (this.done || !b.canCallEarly()) return;
+    const bonus = b.earlyBonus();
+    if (b.callEarly()) { this.tips.hide('early'); if (bonus) this.floatOn(this.els.sup, '+' + bonus, 'up'); this.refresh(true); }
+  }
+
+  // ── small HUD effects ──────────────────────────────────────────────────────
+  private floatOn(host: HTMLElement, text: string, cls: string) {
+    const f = h('i', { class: 'float-n ' + cls }, text);
+    host.append(f);
+    setTimeout(() => f.remove(), 1300);
+  }
+  private shake(el: Element | null) { if (!el) return; el.classList.remove('nope'); void (el as HTMLElement).offsetWidth; el.classList.add('nope'); }
+  /** Gate damage shows on the health chip only (a flash and a floating -N), never as a screen shake or tint. */
+  private gateHit(n: number) {
+    const g = this.els.gate;
+    g.classList.remove('hit'); void g.offsetWidth; g.classList.add('hit');
+    this.floatOn(g, '-' + n, 'down');
+  }
+  private queueRole(role: Role) {
+    const key = 'role:' + role, s = this.app.save;
+    if (s.seen[key]) return;
+    s.seen[key] = true;
+    this.roleQ.push(role);
+    if (this.els.role.classList.contains('hidden')) this.nextRole();
+  }
+  private dropRole() {
+    const R = this.els.role;
+    if (R.classList.contains('hidden') || R.classList.contains('out')) return;
+    clearTimeout(this.roleTimer);
+    R.classList.add('out'); this.roleTimer = window.setTimeout(() => this.nextRole(), 250);
+  }
+  /** Place the card on the side away from where enemies walk in (route starts), below the top controls. */
+  private roleSide() {
+    const w = this.app.world, ui = this.el.getBoundingClientRect();
+    const xs = this.b.map.built.map((r) => Math.max(0, Math.min(ui.width, w.toScreen(r.pts[0][0], r.pts[0][1]).x)));
+    const avg = xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length);
+    const right = avg < ui.width / 2;
+    const rail = this.els.rail.getBoundingClientRect();
+    const sideRail = !this.railBottom() && rail.width > 0;
+    const host = right ? this.els.sideR : this.els.side;
+    if (right) host.style.right = Math.round((sideRail ? ui.right - rail.left : 0) + 8) + 'px';
+    if (this.els.role.parentElement !== host) host.prepend(this.els.role);
+  }
+  /** New-enemy card: shown once per role, ever; a tap closes it, otherwise it leaves by itself. Hidden under a tower panel. */
+  private nextRole() {
+    const R = this.els.role, role = this.roleQ.shift();
+    clearTimeout(this.roleTimer);
+    if (!role) { R.classList.add('hidden'); clear(R); return; }
+    const era = this.b.map.era, d = ENEMY[role];
+    const badges: string[] = roleBadges(role);
+    clear(R);
+    R.append(h('div', { class: 'nr-art' }, roleChip(role, era, 52)),
+      h('div', { class: 'nr-text' }, h('small', null, t('newEnemy')), h('b', null, roleName(role)),
+        badges.length ? h('span', { class: 'nr-badges' }, badges.map((x) => h('span', { class: 'tag' }, badgeIcons([x], 13), t('badge.' + x)))) : null,
+        h('p', null, ROLE_TEXT[role] ? ROLE_TEXT[role][2] : ''),
+        d.leak > 1 ? h('small', { class: 'nr-gate' }, icon('gate', 13), t('line.costsGate', { n: d.leak })) : null));
+    this.roleSide();
+    R.classList.remove('hidden', 'out');
+    this.app.persist();
+    this.roleTimer = window.setTimeout(() => { R.classList.add('out'); this.roleTimer = window.setTimeout(() => this.nextRole(), 350); }, 6000);
+  }
+
+  // ── damage meter ───────────────────────────────────────────────────────────
+  private toggleMeter() {
+    this.meterOn = !this.meterOn;
+    this.app.save.seen['ui:meter'] = this.meterOn;
+    this.tips.hide('meter');
+    this.app.sfx('tap');
+    this.refresh(true);
+    if (this.meterOn) this.patchMeter();
+  }
+  private baseName(key: string, def: string): string {
+    if (key === 'hazard') return t('meter.hazard');
+    const tw = this.b.tower(parseInt(key, 10));
+    return tw && tw.lvl >= 2 ? finalName(tw.def, tw.branch) : towerName(def);
+  }
+  /** Meter and results name: towers that share a name get a number in build order ("Long Shot 2"). */
+  private meterName(key: string, def: string): string {
+    const name = this.baseName(key, def);
+    if (key === 'hazard') return name;
+    const same = Object.entries(this.b.st.dmg || {}).filter(([k, e]) => k !== 'hazard' && this.baseName(k, e.def) === name).map(([k]) => parseInt(k, 10)).sort((a, c) => a - c);
+    return same.length > 1 ? name + ' ' + (same.indexOf(parseInt(key, 10)) + 1) : name;
+  }
+  /** Live meter: five fixed rows updated in place a few times a second. */
+  private patchMeter() {
+    const M = this.els.meter, st = this.b.st;
+    if (!this.meterRows.length) {
+      clear(M);
+      M.append(h('div', { class: 'meter-head' }, icon('bars', 14), h('b', null, t('meter.title'))));
+      for (let i = 0; i < 5; i++) {
+        const spr = h('span', { class: 'm-spr' }), name = h('span', { class: 'm-name' }), bar = h('i'), val = h('b', { class: 'num' });
+        const el = h('div', { class: 'm-row hidden' }, spr, h('span', { class: 'm-mid' }, name, h('span', { class: 'm-bar' }, bar)), val);
+        M.append(el);
+        const row = { el, key: '', spr, name, bar, val };
+        // a tap on a row points out that tower on the map (selects it)
+        el.addEventListener('click', () => { const tw = this.b.tower(parseInt(row.key, 10)); if (tw && !this.done) this.select(tw.id); });
+        this.meterRows.push(row);
+      }
+      M.append(h('small', { class: 'm-none muted' }, t('meter.none')));
+    }
+    const list = Object.entries(st.dmg || {}).filter(([, e]) => e.dmg >= 1).sort((a, b) => b[1].dmg - a[1].dmg).slice(0, 5);
+    const top = list.length ? list[0][1].dmg : 1;
+    this.meterRows.forEach((r, i) => {
+      const it = list[i];
+      r.el.classList.toggle('hidden', !it);
+      if (!it) return;
+      const [key, e] = it;
+      if (r.key !== key) {
+        r.key = key; clear(r.spr);
+        const tw = this.b.tower(parseInt(key, 10));
+        r.spr.append(key === 'hazard' ? icon('flag', 18) : spriteEl(tw ? towerSprite(tw.def, tw.lvl, tw.branch) : e.def, 22, 20));
+      }
+      setText(r.name, this.meterName(key, e.def));
+      r.bar.style.width = Math.max(3, Math.round((e.dmg / top) * 100)) + '%';
+      setText(r.val, String(Math.round(e.dmg)));
+    });
+    (M.lastElementChild as HTMLElement).classList.toggle('hidden', list.length > 0);
   }
 
   // ── HUD ────────────────────────────────────────────────────────────────────
@@ -197,92 +410,209 @@ export class BattleScreen implements Screen {
     if (st.cfg.mode === 'preview') return t('tw.previewNote');
     return '';
   }
-  /** Rebuild HUD parts whose inputs changed. Cheap enough to call every frame. */
+  /** Patch the HUD. Cheap enough to call every frame: each part rebuilds only when its own inputs change. */
   refresh(force: boolean) {
-    const b = this.b, st = b.st, v = this.view, E = this.els;
-    const sel = b.tower(v.selected);
-    const sig = [st.phase, st.wave, st.supplies, st.health, st.towers.length, v.selected, v.placing, v.linkFor, v.moving, st.purchases.length, st.project, st.projectDue, this.speed, st.channel, st.reserve, st.blackout, sel ? sel.lvl + ':' + sel.branch + ':' + sel.prio + ':' + sel.links.length + ':' + sel.mode : '', st.freeMove].join('|');
-    if (!force && sig === this.sig) return;
-    this.sig = sig;
-    E.supN.textContent = String(st.supplies);
-    E.gateN.textContent = String(st.health);
+    const b = this.b, st = b.st, v = this.view, E = this.els, m = b.map;
+    const changed = (k: string, s: string) => { if (!force && this.sig[k] === s) return false; this.sig[k] = s; return true; };
+    // numbers and pills (text patches only)
+    setText(E.supN, String(st.supplies));
+    setText(E.gateN, String(st.health));
     E.gate.classList.toggle('low', st.health <= 5);
-    E.speed.firstElementChild!.textContent = this.speed + '×';
-    E.speed.classList.toggle('on', this.speed === 2);
-    const m = b.map;
-    clear(E.tl);
-    E.tl.append(h('div', { class: 'pill pill-map' }, h('b', null, mapName(m.id)), h('span', null, t('waveOf', { a: Math.min(st.wave + 1, b.totalWaves), b: b.totalWaves }))));
-    const hint = this.hintText();
-    E.hint.textContent = hint; E.hint.classList.toggle('hidden', !hint);
-    // tower cards
-    clear(E.rail);
-    E.rail.classList.toggle('dense', this.cards().length > 4 && window.innerHeight < 470);
-    for (const id of this.cards()) {
-      const d = TOWER[id];
-      const afford = st.supplies >= d.cost;
-      const card = h('button', { class: 'card' + (v.placing === id ? ' on' : '') + (afford ? '' : ' poor'), type: 'button', 'aria-label': t('line.builds', { name: towerName(id) }) + ', ' + d.cost, 'data-tower': id },
-        spriteEl(id, 52, 46), h('span', { class: 'card-name' }, towerName(id)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.cost)));
-      card.addEventListener('pointerdown', (e) => { this.drag = { def: id, x: e.clientX, y: e.clientY, moved: false, id: e.pointerId }; });
-      E.rail.append(card);
+    setText(E.speed.lastElementChild || E.speed, this.speed + '×');
+    E.speed.classList.toggle('on', this.speed > 1);
+    E.meterB.classList.toggle('on', this.meterOn);
+    E.meter.classList.toggle('hidden', !this.meterOn);
+    E.role.classList.toggle('under', !!v.selected);
+    const open = st.open ? st.open.length : 0;
+    setText(E.waveN, t('waveOf', { a: Math.min(st.wave + 1, b.totalWaves), b: b.totalWaves }));
+    E.stack.classList.toggle('hidden', open < 2);
+    if (open >= 2) { setText(E.stack, '×' + open); E.stack.title = t('line.wavesOpen', { n: open }); }
+    (E.waveBar.firstElementChild as HTMLElement).style.width = Math.round((100 * Math.min(b.totalWaves, st.wave + (st.phase === 'plan' ? 0 : 0.5))) / b.totalWaves) + '%';
+    // no hint while a tower panel or a sheet is open: the sheet title already says it
+    const hint = v.selected || !E.over.classList.contains('hidden') ? '' : this.hintText();
+    if (changed('hint', hint)) { E.hint.textContent = hint; E.hint.classList.toggle('hidden', !hint); }
+    // tower cards: built once per roster, then classes patched; a short pulse when supplies reach a price
+    const ids = this.cards();
+    const dense = ids.length > 4 && window.innerHeight < 470;
+    if (changed('rail', ids.join(',') + dense)) {
+      clear(E.rail);
+      E.rail.classList.toggle('dense', dense);
+      for (const id of ids) {
+        const d = TOWER[id];
+        const card = h('button', { class: 'card', type: 'button', 'aria-label': t('line.builds', { name: towerName(id) }) + ', ' + d.cost, 'data-tower': id },
+          spriteEl(id, 52, 46), h('span', { class: 'card-name' }, towerName(id)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.cost)));
+        card.addEventListener('pointerdown', (e) => { this.drag = { def: id, x: e.clientX, y: e.clientY, moved: false, id: e.pointerId }; });
+        E.rail.append(card);
+      }
+      this.prevSup = -1;
     }
-    // bottom-left: forecast, start, undo, rule buttons
+    if (this.prevSup !== st.supplies || force) {
+      E.rail.querySelectorAll<HTMLElement>('.card').forEach((card) => {
+        const cost = TOWER[card.dataset.tower!].cost;
+        card.classList.toggle('poor', st.supplies < cost);
+        if (this.prevSup >= 0 && this.prevSup < cost && st.supplies >= cost && !this.app.save.settings.reduced) { card.classList.remove('can'); void card.offsetWidth; card.classList.add('can'); }
+      });
+      if (this.prevSup >= 0 && st.supplies > this.prevSup && st.phase !== 'plan') { /* wave grants float at the gate already */ }
+      this.prevSup = st.supplies;
+    }
+    E.rail.querySelectorAll<HTMLElement>('.card').forEach((card) => card.classList.toggle('on', v.placing === card.dataset.tower));
+    // bottom-left: forecast and actions
+    const plan = st.phase === 'plan' && !this.done;
+    const early = !this.done && b.canCallEarly();
+    const blSig = [st.phase, st.wave, this.done, b.projectReady(), b.canUndo(), st.purchases.length, st.project, st.projectDue, st.channel, early, early ? b.earlyBonus() : 0, st.blackout, st.reserve, st.supplies >= 0 && plan ? this.undoRefund() : 0].join('|');
+    if (changed('bl', blSig)) { this.renderBottom(plan, early); this.sig.panel = ''; this.syncAvoid(); }
+    // tower panel: rebuilt when the selected tower or its affordable options change
+    const sel = b.tower(v.selected);
+    const d = sel ? TOWER[sel.def] : null;
+    const pSig = sel && d ? [sel.id, sel.lvl, sel.branch, sel.prio, sel.links.length, sel.mode, v.moving, v.linkFor, st.phase, st.freeMove, sel.moves, st.supplies >= d.upCost, st.supplies >= d.finalCost, st.supplies >= b.switchCost(sel), b.sellValue(sel), sel.fresh, b.canMove(sel)].join('|') : '';
+    if (changed('panel', pSig)) this.renderPanel();
+    if (!force) this.checkTips(); else requestAnimationFrame(() => this.checkTips());
+  }
+  private undoRefund(): number { const p = this.b.st.purchases; return p.length ? p[p.length - 1].cost : 0; }
+  private renderBottom(plan: boolean, early: boolean) {
+    const b = this.b, st = b.st, m = b.map, E = this.els;
     clear(E.bl);
-    if (st.phase === 'plan' && !this.done) {
-      const fc = b.forecast(st.wave);
-      const chips = h('div', { class: 'forecast', 'aria-label': t('line.forecast') });
+    const strip = (wave: number, label: string) => {
+      const fc = b.forecast(wave);
+      const chips = h('div', { class: 'forecast', 'aria-label': label }, h('small', { class: 'fc-label' }, label));
       let lastRoute = -1;
-      for (const g of fc) { if (lastRoute >= 0 && g.route !== lastRoute) chips.append(h('i', { class: 'sep' })); lastRoute = g.route; chips.append(h('span', { class: 'fc', title: roleName(g.role, true) }, roleChip(g.role as Role, m.era, 26), h('b', null, '×' + g.n), ENEMY[g.role as Role].leak > 1 ? h('em', null, '-' + ENEMY[g.role as Role].leak) : null)); }
+      for (const g of fc) {
+        if (lastRoute >= 0 && g.route !== lastRoute) chips.append(h('i', { class: 'sep' }));
+        lastRoute = g.route;
+        const leak = ENEMY[g.role as Role].leak;
+        chips.append(h('span', { class: 'fc', title: roleName(g.role, true) + (g.badges.length ? ' · ' + g.badges.map((x) => t('badge.' + x)).join(', ') : '') },
+          h('span', { class: 'fc-art' }, roleChip(g.role as Role, m.era, 28), g.badges.length ? badgeIcons(g.badges, 12) : null),
+          h('b', null, '×' + g.n), leak > 1 ? h('em', null, '-' + leak) : null));
+      }
+      return chips;
+    };
+    if (plan) {
       const row = h('div', { class: 'row' });
       row.append(btn(b.projectReady() ? t('line.project') : t('startWave'), 'primary big', () => this.startWave(), b.projectReady() ? 'flag' : 'play', { id: 'start-wave' }));
-      if (b.canUndo()) row.append(btn(t('undo'), 'ghost', () => this.undo(), 'undo'));
+      if (b.canUndo()) {
+        const last = st.purchases[st.purchases.length - 1];
+        const u = btn(t('undo'), 'ghost undo-b', () => this.undo(), 'undo', { title: t('undoLast', { what: t('undo.' + last.kind) }) + ' (U)' });
+        if (last.cost) u.append(h('small', { class: 'refund' }, '+' + last.cost));
+        row.append(u);
+      }
       if (st.project >= 0 && !st.projectDue && st.wave === (m.projectAfter ?? -9) + 1 && m.projects) row.append(btn(projectName(m.projects[st.project].id), 'ghost', () => { b.undoProject(); this.showProject(); }, 'swap', { title: t('line.projectUndo') }));
       if (m.channels) row.append(btn(t('line.channel') + ' ' + (st.channel + 1), 'ghost', () => { b.setChannel(1 - st.channel); this.refresh(true); }, 'wave'));
-      E.bl.append(chips, row);
-    } else if (st.phase === 'wave' && st.blackout && st.reserve > 0) {
-      E.bl.append(btn(t('line.reserve'), 'primary', () => { if (b.useReserve()) this.say('line.reserveUsed'); this.refresh(true); }, 'flag'));
+      E.bl.append(strip(st.wave, t('line.forecast')), row);
+    } else if (st.phase === 'wave') {
+      if (early) {
+        const bonus = b.earlyBonus();
+        const eb = btn(t('callEarly'), 'primary early-b', () => this.callEarly(), 'early', { id: 'call-early', title: t('callEarly') + ' (E)' });
+        if (bonus) eb.append(h('small', { class: 'bonus' }, icon('supplies', 13), t('line.earlyBonus', { n: bonus })));
+        E.bl.append(strip(st.wave + 1, t('line.nextWave')), h('div', { class: 'row' }, eb));
+      }
+      if (st.blackout && st.reserve > 0) E.bl.append(btn(t('line.reserve'), 'primary', () => { if (b.useReserve()) this.say('line.reserveUsed'); this.refresh(true); }, 'flag'));
     }
-    this.renderPanel();
   }
   private renderPanel() {
     const b = this.b, st = b.st, P = this.els.panel, v = this.view;
     const tw = b.tower(v.selected);
     clear(P);
     P.classList.toggle('hidden', !tw);
-    if (!tw) return;
+    if (!tw) { this.tips.hide('upgrade'); return; }
     // sit on the side away from the tower
-    const sx = this.app.world.toScreen(tw.x, tw.y).x;
-    P.classList.toggle('left', sx > this.app.world.w * 0.5);
+    this.panelSx = this.app.world.toScreen(tw.x, tw.y).x;
     const d = TOWER[tw.def];
     const plan = st.phase === 'plan';
     const title = tw.lvl >= 2 ? finalName(tw.def, tw.branch) : towerName(tw.def);
-    P.append(h('div', { class: 'panel-head' }, spriteEl(towerSprite(tw.def, tw.lvl, tw.branch), 44, 40), h('div', null, h('b', null, title), h('span', null, tw.lvl >= 2 ? finalLine(tw.def, tw.branch) : towerLine(tw.def))), btn(null, 'round small', () => this.select(0), 'close', { 'aria-label': t('close') })));
-    const acts = h('div', { class: 'panel-acts' });
+    const pips = h('span', { class: 'lvl-pips', title: t('tw.level', { n: tw.lvl + 1 }) }, [0, 1, 2].map((i) => h('i', { class: i <= tw.lvl ? 'on' : '' })));
+    P.append(h('div', { class: 'panel-head' }, spriteEl(towerSprite(tw.def, tw.lvl, tw.branch), 46, 42), h('div', null, h('b', null, title), h('span', null, tw.lvl >= 2 ? finalLine(tw.def, tw.branch) : towerLine(tw.def))), h('div', { class: 'panel-head-r' }, btn(null, 'round small', () => this.select(0), 'close', { 'aria-label': t('close') }), d.kind !== 'support' ? pips : null)));
+    if (d.kind !== 'support') P.append(statLine(tw.def, tw.lvl, tw.branch));
+    // the middle part scrolls on short screens; priority and Sell sit in a footer that always stays in view
+    const acts = h('div', { class: 'panel-acts panel-body' }), pin = h('div', { class: 'panel-acts panel-pin' });
     if (d.kind !== 'support') {
-      if (tw.lvl === 0) acts.append(this.costBtn(t('upgrade'), d.upCost, 'up', () => { if (b.upgrade(tw.id)) this.refresh(true); else this.deny(); }));
+      if (tw.lvl === 0) {
+        const up = this.costBtn(t('upgrade'), d.upCost, 'up', () => { if (b.upgrade(tw.id)) { this.tips.hide('upgrade'); this.refresh(true); } else this.deny(); });
+        up.classList.add('upbig');
+        up.append(deltaChips(tw.def, 0, -1, 1, -1, 4));
+        acts.append(up, h('div', { class: 'panel-note' }, t('tw.thenPick')),
+          h('div', { class: 'peeks' }, [0, 1].map((br) => h('div', { class: 'peek ' + (br ? 'fb' : 'fa') }, spriteEl(towerSprite(tw.def, 2, br), 30, 28), h('span', null, h('b', null, finalName(tw.def, br)), h('small', null, finalLine(tw.def, br)))))));
+      }
       if (tw.lvl === 1) {
         acts.append(h('div', { class: 'panel-note' }, t('pickUpgrade')));
         for (const br of [0, 1]) acts.append(h('button', { class: 'btn final ' + (br ? 'fb' : 'fa') + (st.supplies < d.finalCost ? ' poor' : ''), type: 'button', onclick: () => { if (b.upgrade(tw.id, br)) this.refresh(true); else this.deny(); } },
-          spriteEl(towerSprite(tw.def, 2, br), 40, 36), h('span', { class: 'final-text' }, h('b', null, finalName(tw.def, br)), h('small', null, finalLine(tw.def, br))), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.finalCost))));
+          spriteEl(towerSprite(tw.def, 2, br), 40, 36), h('span', { class: 'final-text' }, h('b', null, finalName(tw.def, br)), h('small', null, finalLine(tw.def, br)), deltaChips(tw.def, 1, -1, 2, br, 3)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.finalCost))));
       }
       if (tw.lvl === 2 && plan) { const c = b.switchCost(tw); acts.append(this.costBtn(t('switch') + ': ' + finalName(tw.def, 1 - tw.branch), c, 'swap', () => { if (b.switchBranch(tw.id)) this.refresh(true); else this.deny(); })); }
       if (['shot', 'line', 'burst', 'beam', 'patrol'].includes(d.kind) && !d.base.pulse && d.base.uses === undefined) {
-        acts.append(h('div', { class: 'seg', role: 'group', 'aria-label': t('target') }, PRIOS.map((p) => h('button', { class: 'seg-b' + (tw.prio === p ? ' on' : ''), type: 'button', onclick: () => { b.setPriority(tw.id, p); this.app.sfx('tap'); this.refresh(true); } }, t(p)))));
+        pin.append(h('div', { class: 'seg prio', role: 'group', 'aria-label': t('target') }, PRIOS.map((p) => h('button', { class: 'seg-b' + (tw.prio === p ? ' on' : ''), type: 'button', title: t('prio.' + p), 'aria-pressed': String(tw.prio === p), onclick: () => { b.setPriority(tw.id, p); this.app.sfx('tap'); this.refresh(true); } }, icon(p, 16), h('span', null, t(p))))));
       }
     } else {
       acts.append(h('div', { class: 'panel-note' }, t('links', { a: tw.links.length, b: b.linkCap(tw) })));
       acts.append(btn(v.linkFor === tw.id ? t('line.pickTower') : t('link'), v.linkFor === tw.id ? 'primary' : 'ghost', () => { v.linkFor = v.linkFor === tw.id ? 0 : tw.id; this.refresh(true); }, 'link'));
       if (d.support === 'powerhub') acts.append(h('div', { class: 'seg' }, [0, 1].map((mode) => h('button', { class: 'seg-b' + (tw.mode === mode ? ' on' : ''), type: 'button', onclick: () => { b.setMode(tw.id, mode); this.refresh(true); } }, t(mode ? 'line.powerThree' : 'line.powerOne')))));
     }
-    const row = h('div', { class: 'row' });
+    const row = h('div', { class: 'row panel-foot' });
     if (b.canMove(tw)) row.append(btn(st.freeMove > 0 || tw.moves > 0 ? t('moveFree') : t('move'), v.moving === tw.id ? 'primary' : 'ghost', () => { v.moving = v.moving === tw.id ? 0 : tw.id; if (v.moving) this.say('line.moveSpot'); this.refresh(true); }, 'move'));
-    if (!tw.free) row.append(btn(t('sell') + ' +' + b.sellValue(tw), 'ghost danger', () => { if (b.sell(tw.id)) { v.selected = 0; this.refresh(true); } }, 'sell', { title: tw.fresh ? t('line.sellFull') : '' }));
-    acts.append(row);
-    P.append(acts);
+    if (!tw.free) {
+      const val = b.sellValue(tw), full = val >= tw.spent, mixed = !full && val > Math.floor(tw.spent * 0.75);
+      const sell = btn(t('sell') + ' +' + val, 'ghost danger sell-b', () => { if (b.sell(tw.id)) { v.selected = 0; this.refresh(true); } }, 'sell', { title: full ? t('line.sellFull') : mixed ? t('line.sellMixed') : '' });
+      sell.append(h('small', { class: 'sell-note' + (full ? ' full' : '') }, full ? t('sell.full') : mixed ? t('sell.mixed') : t('sell.part')));
+      row.append(sell);
+    }
+    pin.append(row);
+    if (acts.childElementCount) P.append(acts);
+    P.append(pin);
+    acts.addEventListener('scroll', () => this.panelCue(), { passive: true });
+    this.placePanel();
+  }
+  /** Measure after rendering: keep the panel between the top controls and whatever bar sits under it. */
+  private placePanel() {
+    const P = this.els.panel;
+    if (P.classList.contains('hidden')) return;
+    const ui = this.el.getBoundingClientRect(), E = this.els;
+    // the panel may cover the forecast strip; it stops above the bottom-left buttons
+    const blRow = E.bl.querySelector(':scope > .row, :scope > .btn') as HTMLElement | null;
+    const rail = E.rail.getBoundingClientRect(), bl = blRow ? blRow.getBoundingClientRect() : null;
+    const tops = [E.tl.getBoundingClientRect(), (this.el.querySelector('.hud-tr') as HTMLElement).getBoundingClientRect()];
+    const top = Math.max(...tops.map((r) => r.bottom - ui.top)) + 6;
+    const sideRail = !this.railBottom() && rail.width > 0;
+    const w = P.offsetWidth, pad = 8, sx = this.panelSx;
+    // pick the side that keeps the selected tower (about 40 px each way) in view
+    const xr = (sideRail ? rail.left - ui.left : ui.width) - pad - w;
+    const gapL = sx - 40 - (pad + w), gapR = xr - (sx + 40);
+    const left = gapR < 0 && gapL >= 0;
+    P.classList.toggle('left', left);
+    const x0 = left ? pad : xr, x1 = x0 + w;
+    let bottom = ui.height - pad;
+    for (const r of [rail, bl]) if (r && r.width && r.left - ui.left < x1 && r.right - ui.left > x0 && r.top - ui.top > top + 60) bottom = Math.min(bottom, r.top - ui.top - 6);
+    P.style.left = Math.round(x0) + 'px'; P.style.right = 'auto'; P.style.top = 'auto';
+    P.style.bottom = Math.round(ui.height - bottom) + 'px';
+    P.style.maxHeight = Math.round(bottom - top) + 'px';
+    this.panelCue();
+  }
+  /** A soft fade at the bottom of the scrolling part when more options sit below. */
+  private panelCue() {
+    const body = this.els.panel.querySelector('.panel-body') as HTMLElement | null;
+    if (body) body.classList.toggle('more', body.scrollHeight - body.scrollTop - body.clientHeight > 4);
   }
   private costBtn(label: string, cost: number, ic: string, fn: () => void): HTMLElement {
-    return h('button', { class: 'btn primary wide' + (this.b.st.supplies < cost ? ' poor' : ''), type: 'button', onclick: fn }, icon(ic, 18), h('span', null, label), h('span', { class: 'card-cost' }, cost ? icon('supplies', 12) : null, cost ? String(cost) : t('free')));
+    return h('button', { class: 'btn primary wide' + (this.b.st.supplies < cost ? ' poor' : ''), type: 'button', onclick: fn }, icon(ic, 18), h('span', { class: 'cb-label' }, label), h('span', { class: 'card-cost' }, cost ? icon('supplies', 12) : null, cost ? String(cost) : t('free')));
   }
   private deny() { this.app.sfx('invalid'); this.say('line.invalid'); }
+
+  // ── one-time tips ──────────────────────────────────────────────────────────
+  private checkTips() {
+    if (this.done || this.paused || this.tips.cur) return;
+    const b = this.b, st = b.st, m = b.map, E = this.els, lesson = m.lesson && st.cfg.mode === 'story';
+    const show = (spec: TipSpec) => this.tips.show(spec);
+    if (st.phase === 'plan' && !this.els.over.classList.contains('hidden')) return;
+    if (st.phase === 'plan') {
+      if (!lesson && st.towers.length === 0) show({ id: 'build', anchor: () => E.rail.querySelector('.card:not(.poor)') || E.rail.firstElementChild });
+      else if (!lesson && st.wave === 0 && st.towers.length > 0 && !this.view.selected) show({ id: 'start', anchor: () => document.getElementById('start-wave') });
+      else if (!lesson && st.wave >= 2 && Object.keys(st.dmg || {}).length) show({ id: 'meter', anchor: () => E.meterB });
+      if (!lesson && this.view.selected) { const tw = b.tower(this.view.selected); if (tw && tw.lvl === 0 && TOWER[tw.def].kind !== 'support') show({ id: 'upgrade', anchor: () => E.panel.querySelector('.upbig') }); }
+    } else if (st.phase === 'wave') {
+      if (b.canCallEarly()) {
+        // one of the two tips that pause the battle until "Got it"
+        if (this.tips.show({ id: 'early', block: true, anchor: () => document.getElementById('call-early') }, () => { this.held = false; })) this.held = true;
+      } else if (st.waveT > 1.5) show({ id: 'speed', anchor: () => E.speed });
+    }
+  }
 
   // ── overlays ───────────────────────────────────────────────────────────────
   private openOver(cls: string, ...kids: (Node | null)[]): HTMLElement {
@@ -290,13 +620,15 @@ export class BattleScreen implements Screen {
     clear(O); O.className = 'overlay ' + cls;
     const box = h('div', { class: 'sheet', role: 'dialog' }, ...kids);
     O.append(box);
+    this.els.hint.classList.add('hidden'); this.sig.hint = '';
     return box;
   }
-  private closeOver() { this.els.over.className = 'overlay hidden'; clear(this.els.over); this.view.previewProject = -1; }
+  private closeOver() { this.els.over.className = 'overlay hidden'; clear(this.els.over); this.view.previewProject = -1; this.tips.hide('projects'); }
   private showProject() {
     const b = this.b, m = b.map;
     if (!m.projects) return;
     this.view.selected = 0;
+    this.refresh(true);
     const cards = m.projects.map((p, i) => {
       const c = h('button', { class: 'proj', type: 'button' }, h('b', null, projectName(p.id)), h('span', null, projectLine(p.id)), h('em', null, t('choose')));
       const show = () => { this.view.previewProject = i; cards.forEach((x, k) => x.classList.toggle('on', k === i)); };
@@ -306,21 +638,24 @@ export class BattleScreen implements Screen {
     });
     this.openOver('low', h('div', { class: 'sheet-title' }, t('line.project'), h('small', null, t('line.holdPreview'))), h('div', { class: 'proj-row' }, cards));
     this.view.previewProject = 0; cards[0].classList.add('on');
+    // the second tip that waits for "Got it" (planning time, so nothing is running anyway)
+    requestAnimationFrame(() => this.tips.show({ id: 'projects', block: true, side: 't', anchor: () => this.els.over.querySelector('.sheet') }));
   }
   private showPause() {
     const b = this.b, s = this.app.save.settings;
     const exit = () => { this.app.stash(); this.leave(); };
-    this.openOver('center', h('div', { class: 'sheet-title' }, t('paused')),
+    this.tips.hide();
+    this.openOver('center', h('div', { class: 'sheet-title' }, t('paused'), h('small', null, mapName(b.map.id) + ' · ' + t('waveOf', { a: Math.min(b.st.wave + 1, b.totalWaves), b: b.totalWaves }))),
       h('div', { class: 'col' },
         btn(t('resume'), 'primary big', () => this.pause(false), 'play'),
         b.snapshot && b.st.phase === 'wave' ? btn(t('retryWave'), 'ghost', () => { b.retryWave(); this.paused = false; this.closeOver(); this.refresh(true); }, 'retry') : null,
         b.midSnapshot ? btn(t('restartFromBuild'), 'ghost', () => { b.restartFromProject(); this.paused = false; this.closeOver(); this.refresh(true); }, 'swap') : null,
         btn(t('restart'), 'ghost', () => this.restart(), 'retry'),
-        h('div', { class: 'row' },
+        h('div', { class: 'row two' },
           btn(t('set.sound') + ': ' + t(s.mute ? 'set.off' : 'set.on'), 'ghost', () => { s.mute = !s.mute; this.app.applySettings(); this.showPause(); }, 'sound'),
           btn(t('set.contrast') + ': ' + t(s.contrast ? 'set.on' : 'set.off'), 'ghost', () => { s.contrast = !s.contrast; this.view.contrast = s.contrast; this.showPause(); }, 'eye')),
         btn(t('backToValley'), 'ghost', exit, 'valley'),
-        b.st.cfg.mode !== 'preview' ? h('small', { class: 'muted' }, t('line.saved')) : null));
+        b.st.cfg.mode !== 'preview' ? h('small', { class: 'muted center' }, t('line.saved')) : null));
   }
   private restart() { const cfg = { ...this.b.st.cfg, seed: (this.b.st.cfg.seed * 31 + 7) | 0 }; this.app.save.battle = null; this.app.startBattle(cfg); }
   private leave() {
@@ -329,29 +664,56 @@ export class BattleScreen implements Screen {
   }
   private outcome(won: boolean): Outcome {
     const st = this.b.st;
-    return { map: st.cfg.mapId, mode: st.cfg.mode, won, health: st.health, healthMax: st.healthMax, project: st.project, supplies: st.supplies, stats: st.stats, testTower: st.cfg.testTower, challengeId: st.cfg.challengeId };
+    return { map: st.cfg.mapId, mode: st.cfg.mode, won, health: st.health, healthMax: st.healthMax, project: st.project, supplies: st.supplies, stats: st.stats, testTower: st.cfg.testTower, challengeId: st.cfg.challengeId,
+      key: [st.cfg.mapId, st.cfg.mode, st.cfg.seed, st.cfg.leg ?? 0].join(':'), wavesDone: won ? this.b.totalWaves : st.open && st.open.length ? st.open[0].w : st.wave };
+  }
+  /** MVP card and damage bars from the meter (health actually removed, sold towers included). */
+  private damageReport(): HTMLElement | null {
+    const st = this.b.st;
+    const list = Object.entries(st.dmg || {}).filter(([, e]) => e.dmg >= 1).sort((a, b) => b[1].dmg - a[1].dmg);
+    if (!list.length) return null;
+    const total = list.reduce((a, [, e]) => a + e.dmg, 0), top = list[0][1].dmg;
+    const [k0, e0] = list[0];
+    const tw0 = this.b.tower(parseInt(k0, 10));
+    const mvp = h('div', { class: 'mvp' },
+      h('div', { class: 'mvp-art' }, k0 === 'hazard' ? icon('flag', 40) : spriteEl(tw0 ? towerSprite(tw0.def, tw0.lvl, tw0.branch) : e0.def, 64, 58), icon('crown', 22)),
+      h('div', null, h('small', { class: 'label' }, t('res.mvp')), h('b', null, this.meterName(k0, e0.def)),
+        h('span', null, Math.round(e0.dmg) + ' ' + t('meter').toLowerCase() + (e0.kills ? ' · ' + t('meter.kills', { n: e0.kills }) : '')),
+        h('small', { class: 'muted' }, t('res.share', { n: Math.round((100 * e0.dmg) / total) }))));
+    const bars = h('div', { class: 'dbars' }, h('small', { class: 'label' }, t('res.damage')), list.slice(0, 6).map(([k, e], i) => {
+      const tw = this.b.tower(parseInt(k, 10));
+      return h('div', { class: 'dbar', style: `--w:${Math.max(3, Math.round((e.dmg / top) * 100))}%;--i:${i}` },
+        k === 'hazard' ? icon('flag', 18) : spriteEl(tw ? towerSprite(tw.def, tw.lvl, tw.branch) : e.def, 24, 22),
+        h('span', { class: 'dbar-name' }, this.meterName(k, e.def)), h('span', { class: 'dbar-bar' }, h('i')), h('b', { class: 'num' }, String(Math.round(e.dmg))));
+    }));
+    return h('div', { class: 'dmg-report' }, mvp, bars);
   }
   private finish(won: boolean) {
     if (this.done) return;
     this.done = true;
+    this.tips.hide(); this.held = false;
     const app = this.app, save = app.save, b = this.b, st = b.st, cfg = st.cfg, era = MAP_ERA[cfg.mapId];
     this.view.selected = 0; this.view.placing = '';
+    this.refresh(true);
     if (!won) { app.sfx('lose'); this.showLoss(); return; }
     save.battle = null;
     const o = this.outcome(true);
+    const harvest0 = save.valley.harvest;
     const rewards: Reward[] = cfg.mode === 'run' ? advanceRun(save, o, liveRandom) : applyOutcome(save, o);
+    const harvestGot = save.valley.harvest - harvest0, harvestFirst = !!lastHarvest()?.first;
     if (cfg.mode === 'story' && b.map.lesson) save.seen.lesson = true;
     app.persist();
     app.sfx('win');
     const rec = save.maps[cfg.mapId];
     const list = h('div', { class: 'rewards' });
-    const add = (ic: string, label: string, value: string, art?: HTMLElement) => list.append(h('div', { class: 'reward' }, art || icon(ic, 22), h('span', null, h('small', null, label), h('b', null, value))));
+    const add = (ic: string, label: string, value: string, art?: HTMLElement, cls = '') => list.append(h('div', { class: 'reward' + cls }, art || icon(ic, 22), h('span', null, h('small', null, label), h('b', null, value))));
     let chests = 0;
+    if (harvestGot > 0) add('', t('res.harvest'), '+' + harvestGot + (harvestFirst ? '  · ' + t('res.harvestFirst') : ''), harvestIcon(24), ' reward-harvest');
     for (const r of rewards) {
       if (r.kind === 'building') add('valley', t('res.newBuilding'), MAP_BUILDING[r.map] || mapName(r.map));
-      else if (r.kind === 'tower') add('towers', t('res.newTower'), towerName(r.tower), spriteEl(r.tower, 40, 36));
+      else if (r.kind === 'tower') add('towers', t('res.newTower'), towerName(r.tower), spriteEl(r.tower, 40, 36), ' reward-big');
       else if (r.kind === 'map') add('flag', t('res.newDistrict'), mapName(r.map));
-      else if (r.kind === 'era') add('timeline', t('res.newDistrict'), ERAS[r.era].year + ' · ' + mapName(ERAS[r.era].maps[0]));
+      else if (r.kind === 'era') add('timeline', t('res.newDistrict'), ERAS[r.era].year + ' · ' + mapName(ERAS[r.era].maps[0]), undefined, ' reward-big');
       else if (r.kind === 'badge') add('star', t('res.badge'), ERA_LANDMARK[r.era][0]);
       else if (r.kind === 'banner') add('flag', t('res.banner'), towerName(r.tower));
       else if (r.kind === 'mastery') add('challenges', t('res.mastered'), towerName(r.tower));
@@ -362,42 +724,59 @@ export class BattleScreen implements Screen {
       else if (r.kind === 'starGoal') add('star', t('stars'), r.n + ' / 15');
       else if (r.kind === 'chest') chests++;
     }
-    if (chests) add('chests', chests > 1 ? t('res.chests', { n: chests }) : t('res.chest'), t('line.chestFound'));
+    if (chests) add('chests', chests > 1 ? t('res.chests', { n: chests }) : t('res.chest'), t('line.chestFound'), undefined, ' reward-big');
     const next = nextStoryMap(save);
-    const acts = h('div', { class: 'row wrap' });
+    // the clear next action comes first and is the only primary button
+    const acts = h('div', { class: 'row wrap res-acts' });
     const run = save.run;
+    let boons: HTMLElement | null = null;
     if (cfg.mode === 'run' && run && run.leg < 3) {
-      list.append(h('div', { class: 'sheet-title small' }, t('cl.boon')));
       const row = h('div', { class: 'proj-row' });
-      for (const boon of run.offer) row.append(h('button', { class: 'proj', type: 'button', onclick: () => { run.boons.push(boon); run.offer = []; app.persist(); app.startBattle({ mapId: run.maps[run.leg], mode: 'run', seed: (Date.now() & 0xfffff) | 1, roster: [...ERAS[run.era].towers, ERAS[run.era].support], boons: [boon], noProject: run.maps[run.leg] === 'river_camp', leg: run.leg }); } }, h('b', null, t('boon.' + boon)), h('span', null, t('boon.' + boon + '.d'))));
-      list.append(row);
+      for (const boon of run.offer) row.append(h('button', { class: 'proj boon', type: 'button', onclick: () => { run.boons.push(boon); run.offer = []; app.persist(); app.startBattle({ mapId: run.maps[run.leg], mode: 'run', seed: (Date.now() & 0xfffff) | 1, roster: [...ERAS[run.era].towers, ERAS[run.era].support], boons: [boon], noProject: run.maps[run.leg] === 'river_camp', leg: run.leg }); } }, h('b', null, t('boon.' + boon)), h('span', null, t('boon.' + boon + '.d'))));
+      boons = h('div', { class: 'col boons' }, h('div', { class: 'sheet-title small' }, t('cl.boon')), row);
     } else {
-      if (chests) acts.append(btn(t('openChest'), 'primary', () => app.home('chests:' + era + ':open'), 'chests'), btn(t('later'), 'ghost', () => app.home(), undefined));
-      if ((cfg.mode === 'story' || cfg.mode === 'replay') && next && next !== cfg.mapId) acts.append(btn(t('nextMap') + ': ' + mapName(next), chests ? 'ghost' : 'primary', () => app.startBattle({ mapId: next, mode: 'story', seed: (Date.now() & 0xfffff) | 1, roster: rosterFor(save, next) }), 'play'));
-      if (!chests) acts.append(btn(cfg.mode === 'story' || cfg.mode === 'replay' ? t('backToValley') : t('back'), 'ghost', () => this.leave(), 'valley'));
+      const story = cfg.mode === 'story' || cfg.mode === 'replay';
+      const goNext = story && next && next !== cfg.mapId ? () => app.startBattle(withPerks(save, { mapId: next, mode: 'story', seed: (Date.now() & 0xfffff) | 1, roster: rosterFor(save, next) })) : null;
+      if (chests) acts.append(btn(t('openChest'), 'primary big', () => app.home('chests:' + era + ':open'), 'chests'));
+      if (goNext) acts.append(btn(t('nextMap') + ': ' + mapName(next), chests ? 'ghost' : 'primary big', goNext, 'play'));
+      acts.append(btn(story ? t('backToValley') : t('back'), 'ghost', () => this.leave(), 'valley'));
     }
-    const starRow = cfg.mode === 'story' || cfg.mode === 'replay'
-      ? h('div', { class: 'star-row' }, [t('res.starWin'), t('res.starFull'), t('star.' + b.map.challenge.type, { n: b.map.challenge.n || 0 })].map((label, i) => h('div', { class: 'star-cell' + (rec && rec.stars[i] ? ' on' : '') }, icon('star', 26), h('small', null, label))))
+    const story = cfg.mode === 'story' || cfg.mode === 'replay';
+    const starRow = story
+      ? h('div', { class: 'star-row' }, [t('res.starWin'), t('res.starFull'), t('star.' + b.map.challenge.type, { n: b.map.challenge.n || 0 })].map((label, i) => h('div', { class: 'star-cell' + (rec && rec.stars[i] ? ' on' : ''), style: `--i:${i}` }, icon('star', 34), h('small', null, label))))
       : null;
     const badge = rewards.find((r) => r.kind === 'badge');
     const finish = badge ? h('div', { class: 'col' }, h('div', { class: 'sheet-title small' }, t('res.landmark')), h('div', { class: 'seg' }, [1, 2].map((i) => h('button', { class: 'seg-b' + ((save.landmark[era] || 0) === i - 1 ? ' on' : ''), type: 'button', onclick: (e: Event) => { save.landmark[era] = i - 1; app.persist(); (e.currentTarget as HTMLElement).parentElement!.querySelectorAll('.seg-b').forEach((x, k) => x.classList.toggle('on', k === i - 1)); } }, ERA_LANDMARK[era][i])))) : null;
+    const flawless = st.health >= st.healthMax ? h('div', { class: 'ribbon' }, icon('check', 16), t('res.flawless')) : null;
+    const report = this.damageReport();
     setTimeout(() => {
-      this.openOver('center win', h('div', { class: 'sheet-title' }, t('youWon'), h('small', null, mapName(cfg.mapId) + (cfg.mode === 'run' ? ' · ' + t('cl.runLeg', { a: (cfg.leg || 0) + 1 }) : ''))), starRow, list, finish, acts);
-      rewards.filter((r) => r.kind === 'star').forEach((_, i) => setTimeout(() => app.sfx('star'), 250 + i * 220));
-      if (rewards.some((r) => r.kind === 'tower' || r.kind === 'era')) setTimeout(() => app.sfx('unlock'), 900);
+      this.openOver('center win', h('div', { class: 'sheet-title' }, t('youWon'), h('small', null, mapName(cfg.mapId) + (cfg.mode === 'run' ? ' · ' + t('cl.runLeg', { a: (cfg.leg || 0) + 1 }) : ''))),
+        starRow, flawless, h('div', { class: 'res-grid' + (report ? '' : ' one') }, h('div', { class: 'col' }, list, finish), report), boons, boons ? null : acts);
+      const lit = rec ? rec.stars.filter(Boolean).length : 0;
+      for (let i = 0; i < lit; i++) setTimeout(() => app.sfx('star', { pitch: i }), 380 + i * 260);
+      if (rewards.some((r) => r.kind === 'tower' || r.kind === 'era')) setTimeout(() => app.sfx('unlock'), 1100);
     }, 700);
   }
   private showLoss() {
     const b = this.b, st = b.st;
+    // leaks are booked on each enemy's own wave: count every wave still on the road
+    const from = st.open && st.open.length ? st.open[0].w : st.wave;
     const by: Record<string, number> = {};
-    for (const l of st.stats.leaks) if (l.wave === st.wave) by[l.role] = (by[l.role] || 0) + 1;
+    for (const l of st.stats.leaks) if (l.wave >= from) by[l.role] = (by[l.role] || 0) + 1;
     const worst = Object.entries(by).sort((a, c) => c[1] * ENEMY[c[0] as Role].leak - a[1] * ENEMY[a[0] as Role].leak)[0];
-    const line = worst ? (worst[1] === 1 ? t('line.lossOne', { who: roleName(worst[0]), w: st.wave + 1 }) : t('line.loss', { n: worst[1], who: roleName(worst[0], true), w: st.wave + 1 })) : '';
+    const line = worst ? (worst[1] === 1 ? t('line.lossOne', { who: roleName(worst[0]), w: from + 1 }) : t('line.loss', { n: worst[1], who: roleName(worst[0], true), w: from + 1 })) : '';
+    // Harvest earned so far is kept (no stars); a retry that then wins only pays the difference
+    const save = this.app.save, harvest0 = save.valley.harvest, lost = this.outcome(false);
+    if (lost.mode === 'run') advanceRun(save, lost, liveRandom); else applyOutcome(save, lost);
+    this.app.persist();
+    const kept = save.valley.harvest - harvest0;
+    const again = () => { this.done = false; this.paused = false; this.closeOver(); this.refresh(true); };
     setTimeout(() => this.openOver('center lose', h('div', { class: 'sheet-title' }, t('res.lost'), h('small', null, line)),
       worst ? h('div', { class: 'loss-who' }, roleChip(worst[0] as Role, b.map.era, 54)) : null,
+      kept > 0 ? h('div', { class: 'loss-harvest' }, harvestIcon(20), h('span', null, t('res.harvestKept') + ' +' + kept)) : null,
       h('div', { class: 'col' },
-        b.snapshot ? btn(t('retryWave'), 'primary big', () => { b.retryWave(); this.done = false; this.paused = false; this.closeOver(); this.refresh(true); }, 'retry') : null,
-        b.midSnapshot ? btn(t('restartFromBuild'), 'ghost', () => { b.restartFromProject(); this.done = false; this.paused = false; this.closeOver(); this.refresh(true); }, 'swap') : null,
+        b.snapshot ? btn(t('retryWave'), 'primary big', () => { b.retryWave(); again(); }, 'retry') : null,
+        b.midSnapshot ? btn(t('restartFromBuild'), 'ghost', () => { b.restartFromProject(); again(); }, 'swap') : null,
         btn(t('restart'), 'ghost', () => this.restart(), 'retry'),
         btn(t('backToValley'), 'ghost', () => { this.app.save.battle = null; this.app.persist(); this.leave(); }, 'valley'))), 600);
   }

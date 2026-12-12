@@ -15,11 +15,23 @@ function fin(tower: string, ab: 'a' | 'b', proof: ProofKey, proofN: number, mods
   return { id: `${tower}_${ab}`, mods, proof, proofN };
 }
 
+/**
+ * Damage dealers start at this share of their listed damage and the basic upgrade restores it (x 1 / L0_DMG on top
+ * of its own gain), so an upgraded tower is the same as before while an unupgraded one is weaker: building only new
+ * towers and never upgrading falls behind (TD brief 7: a lazy build should lose; upgrades beat a second tower).
+ */
+export const L0_DMG = 0.8;
+const dealerKind = (kind: TowerKind, base: TStats) => kind !== 'zone' && kind !== 'block' && base.uses === undefined && !(kind === 'beam' && !base.ramp);
+
 function tower(
   id: string, era: EraId, slot: number, kind: TowerKind, cost: number, material: Mat, proj: string,
   base: TStats, up: Mod, finals: FinalDef[], hits: Lane[] = LAND,
 ): TowerDef {
   const c = ERA_COSTS[era];
+  if (dealerKind(kind, base) && base.dmg > 0) {
+    base = { ...base, dmg: Math.round(base.dmg * L0_DMG * 100) / 100 };
+    up = { ...up, mul: { ...(up.mul || {}), dmg: ((up.mul && up.mul.dmg) || 1) / L0_DMG } };
+  }
   return { id, era, slot, kind, cost, upCost: c.up, finalCost: c.fin, base, up, finals, hits, proj, material };
 }
 
@@ -27,69 +39,78 @@ function support(id: string, era: EraId, cost: number, material: Mat, type: NonN
   return { id, era, slot: 4, kind: 'support', cost, upCost: 0, finalCost: 0, base, up: {}, finals: [], hits: ALL, proj: 'none', material, support: type };
 }
 
-const UP_DMG: Mod = { mul: { dmg: 1.4 } };
+/**
+ * The basic upgrade is a clear jump: +60% of the listed damage, 10% faster, 12% more reach; damage dealers start
+ * at L0_DMG of their listed damage, so the upgrade doubles their damage (about 2.5x output on the road).
+ * Each final upgrade is a big, distinct change in its own specialty (often a new behaviour: armor piercing,
+ * chain, splash, more crews, longer stuns). Every upgrade is at least as supply-efficient as building a second
+ * tower of the same kind (checked with towerPower in tools/tests.ts).
+ */
+const UP_DMG: Mod = { mul: { dmg: 1.6, cd: 0.9, range: 1.12 } };
+/** Pulse towers work around themselves: the reach that grows is their radius. */
+const UP_PULSE: Mod = { mul: { dmg: 1.6, cd: 0.9, radius: 1.12 } };
 
 export const TOWERS: TowerDef[] = [
   // ───────── Stone Age ─────────
   tower('sling', 'stone', 0, 'shot', 80, 'wood', 'stone',
-    { range: 150, dmg: 10, cd: 0.85, stagger: 0.22 }, UP_DMG, [
-      fin('sling', 'a', 'crew2', 10, { set: { crews: 2 }, mul: { dmg: 0.8 } }),
-      fin('sling', 'b', 'stagger', 5, { set: { stagger: 0.95 }, mul: { dmg: 1.9, cd: 1.25 } }),
+    { range: 150, dmg: 10, cd: 0.85, stagger: 0.22 }, { mul: { dmg: 1.6, cd: 0.9, range: 1.12 }, set: { stagger: 0.3 } }, [
+      fin('sling', 'a', 'crew2', 10, { set: { crews: 2 }, mul: { dmg: 0.85 } }),
+      fin('sling', 'b', 'stagger', 5, { set: { stagger: 0.95, ap: 2 }, mul: { dmg: 1.8, cd: 1.3 } }),
     ]),
   tower('lookout', 'stone', 1, 'shot', 100, 'wood', 'arrow',
-    { range: 255, dmg: 15, cd: 1.35 }, UP_DMG, [
-      fin('lookout', 'a', 'far', 10, { set: { range: 345 }, mul: { dmg: 1.45 } }),
-      fin('lookout', 'b', 'hit', 40, { mul: { cd: 0.5, dmg: 1.1 } }),
+    { range: 255, dmg: 13.5, cd: 1.35 }, UP_DMG, [
+      fin('lookout', 'a', 'far', 10, { set: { ap: 2 }, mul: { range: 1.22, dmg: 1.35 } }),
+      fin('lookout', 'b', 'hit', 40, { mul: { cd: 0.55, dmg: 1.1 } }),
     ]),
   tower('thorns', 'stone', 2, 'zone', 60, 'wood', 'thorns',
-    { range: 95, dmg: 2, cd: 0, radius: 62, slow: 0.6, slowT: 0.3 }, { set: { slow: 0.52, dmg: 4 } }, [
-      fin('thorns', 'a', 'slowed', 25, { set: { radius: 104 } }),
-      fin('thorns', 'b', 'slowed', 15, { set: { slow: 0.36, dmg: 9, slowT: 1.2 } }),
+    { range: 95, dmg: 2, cd: 0, radius: 62, slow: 0.6, slowT: 0.3 }, { set: { slow: 0.5, dmg: 4 }, mul: { radius: 1.1 } }, [
+      fin('thorns', 'a', 'slowed', 25, { mul: { radius: 1.55, dmg: 1.2 } }),
+      fin('thorns', 'b', 'slowed', 15, { set: { slow: 0.36, dmg: 8, slowT: 1.2 } }),
     ]),
   tower('rockdrop', 'stone', 3, 'burst', 120, 'wood', 'rock',
-    { range: 112, dmg: 48, cd: 3.4, radius: 52, delay: 0.45 }, UP_DMG, [
-      fin('rockdrop', 'a', 'multi3', 5, { set: { radius: 66, stagger: 0.5 }, mul: { dmg: 2, cd: 1.15 } }),
+    { range: 112, dmg: 48, cd: 3.4, radius: 52, delay: 0.45, ap: 2 }, UP_DMG, [
+      fin('rockdrop', 'a', 'multi3', 5, { set: { stagger: 0.5 }, mul: { dmg: 1.7, cd: 1.15, radius: 1.25 } }),
       fin('rockdrop', 'b', 'burst2', 10, { set: { burst: 2 }, mul: { dmg: 1.05 } }),
     ]),
   support('workshop', 'stone', 100, 'clay', 'workshop', { range: 200, dmg: 0, cd: 5, links: 1 }),
 
   // ───────── Bronze Age ─────────
   tower('bow', 'bronze', 0, 'shot', 90, 'clay', 'arrow',
-    { range: 185, dmg: 7.5, cd: 1.1, burst: 2 }, UP_DMG, [
-      fin('bow', 'a', 'hit', 50, { mul: { cd: 0.6 } }),
+    { range: 185, dmg: 7.5, cd: 1.1, burst: 2 }, { mul: { dmg: 1.6, cd: 0.9, range: 1.12 }, set: { ap: 1 } }, [
+      fin('bow', 'a', 'hit', 50, { mul: { cd: 0.58 } }),
       fin('bow', 'b', 'crew2', 15, { set: { crews: 2 }, mul: { dmg: 0.8 } }),
     ]),
   tower('reedtrap', 'bronze', 1, 'zone', 80, 'wood', 'net',
-    { range: 95, dmg: 0, cd: 1.6, radius: 58, hold: 1.3, guards: 1 }, { set: { hold: 1.8, cd: 1.3 } }, [
+    { range: 95, dmg: 0, cd: 1.6, radius: 58, hold: 1.3, guards: 1 }, { set: { hold: 1.8, cd: 1.2 }, mul: { radius: 1.1 } }, [
       fin('reedtrap', 'a', 'held', 10, { set: { hold: 3.2 } }),
-      fin('reedtrap', 'b', 'held2', 6, { set: { radius: 96, guards: 3 } }),
+      fin('reedtrap', 'b', 'held2', 6, { set: { guards: 2 }, mul: { radius: 1.45 } }),
     ]),
   tower('firepot', 'bronze', 2, 'burst', 110, 'clay', 'pot',
-    { range: 175, dmg: 14, cd: 2.6, radius: 46, delay: 0.6, patch: 3, burn: 9 }, { mul: { dmg: 1.4, burn: 1.4 } }, [
-      fin('firepot', 'a', 'burn', 20, { set: { patch: 4.6 }, mul: { burn: 2 } }),
-      fin('firepot', 'b', 'multi3', 6, { set: { radius: 80 }, mul: { dmg: 1.3 } }),
+    { range: 175, dmg: 7, cd: 2.6, radius: 42, delay: 0.6, patch: 2.4, burn: 2.6 }, { mul: { dmg: 1.6, burn: 1.6, cd: 0.9, range: 1.12 } }, [
+      fin('firepot', 'a', 'burn', 20, { set: { patch: 4 }, mul: { burn: 1.7 } }),
+      fin('firepot', 'b', 'multi3', 6, { mul: { radius: 1.45, dmg: 1.3 } }),
     ]),
   tower('canal', 'bronze', 3, 'patrol', 130, 'clay', 'boat',
-    { range: 155, dmg: 13, cd: 0, radius: 30, speed: 70, guards: 1 }, UP_DMG, [
+    { range: 155, dmg: 16, cd: 0, radius: 30, speed: 70, guards: 1 }, { mul: { dmg: 1.6, range: 1.12 } }, [
       fin('canal', 'a', 'hit', 40, { set: { speed: 155 }, mul: { dmg: 1.25 } }),
-      fin('canal', 'b', 'hit', 40, { set: { range: 245, guards: 2 } }),
+      fin('canal', 'b', 'hit', 40, { set: { guards: 2 }, mul: { range: 1.3 } }),
     ]),
   support('storehouse', 'bronze', 110, 'clay', 'storehouse', { range: 200, dmg: 0, cd: 2.5, links: 1 }),
 
   // ───────── Ancient Times ─────────
   tower('roadguard', 'ancient', 0, 'shot', 110, 'stone', 'javelin',
     { range: 175, dmg: 14, cd: 1.0, straight: 0.5 }, UP_DMG, [
-      fin('roadguard', 'a', 'far', 12, { set: { range: 255, straight: 0.8 } }),
+      fin('roadguard', 'a', 'far', 12, { set: { straight: 0.8, ap: 3 }, mul: { range: 1.3 } }),
       fin('roadguard', 'b', 'hit', 50, { mul: { cd: 0.55 } }),
     ]),
   tower('shieldwall', 'ancient', 1, 'block', 120, 'stone', 'guard',
     { range: 85, dmg: 3, cd: 7, guards: 2, hold: 2, ghp: 16 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
       fin('shieldwall', 'a', 'held', 14, { set: { guards: 4 } }),
-      fin('shieldwall', 'b', 'held', 20, { set: { hold: 3, dmg: 7 }, mul: { ghp: 2.5 } }),
+      fin('shieldwall', 'b', 'held', 20, { set: { hold: 3, dmg: 6 }, mul: { ghp: 1.8 } }),
     ]),
   tower('bolt', 'ancient', 2, 'line', 150, 'stone', 'bolt',
-    { range: 240, dmg: 26, cd: 2.2, pierce: 4 }, UP_DMG, [
-      fin('bolt', 'a', 'pierce3', 6, { set: { range: 345, pierce: 6 } }),
+    { range: 240, dmg: 26, cd: 2.2, pierce: 4, ap: 3 }, UP_DMG, [
+      fin('bolt', 'a', 'pierce3', 6, { set: { pierce: 6 }, mul: { range: 1.28 } }),
       fin('bolt', 'b', 'stagger', 6, { set: { stagger: 0.4 }, mul: { dmg: 2, cd: 1.15 } }),
     ]),
   tower('flag', 'ancient', 3, 'block', 140, 'stone', 'patrol',
@@ -102,8 +123,8 @@ export const TOWERS: TowerDef[] = [
   // ───────── Middle Ages ─────────
   tower('archer', 'middle', 0, 'shot', 180, 'stone', 'arrow',
     { range: 210, dmg: 22, cd: 0.8 }, UP_DMG, [
-      fin('archer', 'a', 'crew2', 20, { set: { crews: 2, range: 232 }, mul: { dmg: 0.85 } }),
-      fin('archer', 'b', 'stagger', 8, { set: { stagger: 0.3, vsHeavy: 1.3 }, mul: { dmg: 3.2, cd: 1.9 } }),
+      fin('archer', 'a', 'crew2', 20, { set: { crews: 2 }, mul: { dmg: 0.85, range: 1.05 } }),
+      fin('archer', 'b', 'stagger', 8, { set: { stagger: 0.3, vsHeavy: 1.3, ap: 4 }, mul: { dmg: 3.2, cd: 1.9 } }),
     ]),
   tower('gatehouse', 'middle', 1, 'block', 160, 'stone', 'guard',
     { range: 85, dmg: 6, cd: 6, guards: 2, hold: 2, ghp: 20 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
@@ -116,30 +137,30 @@ export const TOWERS: TowerDef[] = [
       fin('tarpit', 'b', 'slowed', 25, { set: { radius: 102, slow: 0.4 } }),
     ]),
   tower('catapult', 'middle', 3, 'burst', 240, 'wood', 'boulder',
-    { range: 330, dmg: 70, cd: 4.5, radius: 70, delay: 1.1 }, UP_DMG, [
-      fin('catapult', 'a', 'multi3', 6, { set: { radius: 82, stagger: 0.6 }, mul: { dmg: 2.1 } }),
-      fin('catapult', 'b', 'burst2', 8, { set: { burst: 3, radius: 50 }, mul: { dmg: 0.55 } }),
+    { range: 330, dmg: 70, cd: 4.5, radius: 70, delay: 1.1, ap: 3 }, UP_DMG, [
+      fin('catapult', 'a', 'multi3', 6, { set: { radius: 82, stagger: 0.6 }, mul: { dmg: 1.7 } }),
+      fin('catapult', 'b', 'burst2', 8, { set: { burst: 3, radius: 56 }, mul: { dmg: 0.65 } }),
     ]),
   support('watermill', 'middle', 120, 'wood', 'watermill', { range: 240, dmg: 0, cd: 0, links: 2 }),
 
   // ───────── Age of Sail ─────────
   tower('dockguard', 'sail', 0, 'shot', 170, 'wood', 'musket',
     { range: 200, dmg: 20, cd: 0.9 }, UP_DMG, [
-      fin('dockguard', 'a', 'far', 20, { set: { vsWater: 1.8, range: 252 } }),
-      fin('dockguard', 'b', 'far', 20, { set: { vsLand: 1.6 }, mul: { cd: 0.8 } }),
+      fin('dockguard', 'a', 'far', 20, { set: { vsWater: 2 }, mul: { range: 1.125 } }),
+      fin('dockguard', 'b', 'far', 20, { set: { vsLand: 1.6 }, mul: { cd: 0.75 } }),
     ], LW),
   tower('volley', 'sail', 1, 'shot', 190, 'iron', 'musket',
-    { range: 180, dmg: 9, cd: 3.0, burst: 5 }, UP_DMG, [
-      fin('volley', 'a', 'hit', 80, { set: { cd: 1.9 } }),
+    { range: 180, dmg: 17, cd: 2.5, burst: 5 }, UP_DMG, [
+      fin('volley', 'a', 'hit', 80, { mul: { cd: 0.6 } }),
       fin('volley', 'b', 'hit', 80, { set: { burst: 8 } }),
     ], LW),
   tower('cannon', 'sail', 2, 'shot', 230, 'iron', 'ball',
-    { range: 240, dmg: 42, cd: 2.8, splash: 45, push: 30 }, UP_DMG, [
+    { range: 240, dmg: 42, cd: 2.8, splash: 45, push: 30, ap: 4 }, UP_DMG, [
       fin('cannon', 'a', 'push', 20, { set: { push: 85, stagger: 0.3 } }),
       fin('cannon', 'b', 'multi3', 8, { set: { splash: 86 }, mul: { dmg: 1.25 } }),
     ], LW),
   tower('chaingate', 'sail', 3, 'block', 200, 'iron', 'chain',
-    { range: 90, dmg: 2, cd: 8, guards: 1, hold: 1, ghp: 30 }, { mul: { ghp: 1.5 } }, [
+    { range: 90, dmg: 2, cd: 8, guards: 1, hold: 1, ghp: 30 }, { mul: { ghp: 1.5, dmg: 1.5 } }, [
       fin('chaingate', 'a', 'held', 10, { set: { guards: 2 } }),
       fin('chaingate', 'b', 'held', 12, { set: { cd: 3 } }),
     ], LW),
@@ -148,40 +169,40 @@ export const TOWERS: TowerDef[] = [
   // ───────── Steam Age ─────────
   tower('crewhouse', 'steam', 0, 'block', 200, 'stone', 'guard',
     { range: 85, dmg: 8, cd: 3, guards: 2, hold: 2, ghp: 22 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
-      fin('crewhouse', 'a', 'held', 20, { set: { cd: 0.8 } }),
+      fin('crewhouse', 'a', 'held', 20, { set: { cd: 0.8 }, mul: { ghp: 1.2 } }),
       fin('crewhouse', 'b', 'held', 20, { set: { guards: 4 } }),
     ]),
   tower('steampress', 'steam', 1, 'burst', 220, 'iron', 'press',
-    { range: 95, dmg: 34, cd: 2.4, radius: 85, delay: 0.25, pulse: true }, UP_DMG, [
-      fin('steampress', 'a', 'burst2', 12, { set: { burst: 2 }, mul: { dmg: 0.7 } }),
+    { range: 95, dmg: 34, cd: 2.4, radius: 85, delay: 0.25, pulse: true }, UP_PULSE, [
+      fin('steampress', 'a', 'burst2', 12, { set: { burst: 2 }, mul: { dmg: 0.8 } }),
       fin('steampress', 'b', 'stagger', 8, { set: { stagger: 0.7 }, mul: { dmg: 2.2, cd: 1.5 } }),
     ]),
   tower('railcart', 'steam', 2, 'shot', 260, 'iron', 'shell',
-    { range: 220, dmg: 30, cd: 0.7, move: 1 }, UP_DMG, [
-      fin('railcart', 'a', 'moved', 2, { set: { move: 2 } }),
+    { range: 220, dmg: 30, cd: 0.7, move: 1, ap: 3 }, UP_DMG, [
+      fin('railcart', 'a', 'moved', 2, { set: { move: 2 }, mul: { dmg: 1.25 } }),
       fin('railcart', 'b', 'parked', 40, { set: { parked: 0.6 } }),
     ]),
   tower('signalbox', 'steam', 3, 'burst', 240, 'iron', 'signal',
-    { range: 150, dmg: 0, cd: 1, radius: 110, push: 220, uses: 1, delay: 0.2 }, { set: { push: 280 } }, [
-      fin('signalbox', 'a', 'push', 8, { set: { push: 430 } }),
+    { range: 150, dmg: 0, cd: 1, radius: 110, push: 220, uses: 1, delay: 0.2 }, { set: { push: 300 }, mul: { radius: 1.15 } }, [
+      fin('signalbox', 'a', 'push', 8, { set: { push: 440 }, mul: { radius: 1.15 } }),
       fin('signalbox', 'b', 'push', 12, { set: { uses: 3 } }),
     ]),
   support('trainshed', 'steam', 180, 'iron', 'trainshed', { range: 250, dmg: 0, cd: 0, links: 1 }),
 
   // ───────── Modern Age ─────────
   tower('patrolcar', 'modern', 0, 'patrol', 240, 'steel', 'car',
-    { range: 190, dmg: 30, cd: 0, radius: 34, speed: 110, guards: 1 }, UP_DMG, [
+    { range: 190, dmg: 30, cd: 0, radius: 34, speed: 110, guards: 1 }, { mul: { dmg: 1.6, range: 1.12, speed: 1.1 } }, [
       fin('patrolcar', 'a', 'hit', 60, { set: { speed: 245 }, mul: { dmg: 1.2 } }),
       fin('patrolcar', 'b', 'hit', 60, { set: { guards: 2 } }),
     ]),
   tower('spotlight', 'modern', 1, 'beam', 200, 'steel', 'light',
-    { range: 230, dmg: 6, cd: 0, mark: 3, beams: 1 }, { set: { mark: 4 }, mul: { dmg: 1.5 } }, [
+    { range: 230, dmg: 6, cd: 0, mark: 3, beams: 1 }, { set: { mark: 4 }, mul: { dmg: 1.5, range: 1.12 } }, [
       fin('spotlight', 'a', 'marked', 25, { set: { beams: 3 } }),
       fin('spotlight', 'b', 'marked', 25, { set: { mark: 10, range: 292 } }),
     ], ALL),
   tower('skyguard', 'modern', 2, 'shot', 280, 'steel', 'net',
-    { range: 300, dmg: 46, cd: 1.3, vsElev: 2 }, UP_DMG, [
-      fin('skyguard', 'a', 'far', 20, { set: { range: 410 } }),
+    { range: 300, dmg: 46, cd: 1.3, vsElev: 2, ap: 3 }, UP_DMG, [
+      fin('skyguard', 'a', 'far', 20, { set: { chain: 1 }, mul: { range: 1.22 } }),
       fin('skyguard', 'b', 'hit', 60, { mul: { cd: 0.5 } }),
     ], ALL),
   tower('radio', 'modern', 3, 'block', 300, 'steel', 'patrol',
@@ -193,22 +214,22 @@ export const TOWERS: TowerDef[] = [
 
   // ───────── The Future ─────────
   tower('drone', 'future', 0, 'patrol', 280, 'tech', 'drone',
-    { range: 230, dmg: 34, cd: 0, radius: 30, speed: 150, guards: 2, fly: true }, UP_DMG, [
-      fin('drone', 'a', 'hit', 80, { set: { guards: 4 }, mul: { dmg: 0.7 } }),
+    { range: 230, dmg: 9, cd: 0, radius: 30, speed: 150, guards: 2, fly: true }, { mul: { dmg: 1.6, range: 1.12, speed: 1.1 } }, [
+      fin('drone', 'a', 'hit', 80, { set: { guards: 4 }, mul: { dmg: 0.85 } }),
       fin('drone', 'b', 'multi3', 10, { set: { guards: 1, radius: 56 }, mul: { dmg: 3.2 } }),
     ], ALL),
   tower('pulse', 'future', 1, 'burst', 260, 'tech', 'pulse',
-    { range: 110, dmg: 16, cd: 2.2, radius: 100, slow: 0.5, slowT: 1.6, delay: 0.15, pulse: true }, UP_DMG, [
-      fin('pulse', 'a', 'slowed', 40, { set: { slowT: 3.6, slow: 0.4 } }),
-      fin('pulse', 'b', 'multi3', 10, { set: { radius: 172 } }),
+    { range: 110, dmg: 19, cd: 2.2, radius: 100, slow: 0.5, slowT: 1.6, delay: 0.15, pulse: true }, UP_PULSE, [
+      fin('pulse', 'a', 'slowed', 40, { set: { slowT: 3.6, slow: 0.35 }, mul: { dmg: 1.2 } }),
+      fin('pulse', 'b', 'multi3', 10, { set: { radius: 172 }, mul: { dmg: 1.15 } }),
     ], ALL),
   tower('laser', 'future', 2, 'beam', 320, 'tech', 'laser',
-    { range: 240, dmg: 30, cd: 0, ramp: 0.5, rampMax: 2.5, beams: 1 }, UP_DMG, [
-      fin('laser', 'a', 'ramp', 4, { set: { ramp: 1.5 } }),
-      fin('laser', 'b', 'ramp', 3, { set: { rampMax: 5 } }),
+    { range: 240, dmg: 27, cd: 0, ramp: 0.5, rampMax: 2.5, beams: 1, ap: 6 }, { mul: { dmg: 1.6, range: 1.12 } }, [
+      fin('laser', 'a', 'ramp', 4, { set: { ramp: 1.5, rampMax: 3.2 } }),
+      fin('laser', 'b', 'ramp', 3, { set: { rampMax: 6, ramp: 1.25 }, mul: { dmg: 1.2 } }),
     ], ALL),
   tower('rail', 'future', 3, 'line', 360, 'tech', 'railshot',
-    { range: 420, dmg: 80, cd: 3.2, pierce: 8, lineBonus: 0.2 }, UP_DMG, [
+    { range: 420, dmg: 80, cd: 3.2, pierce: 8, lineBonus: 0.2, ap: 8 }, UP_DMG, [
       fin('rail', 'a', 'pierce3', 8, { set: { pierce: 16, lineBonus: 0.4 } }),
       fin('rail', 'b', 'stagger', 8, { set: { pierce: 3, stagger: 0.5 }, mul: { dmg: 2.2 } }),
     ], ALL),
@@ -240,4 +261,45 @@ export function statsOf(id: string, lvl: number, branch: number): TStats {
 
 export function towersOfEra(era: EraId): TowerDef[] {
   return TOWERS.filter((d) => d.era === era).sort((a, b) => a.slot - b.slot);
+}
+
+/**
+ * A rough value yardstick for one tower at a level, used to keep upgrades worth their price (tests compare
+ * ratios only, never absolute numbers across towers). It multiplies output per second, reach, area and control.
+ * Rule it checks: an upgrade is at least as supply-efficient as a second tower of the same kind, i.e.
+ * power(1) / power(0) >= 1 + upCost / cost and power(2, b) / power(0) >= (cost + upCost + finalCost) / cost.
+ */
+export function towerPower(id: string, lvl: number, branch: number): number {
+  const d = TOWER[id];
+  const s = statsOf(id, lvl, branch);
+  const k = d.kind;
+  const signal = s.uses !== undefined;
+  let p = 1;
+  if (k === 'shot' || k === 'line' || k === 'burst') p *= (s.dmg > 0 ? s.dmg : 1) * (s.burst || 1) * (s.crews || 1) / Math.max(0.05, s.cd);
+  else if (k === 'zone') p *= 1 + s.dmg + (s.burn || 0) * 0.7;
+  else if (k === 'beam') {
+    let ramp = 1;
+    if (s.ramp) { let a = 0; for (let t = 0; t < 4; t += 0.1) a += 1 + Math.min(s.rampMax || 2, s.ramp * t); ramp = a / 40; }
+    p *= s.dmg * (s.beams || 1) * ramp;
+  } else if (k === 'patrol') p *= s.dmg * (s.guards || 1) * Math.sqrt((s.speed || 80) / 60) * ((s.radius || 30) / 30);
+  else if (k === 'block') p *= (s.dmg + 2) * (s.guards || 1) * (s.hold || 1) * (s.ghp || 10) / (s.cd + 4) * (s.speed ? Math.sqrt(s.speed / 90) : 1);
+  const onRoad = k === 'zone' || s.pulse || signal;
+  if (k !== 'block' || s.speed) p *= onRoad ? (s.radius || 60) : Math.min(s.range, 600);
+  if (k === 'burst' && !onRoad) p *= s.radius || 50;
+  if (s.splash) p *= 1 + s.splash / 45;
+  if (k === 'line') p *= Math.sqrt(s.pierce || 1) * (1 + (s.lineBonus || 0));
+  if (s.chain) p *= 1 + 0.6 * s.chain;
+  if (s.ap) p *= 1 + 0.06 * s.ap;
+  if (s.stagger) p *= 1 + s.stagger;
+  if (s.slow) p *= 1 + (1 / s.slow - 1) * Math.min(1, (s.slowT || 0.3) + 0.5);
+  if (s.push) p *= signal ? s.push * (s.uses || 1) : 1 + s.push / 100;
+  if (s.mark) p *= 1 + s.mark * 0.15;
+  if (k === 'zone' && s.hold) p *= s.hold * (s.guards || 1) / Math.max(0.5, s.cd);
+  if (s.patch) p *= 1 + s.patch * 0.15;
+  if (k !== 'zone' && s.burn) p *= 1 + s.burn * (s.patch || 1) / Math.max(1, s.dmg) * 0.3;
+  for (const v of [s.vsWater, s.vsLand, s.vsElev, s.vsHeavy]) if (v) p *= 1 + (v - 1) * 0.5;
+  if (s.parked) p *= 1 + s.parked * 0.8;
+  if (s.move) p *= 1 + 0.15 * s.move;
+  if (s.straight) p *= 1 + s.straight * 0.5;
+  return p;
 }

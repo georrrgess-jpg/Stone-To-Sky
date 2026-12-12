@@ -48,9 +48,14 @@ export interface TStats {
   parked?: number;   // bonus after staying a full wave
   global?: boolean;  // block crews deploy anywhere on the map
   beams?: number;    // simultaneous beam targets
+  ap?: number;       // armor piercing: armor points ignored per hit (see armorOf in sim/battle.ts)
+  chain?: number;    // a hit jumps on to this many nearby enemies at reduced damage
 }
 
 /** Keys the sim reports when a final upgrade does its special thing. */
+/** Wave-preview and new-enemy-card badges. */
+export type Badge = 'armored' | 'fast' | 'boss' | 'boat';
+
 export type ProofKey = 'crew2' | 'stagger' | 'hit' | 'slowed' | 'held' | 'multi3' | 'push' | 'burn' | 'marked' | 'ramp' | 'pierce3' | 'kill' | 'far' | 'burst2' | 'moved' | 'parked' | 'held2';
 
 export type NumStat = Exclude<keyof TStats, 'fly' | 'pulse' | 'global'>;
@@ -84,6 +89,7 @@ export interface EnemyDef {
   hp: number; speed: number; leak: number;
   power: number;         // how fast it wears down a blocking crew
   size: number;
+  armor?: number;        // armor points (era-scaled in the sim); every hit keeps at least 30%
 }
 
 export type Pt = [number, number];

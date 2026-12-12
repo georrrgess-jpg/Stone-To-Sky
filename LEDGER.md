@@ -24,6 +24,14 @@
 - Audio: procedural music per era and sound effects, started only after a tap.
 - Save: version 3 with migration from v1 and v2, damaged-field recovery, in-memory fallback when storage is blocked.
 
+- Large update: animated enemies, boats and bosses per era; tower wind-up, recoil, level visuals (trim, ring,
+  aura, emblem); textured roads, water glints, ambient life, era build pads; capped particles with an automatic
+  lite mode. Build-spot audit with `tools/placement.ts` (no spot on water, buildings, other spots or the road).
+  3× speed, call early with bonus, armor, crowd-control caps, aim prediction, gentler first waves, wave badges,
+  new-enemy cards, damage meter, stronger upgrades, stuck-wave safety. Valley Builder with Harvest, daily basket
+  and tasks (save v4). Interface overhaul, opening sequence, new chest art and reveal. Rebalance with four bot
+  styles. Review pass found 24 issues; all fixed and re-checked.
+
 ## Tested
 
 - `npm run typecheck`: clean.
@@ -43,9 +51,13 @@
 
 ## Pending / not done
 
+- New eras beyond the eight: waiting for image credits to paint each new valley and tower sheet.
+- Lazy play still wins most runs on five single-damage-tower maps; a dear-tower opening is strong on most maps.
+- Lite mode never switches back off within a session once it turns on.
+
 - Human playtesting of balance, star challenges and pacing across all 40 maps.
 - Checks on physical phones, Safari and assistive technology (the published artifact was opened once in the
   artifact viewer: it loads with no errors).
-- Painted enemy and villager sprites; tower animation frames; recorded music.
+- Painted enemy and villager sprites; separate tower turret pieces; recorded music.
 - A portrait layout (narrow portrait screens are asked to rotate).
 - Online weekly rotation or shared records (the weekly list is local and follows the device calendar).

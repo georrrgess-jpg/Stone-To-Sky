@@ -22,10 +22,10 @@ export const ALL_MAP_IDS: string[] = ERA_ORDER.flatMap((e) => ERAS[e].maps);
 export const ENEMY: Record<Role, EnemyDef> = {
   runner: { role: 'runner', hp: 30, speed: 56, leak: 1, power: 1, size: 1 },
   scout: { role: 'scout', hp: 17, speed: 84, leak: 1, power: 0, size: 0.85 },
-  guard: { role: 'guard', hp: 78, speed: 44, leak: 1, power: 2, size: 1.15 },
-  heavy: { role: 'heavy', hp: 230, speed: 30, leak: 3, power: 4, size: 1.5 },
+  guard: { role: 'guard', hp: 78, speed: 44, leak: 1, power: 2, size: 1.15, armor: 3 },
+  heavy: { role: 'heavy', hp: 230, speed: 30, leak: 3, power: 4, size: 1.5, armor: 8 },
   courier: { role: 'courier', hp: 38, speed: 62, leak: 1, power: 1, size: 1 },
-  boss: { role: 'boss', hp: 1500, speed: 21, leak: 10, power: 10, size: 2.3 },
+  boss: { role: 'boss', hp: 1500, speed: 21, leak: 10, power: 10, size: 2.3, armor: 10 },
 };
 export const GUARD_AURA = 46;      // world px
 export const GUARD_SHIELD = 0.65;  // damage factor for units near a guard
@@ -34,6 +34,29 @@ export const BOSS_AURA = 85;
 export const BOSS_HASTE = 1.25;
 export const FORMATION_R = 60;
 export const FORMATION_SHIELD = 0.7;
+
+// ── Combat rules (one source of truth; the sim reads only these) ─────────────
+/** Every hit keeps at least this share of its damage, however thick the armor. */
+export const ARMOR_FLOOR = 0.3;
+/** Fastest walking speed (world px / s) that still counts as normal; above it a role is 'fast' in previews. */
+export const FAST_SPEED = 70;
+/** Seconds a unit cannot be stunned again after a stun ends (bosses x1.5). */
+export const STUN_IMMUNE = 2;
+/** Slows never take a unit below this share of its speed. */
+export const SLOW_FLOOR = 0.3;
+/** Push-back a unit can take before it stops moving back; the running total halves every PUSH_HALF seconds. */
+export const PUSH_CAP = 440;
+export const PUSH_HALF = 4;
+/** A push never takes a unit back more than this share of the way it has walked. */
+export const PUSH_SHARE = 0.6;
+/** A unit with no forward progress for this long leaks (a wave can always end). */
+export const STUCK_LEAK = 60;
+/** Seconds after its start a wave's remaining units leak, as a last-resort limit. */
+export const WAVE_LIMIT = 480;
+/** Enemy toughness on the first three waves of every story map (a gentle start). */
+export const EARLY_WAVE_HP = [0.65, 0.8, 0.95];
+/** Boats set out at least this far apart (world px per unit of size), so a fleet reads as separate hulls, not one stack. */
+export const BOAT_GAP = 60;
 
 /** How enemy toughness grows from era to era (income and tower power grow with it). */
 export const ERA_HP: Record<EraId, number> = { stone: 1, bronze: 1.1, ancient: 1.2, middle: 1.35, sail: 1.45, steam: 1.6, modern: 1.8, future: 2.2 };

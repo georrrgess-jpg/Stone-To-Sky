@@ -5,6 +5,7 @@ import type { EraId, MapDef, MapSlot, ProjectDef, ProjectType, Pt, Role, RouteDe
 import { ERA_ORDER } from '../types';
 import { ERAS, ERA_ECON, ERA_HP } from './eras';
 import { GROUND_MASK, GROUND_W, GROUND_H } from '../gen/ground';
+import { MASK_H, MASK_W, WATER_MASK } from '../gen/masks';
 import { BALANCE } from '../gen/balance';
 
 export const WORLD_W = 1600;
@@ -32,7 +33,8 @@ const SHAPES: Record<string, Pt[]> = {
   F: [[1320, 990], [1345, 830], [1430, 722], [1530, 652], [1566, 612], ...TAIL],
   F2: [[1690, 800], [1570, 760], [1470, 700], [1500, 640], [1566, 612], ...TAIL],
   // boats: down the upper river, land on the meadow, walk to the bridge
-  W: [[520, -90], [440, 60], [345, 170], [352, 250], [470, 300], [640, 346], [770, 372], [820, 420], [900, 480], [1020, 512], [1105, 532], ...BRIDGE],
+  // the water part follows the middle of the painted channel (left of the standing stone, then below its island) so hulls stay on water
+  W: [[520, -90], [505, 40], [450, 80], [375, 110], [340, 150], [345, 195], [352, 238], [395, 272], [470, 287], [550, 298], [630, 318], [700, 324], [762, 356], [785, 378], [840, 425], [900, 480], [1020, 512], [1105, 532], ...BRIDGE],
   // boats: up the lower river, land beside the bridge
   W2: [[600, 990], [690, 860], [850, 765], [1010, 700], [1110, 650], [1140, 600], [1160, 562], ...BRIDGE],
   // district roads to the mill gate
@@ -41,7 +43,7 @@ const SHAPES: Record<string, Pt[]> = {
   N3: [[-90, 520], [80, 470], [250, 395], [420, 395], [560, 470], [700, 500], [820, 462], MILL_GATE],
   N4: [[620, 960], [640, 790], [560, 690], [600, 600], [720, 560], [800, 500], MILL_GATE],
   // boats to the mill gate
-  WN: [[520, -90], [440, 60], [345, 170], [352, 250], [470, 300], [640, 346], [760, 372], [820, 410], MILL_GATE],
+  WN: [[520, -90], [505, 40], [450, 80], [375, 110], [340, 150], [345, 195], [352, 238], [395, 272], [470, 287], [550, 298], [630, 318], [700, 324], [765, 362], [815, 400], MILL_GATE],
   // district roads to the west gate
   V1: [[-90, 285], [150, 292], [330, 372], [500, 384], [640, 452], [800, 520], [950, 502], WEST_GATE],
   V2: [[380, 990], [430, 780], [540, 665], [700, 622], [860, 592], [980, 560], WEST_GATE],
@@ -148,8 +150,7 @@ export function isOpenGround(era: EraId, x: number, y: number, pad = 0): boolean
   const m = maskOf(era);
   const test = (px: number, py: number) => {
     const cx = Math.floor((px / WORLD_W) * GROUND_W), cy = Math.floor((py / WORLD_H) * GROUND_H);
-    if (cx < 0 || cy < 0 || cx >= GROUND_W || cy >= GROUND_H) return false;
-    return m[cy * GROUND_W + cx] === 1;
+    return cx >= 0 && cy >= 0 && cx < GROUND_W && cy < GROUND_H && m[cy * GROUND_W + cx] === 1;
   };
   if (!test(x, y)) return false;
   if (pad > 0) return test(x - pad, y) && test(x + pad, y) && test(x, y - pad * 0.6) && test(x, y + pad * 0.6);
@@ -157,49 +158,355 @@ export function isOpenGround(era: EraId, x: number, y: number, pad = 0): boolean
 }
 
 // ── Build spots ──────────────────────────────────────────────────────────────
-interface SiteSpec { add?: Pt[]; drop?: number[]; count?: number }
+// Spots are generated from the painted ground, the roads and the HUD, then checked by
+// tools/placement.ts (which also renders contact sheets). The rules below are shared by both.
 
-function genSites(era: EraId, routes: Route[], cam: { x: number; y: number; w: number; h: number }, gate: Pt, spec: SiteSpec, max: number): SiteDef[] {
-  const cands: { x: number; y: number; score: number; r: number }[] = [];
-  const inset = 70;
-  const ok = (x: number, y: number) => {
-    if (x < cam.x + inset || x > cam.x + cam.w - inset - 40 || y < cam.y + inset + 20 || y > cam.y + cam.h - inset) return false;
-    if (!isOpenGround(era, x, y, 26)) return false;
-    if (Math.hypot(x - gate[0], y - gate[1]) < 95) return false;
-    for (const r of routes) if (nearestOn(r, x, y).d < 52) return false;
-    return true;
-  };
-  for (let ri = 0; ri < routes.length; ri++) {
-    const r = routes[ri];
-    for (let s = 60; s < r.len - 40; s += 34) {
-      const p = posAt(r, s);
-      const wet = r.water.some(([a, b]) => s >= a && s <= b);
-      for (const side of [-1, 1]) for (const off of wet ? [84, 108, 132] : [66, 84, 104]) {
-        const x = p.x + Math.cos(p.a + (Math.PI / 2) * side) * off, y = p.y + Math.sin(p.a + (Math.PI / 2) * side) * off;
-        if (!ok(x, y)) continue;
-        // score: how much road lies within reach of this spot
-        let cover = 0;
-        for (const q of routes) for (let t = 0; t < q.len; t += 30) { const w = posAt(q, t); if (Math.hypot(w.x - x, w.y - y) < 170) cover++; }
-        cands.push({ x, y, score: cover, r: ri });
-      }
+/** Tower footprint: the pad ellipse (with its shadow) and how high the tower art rises above it. */
+export const SITE_FOOT = { rx: 32, ry: 18, up: 62 };
+/** Clearance from a road centreline (road half-width 25 + pad + a margin), as an ellipse; a road behind a spot needs
+ *  more room because the tower art rises over it. */
+export const ROAD_CLEAR = { x: 60, up: 56, down: 46 };
+/** Minimum spacing between two spots (ellipse radii), so pads never overlap and stay easy to tap on a phone. */
+export const SITE_GAP = { x: 98, y: 76 };
+/** Reach used to score how much road a spot covers (most tower ranges are 150 to 240). */
+export const COVER_R = 185;
+/** Reach of the long-range towers; road only they reach still counts a little. */
+export const FAR_R = 245;
+/** Spots within this distance of a road count as its own; each road of a multi-road map gets ROAD_QUOTA first. */
+export const NEAR_R = 150;
+export const ROAD_QUOTA = 3;
+export const GATE_CLEAR = 100;
+
+type Box = [number, number, number, number];
+/** A screen the spots must stay usable on. The canvas is fitted as World.fit() does (src/render/world.ts) with the
+ *  pads ui/battle.ts resize() passes; boxes are HUD controls in CSS px (top pills, the card rail on the right, the
+ *  bottom-left forecast and wave buttons, the bottom card bar on 4:3). `soft` screens only warn when a spot is
+ *  outside the visible area (4:3 crops the sides of wide cameras). */
+export interface HudScreen { name: string; w: number; h: number; pad: { l: number; t: number; r: number; b: number }; boxes: Box[]; soft?: boolean }
+export const HUD_SCREENS: HudScreen[] = [
+  { name: '844x390', w: 844, h: 390, pad: { l: 6, t: 44, r: 74, b: 6 }, boxes: [[0, 0, 92, 46], [598, 0, 844, 58], [764, 50, 844, 390], [0, 300, 262, 390]] },
+  { name: '667x375', w: 667, h: 375, pad: { l: 6, t: 44, r: 74, b: 6 }, boxes: [[0, 0, 86, 42], [424, 0, 667, 58], [587, 50, 667, 375], [0, 285, 262, 375]] },
+  { name: '1024x768', w: 1024, h: 768, pad: { l: 6, t: 44, r: 6, b: 96 }, boxes: [[0, 0, 140, 64], [712, 0, 1024, 66], [276, 664, 748, 768], [0, 528, 214, 652]], soft: true },
+];
+/** Where World.fit() puts a camera rectangle on a screen. */
+export function viewFor(cam: { x: number; y: number; w: number; h: number }, s: HudScreen): { scale: number; vx: number; vy: number } {
+  const fw = Math.max(50, s.w - s.pad.l - s.pad.r), fh = Math.max(50, s.h - s.pad.t - s.pad.b);
+  const scale = Math.max(Math.min(fw / cam.w, fh / cam.h), s.w / WORLD_W, s.h / WORLD_H);
+  const cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2;
+  const vx = Math.max(0, Math.min(WORLD_W - s.w / scale, cx - (s.pad.l + fw / 2) / scale));
+  const vy = Math.max(0, Math.min(WORLD_H - s.h / scale, cy - (s.pad.t + fh / 2) / scale));
+  return { scale, vx, vy };
+}
+/** Screen problems of a footprint at (x, y): 'off' (outside the screen) or 'hud' (under a control), per screen. */
+export function hudProblems(cam: { x: number; y: number; w: number; h: number }, x: number, y: number, foot = SITE_FOOT, views = HUD_SCREENS.map((s) => viewFor(cam, s))): { screen: HudScreen; what: 'off' | 'hud' }[] {
+  const out: { screen: HudScreen; what: 'off' | 'hud' }[] = [];
+  for (let n = 0; n < HUD_SCREENS.length; n++) {
+    const s = HUD_SCREENS[n], v = views[n];
+    const l = (x - foot.rx - v.vx) * v.scale, r = (x + foot.rx - v.vx) * v.scale;
+    const t = (y - foot.up - v.vy) * v.scale, b = (y + foot.ry - v.vy) * v.scale;
+    if (l < 2 || t < 2 || r > s.w - 2 || b > s.h - 2) { out.push({ screen: s, what: 'off' }); continue; }
+    if (s.boxes.some((q) => l < q[2] && r > q[0] && t < q[3] && b > q[1])) out.push({ screen: s, what: 'hud' });
+  }
+  return out;
+}
+
+const waterCache: Record<string, Uint8Array> = {};
+function waterOf(era: EraId): Uint8Array {
+  return waterCache[era] || (waterCache[era] = unpackBits(WATER_MASK[era] || WATER_MASK.middle, MASK_W * MASK_H));
+}
+/** True when the painted water mask covers (x, y). */
+export function isWater(era: EraId, x: number, y: number): boolean {
+  const cx = Math.floor((x / WORLD_W) * MASK_W), cy = Math.floor((y / WORLD_H) * MASK_H);
+  if (cx < 0 || cy < 0 || cx >= MASK_W || cy >= MASK_H) return false;
+  return waterOf(era)[cy * MASK_W + cx] === 1;
+}
+
+/** Painted props the colour masks let through, as ellipses [x, y, rx, ry]: the bridge and the gate are drawn on every
+ *  map, used by its roads or not. */
+export const AVOID: Partial<Record<EraId | 'all', [number, number, number, number][]>> = {
+  all: [
+    [1360, 548, 175, 52],   // the painted bridge and its banks
+    [1483, 441, 120, 110],  // the town gate
+  ],
+};
+/** The fenced fields in the lower left of each valley (orchard, plots, vineyard, gardens, terraces), as polygons
+ *  traced along their fences: thin fence rails slip through the colour mask, and the grass between rows is not
+ *  open ground. */
+export const AVOID_POLY: Partial<Record<EraId, Pt[][]>> = {
+  stone: [[[0, 460], [170, 495], [475, 600], [255, 740], [170, 800], [0, 810]]],
+  bronze: [[[0, 510], [90, 500], [305, 515], [475, 620], [250, 750], [80, 855], [0, 855]]],
+  ancient: [[[0, 445], [335, 475], [475, 610], [340, 695], [220, 765], [80, 855], [0, 855]]],
+  middle: [[[0, 440], [160, 495], [475, 605], [260, 745], [170, 835], [0, 850]]],
+  sail: [[[0, 485], [175, 500], [475, 600], [260, 740], [150, 835], [0, 845]]],
+  steam: [[[0, 475], [120, 485], [475, 600], [260, 740], [100, 835], [0, 845]]],
+  modern: [[[0, 475], [130, 485], [300, 515], [475, 610], [270, 775], [60, 855], [0, 855]]],
+  future: [[[0, 485], [160, 475], [335, 525], [475, 640], [545, 740], [525, 845], [300, 865], [0, 865]]],
+};
+function inPoly(poly: Pt[], x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+export function inAvoid(era: EraId, x: number, y: number, extra: [number, number, number, number][] = []): boolean {
+  for (const list of [AVOID.all, AVOID[era], extra]) if (list) for (const z of list) {
+    const dx = (x - z[0]) / (z[2] + SITE_FOOT.rx * 0.6), dy = (y - z[1]) / (z[3] + SITE_FOOT.ry * 0.6);
+    if (dx * dx + dy * dy < 1) return true;
+  }
+  // the pad (and a few px of margin) must stay outside every field
+  for (const poly of AVOID_POLY[era] || []) for (let k = -1; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2, px = k < 0 ? x : x + Math.cos(a) * (SITE_FOOT.rx + 6), py = k < 0 ? y : y + Math.sin(a) * (SITE_FOOT.ry + 6);
+    if (inPoly(poly, px, py)) return true;
+  }
+  return false;
+}
+
+function openAt(g: Uint8Array, w: Uint8Array, x: number, y: number): number {
+  const cx = Math.floor(x * (GROUND_W / WORLD_W)), cy = Math.floor(y * (GROUND_H / WORLD_H));
+  if (cx < 0 || cy < 0 || cx >= GROUND_W || cy >= GROUND_H) return 0;
+  const wx = Math.floor(x * (MASK_W / WORLD_W)), wy = Math.floor(y * (MASK_H / WORLD_H));
+  return g[cy * GROUND_W + cx] === 1 ? (w[wy * MASK_W + wx] === 1 ? 2 : 1) : (w[wy * MASK_W + wx] === 1 ? 2 : 0);
+}
+/** Share of mask samples over the footprint that are open ground: [inner pad, outer shadow ring, art above]. */
+export function groundShare(era: EraId, x: number, y: number): [number, number, number] {
+  const g = maskOf(era), wm = waterOf(era);
+  let inN = 0, inOk = 0, outN = 0, outOk = 0, upN = 0, upOk = 0;
+  for (let dy = -SITE_FOOT.ry - 4; dy <= SITE_FOOT.ry + 4; dy += 4) for (let dx = -SITE_FOOT.rx - 6; dx <= SITE_FOOT.rx + 6; dx += 6) {
+    const e = (dx / (SITE_FOOT.rx + 4)) ** 2 + (dy / (SITE_FOOT.ry + 4)) ** 2;
+    if (e > 1) continue;
+    const ok = openAt(g, wm, x + dx, y + dy) === 1;
+    if (e <= 0.55) { inN++; if (ok) inOk++; } else { outN++; if (ok) outOk++; }
+  }
+  // the tower art above the pad may stand against water or meadow, not against a roof, tree or rock
+  for (let dy = -SITE_FOOT.up; dy < -SITE_FOOT.ry; dy += 8) for (let dx = -20; dx <= 20; dx += 10) { upN++; if (openAt(g, wm, x + dx, y + dy) > 0) upOk++; }
+  return [inOk / (inN || 1), outOk / (outN || 1), upOk / (upN || 1)];
+}
+/** groundShare(...) passing (inner 1, outer >= 0.85, up >= 0.4), with early exits: the generator asks this per cell. */
+const FOOT_IN: [number, number][] = [], FOOT_OUT: [number, number][] = [], FOOT_UP: [number, number][] = [];
+for (let dy = -SITE_FOOT.ry - 4; dy <= SITE_FOOT.ry + 4; dy += 4) for (let dx = -SITE_FOOT.rx - 6; dx <= SITE_FOOT.rx + 6; dx += 6) {
+  const e = (dx / (SITE_FOOT.rx + 4)) ** 2 + (dy / (SITE_FOOT.ry + 4)) ** 2;
+  if (e <= 1) (e <= 0.55 ? FOOT_IN : FOOT_OUT).push([dx, dy]);
+}
+for (let dy = -SITE_FOOT.up; dy < -SITE_FOOT.ry; dy += 8) for (let dx = -20; dx <= 20; dx += 10) FOOT_UP.push([dx, dy]);
+function footOk(era: EraId, x: number, y: number): boolean {
+  const g = maskOf(era), wm = waterOf(era);
+  for (const [dx, dy] of FOOT_IN) if (openAt(g, wm, x + dx, y + dy) !== 1) return false;
+  let bad = 0;
+  const outMax = FOOT_OUT.length * 0.15 + 1e-9;
+  for (const [dx, dy] of FOOT_OUT) if (openAt(g, wm, x + dx, y + dy) !== 1 && ++bad > outMax) return false;
+  bad = 0;
+  const upMax = FOOT_UP.length * 0.6 + 1e-9;
+  for (const [dx, dy] of FOOT_UP) if (openAt(g, wm, x + dx, y + dy) === 0 && ++bad > upMax) return false;
+  return true;
+}
+/** Elliptical clearance from a road (1 = just touching the clear zone, below 1 = too close). */
+export function roadClearance(routes: Route[], x: number, y: number): number {
+  let best = 1e9;
+  for (const r of routes) for (let i = 0; i < r.pts.length - 1; i++) {
+    const a = r.pts[i], b = r.pts[i + 1];
+    if (Math.abs(a[0] - x) > 200 && Math.abs(b[0] - x) > 200) continue;
+    if (Math.abs(a[1] - y) > 200 && Math.abs(b[1] - y) > 200) continue;
+    for (let k = 0; k <= 2; k++) {
+      const px = a[0] + (b[0] - a[0]) * k / 2, py = a[1] + (b[1] - a[1]) * k / 2;
+      const dx = (px - x) / ROAD_CLEAR.x, dy = (py - y) / (py < y ? ROAD_CLEAR.up : ROAD_CLEAR.down);
+      const d = dx * dx + dy * dy;
+      if (d < best) best = d;
     }
   }
-  cands.sort((a, b) => b.score - a.score || a.x - b.x || a.y - b.y);
-  // last-stand spots beside the bridge and the gate road, when the map shows them
-  const anchors: Pt[] = gate === GATE ? [[1408, 664], [1150, 468]] : [];
-  const picked0 = anchors.filter((a) => ok(a[0], a[1])).map((a) => ({ x: a[0], y: a[1], score: 99, r: 0 }));
-  const picked: { x: number; y: number; score: number; r: number }[] = picked0;
-  const free = (c: { x: number; y: number }) => picked.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= 108);
-  // every road gets its share of spots first, spread along its length
-  const quota = Math.max(3, Math.floor((max / routes.length) * 0.7));
-  for (let ri = 0; ri < routes.length; ri++) {
-    let n = picked.filter((p) => nearestOn(routes[ri], p.x, p.y).d < 150).length;
-    for (const c of cands) { if (n >= quota) break; if (c.r === ri && free(c)) { picked.push(c); n++; } }
+  return Math.sqrt(best);
+}
+export function siteGapOk(a: { x: number; y: number }, b: { x: number; y: number }, gap = SITE_GAP): boolean {
+  return ((a.x - b.x) / gap.x) ** 2 + ((a.y - b.y) / gap.y) ** 2 >= 1;
+}
+interface Cam { x: number; y: number; w: number; h: number }
+const CAM_INSET = 26;
+/** Every hard rule a build spot must pass; returns the names of the rules it breaks (empty when fine).
+ *  With `all` false it stops at the first broken rule (cheap checks run first). */
+export function siteFaults(era: EraId, routes: Route[], cam: Cam, gate: Pt, x: number, y: number, avoid: [number, number, number, number][] = [], all = true, gateR = GATE_CLEAR): string[] {
+  const bad: string[] = [];
+  const fail = (k: string) => { bad.push(k); return !all; };
+  if (x - SITE_FOOT.rx < cam.x + CAM_INSET || x + SITE_FOOT.rx > cam.x + cam.w - CAM_INSET || y - SITE_FOOT.up < cam.y + CAM_INSET * 0.5 || y + SITE_FOOT.ry > cam.y + cam.h - CAM_INSET * 0.5) { if (fail('camera')) return bad; }
+  if (Math.hypot(x - gate[0], y - gate[1]) < gateR) { if (fail('gate')) return bad; }
+  if (inAvoid(era, x, y, avoid)) { if (fail('avoid')) return bad; }
+  if (roadClearance(routes, x, y) < 1) { if (fail('road')) return bad; }
+  if (hudProblems(cam, x, y).some((p) => !p.screen.soft || p.what === 'hud')) { if (fail('hud')) return bad; }
+  let wet = false;
+  for (let dy = -SITE_FOOT.ry; dy <= SITE_FOOT.ry && !wet; dy += 6) for (let dx = -SITE_FOOT.rx; dx <= SITE_FOOT.rx; dx += 8) if ((dx / SITE_FOOT.rx) ** 2 + (dy / SITE_FOOT.ry) ** 2 <= 1 && isWater(era, x + dx, y + dy)) { wet = true; break; }
+  if (wet) { if (fail('water')) return bad; }
+  const [inner, outer, up] = groundShare(era, x, y);
+  if (inner < 1 || outer < 0.85) { if (fail('ground')) return bad; }
+  else if (up < 0.4) { if (fail('prop')) return bad; }
+  return bad;
+}
+
+interface SiteSpec { add?: Pt[]; drop?: number[]; avoid?: [number, number, number, number][] }
+/** A candidate spot; its reach is idx[c0..c1) (common reach) and idx[c1..c2) (long-range reach only). */
+interface Cand { x: number; y: number; c0: number; c1: number; c2: number; w: number }
+
+/** Road samples that matter for coverage: on the camera, one per 20 px, shared trunks counted once. */
+export function roadSamples(routes: Route[], cam: Cam): { x: number; y: number; r: number }[] {
+  const out: { x: number; y: number; r: number }[] = [];
+  routes.forEach((r, ri) => {
+    for (let s = 0; s <= r.len; s += 20) {
+      const p = posAt(r, s);
+      if (p.x < cam.x - 40 || p.x > cam.x + cam.w + 40 || p.y < cam.y - 40 || p.y > cam.y + cam.h + 40) continue;
+      if (out.some((q) => q.r !== ri && Math.abs(q.x - p.x) < 14 && Math.abs(q.y - p.y) < 14)) continue;
+      out.push({ x: p.x, y: p.y, r: ri });
+    }
+  });
+  return out;
+}
+const GAIN = [1, 0.55, 0.3, 0.16, 0.08, 0.04];
+
+// Candidates sit on a world grid; the painted-ground part of the rules depends only on the era, so it is cached.
+const GSTEP = 14, GX = Math.ceil(WORLD_W / GSTEP), GY = Math.ceil(WORLD_H / GSTEP);
+const eraGrid: Record<string, Uint8Array> = {};
+/** Whether the painted ground suits a pad at grid cell k (worked out on first use: 1 yes, 2 no). */
+function eraOk(era: EraId, k: number): boolean {
+  const g = eraGrid[era] || (eraGrid[era] = new Uint8Array(GX * GY));
+  if (!g[k]) {
+    const x = (k % GX) * GSTEP + GSTEP / 2, y = Math.floor(k / GX) * GSTEP + GSTEP / 2;
+    const ok = isOpenGround(era, x, y) && !isWater(era, x, y) && footOk(era, x, y) && !inAvoid(era, x, y);
+    g[k] = ok ? 1 : 2;
   }
-  for (const c of cands) { if (picked.length >= max) break; if (free(c)) picked.push(c); }
-  for (const a of spec.add || []) picked.push({ x: a[0], y: a[1], score: 0, r: 0 });
+  return g[k] === 1;
+}
+/** Grid cells too close to a road (same ellipse as roadClearance, rasterised along each road). */
+const blockCache = new WeakMap<Route[], Uint8Array>();
+function roadBlock(routes: Route[]): Uint8Array {
+  const hit = blockCache.get(routes);
+  if (hit) return hit;
+  const g = new Uint8Array(GX * GY);
+  blockCache.set(routes, g);
+  for (const r of routes) for (let s = 0; s <= r.len; s += 6) {
+    const p = posAt(r, s);
+    const i0 = Math.max(0, Math.floor((p.x - ROAD_CLEAR.x) / GSTEP)), i1 = Math.min(GX - 1, Math.ceil((p.x + ROAD_CLEAR.x) / GSTEP));
+    const j0 = Math.max(0, Math.floor((p.y - ROAD_CLEAR.down) / GSTEP)), j1 = Math.min(GY - 1, Math.ceil((p.y + ROAD_CLEAR.up) / GSTEP));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = i * GSTEP + GSTEP / 2, y = j * GSTEP + GSTEP / 2;
+      const dx = (p.x - x) / ROAD_CLEAR.x, dy = (p.y - y) / (p.y < y ? ROAD_CLEAR.up : ROAD_CLEAR.down);
+      if (dx * dx + dy * dy < 1.04) g[j * GX + i] = 1;
+    }
+  }
+  return g;
+}
+
+/** The hard rules for a grid cell, using the era grid and road raster (same rules as siteFaults). Returns the
+ *  'soft' when only the 4:3 tablet crops it, 'clear' when it passes everywhere, null when it fails. */
+const hudCache = new WeakMap<Cam, Uint8Array>();
+function cellOk(era: EraId, cam: Cam, gate: Pt, views: { scale: number; vx: number; vy: number }[], block: Uint8Array, k: number, avoid?: [number, number, number, number][], gateR = GATE_CLEAR) {
+  const x = (k % GX) * GSTEP + GSTEP / 2, y = Math.floor(k / GX) * GSTEP + GSTEP / 2;
+  if (block[k]) return null;
+  if (x - SITE_FOOT.rx < cam.x + CAM_INSET || x + SITE_FOOT.rx > cam.x + cam.w - CAM_INSET || y - SITE_FOOT.up < cam.y + CAM_INSET * 0.5 || y + SITE_FOOT.ry > cam.y + cam.h - CAM_INSET * 0.5) return null;
+  if (Math.hypot(x - gate[0], y - gate[1]) < gateR || (avoid && inAvoid(era, x, y, avoid))) return null;
+  let hc = hudCache.get(cam);
+  if (!hc) hudCache.set(cam, (hc = new Uint8Array(GX * GY)));
+  if (!hc[k]) { const hud = hudProblems(cam, x, y, SITE_FOOT, views); hc[k] = hud.some((p) => !p.screen.soft || p.what === 'hud') ? 3 : hud.length ? 2 : 1; }
+  if (hc[k] === 3) return null;
+  return eraOk(era, k) ? (hc[k] === 2 ? 'soft' : 'clear') : null;
+}
+
+function genSites(era: EraId, routes: Route[], cam: Cam, gate: Pt, spec: SiteSpec, max: number): SiteDef[] {
+  const samples = roadSamples(routes, cam);
+  const block = roadBlock(routes);
+  const views = HUD_SCREENS.map((s) => viewFor(cam, s));
+  const S = samples.length, sx = new Float64Array(S), sy = new Float64Array(S);
+  samples.forEach((q, i) => { sx[i] = q.x; sy[i] = q.y; });
+  const cands: Cand[] = [];
+  const idx: number[] = [], farTmp: number[] = [];
+  const R2 = COVER_R * COVER_R, F2 = FAR_R * FAR_R;
+  for (let j = Math.max(0, Math.floor(cam.y / GSTEP)); j < Math.min(GY, Math.ceil((cam.y + cam.h) / GSTEP)); j++) for (let i = Math.max(0, Math.floor(cam.x / GSTEP)); i < Math.min(GX, Math.ceil((cam.x + cam.w) / GSTEP)); i++) {
+    const k = j * GX + i;
+    const x = i * GSTEP + GSTEP / 2, y = j * GSTEP + GSTEP / 2;
+    const hud = cellOk(era, cam, gate, views, block, k, spec.avoid);
+    if (!hud) continue;
+    // road within common reach, and road only long-range towers reach (counted at a third)
+    const c0 = idx.length;
+    farTmp.length = 0;
+    let near = 1e9;
+    for (let q = 0; q < S; q++) { const dx = sx[q] - x, dy = sy[q] - y, d = dx * dx + dy * dy; if (d < R2) idx.push(q); else if (d < F2) farTmp.push(q); if (d < near) near = d; }
+    if (idx.length === c0 && !farTmp.length) continue;
+    const c1 = idx.length;
+    for (const q of farTmp) idx.push(q);
+    near = Math.sqrt(near);
+    // spots close to the road read better and reach more; far-field spots are a fallback, and so are spots the
+    // 4:3 tablet view crops off its sides
+    const w = (near < 120 ? 1 : Math.max(0.45, 1 - (near - 120) / 140)) * (hud === 'soft' ? 0.6 : 1);
+    cands.push({ x, y, c0, c1, c2: idx.length, w });
+  }
+  const count = new Uint8Array(S);
+  const picked: { x: number; y: number }[] = [];
+  // every road carries the same total weight, so a long road (or a boat lane) cannot pull all the spots its way
+  const perRoad = routes.map((_, ri) => samples.filter((q) => q.r === ri).length);
+  const mean = S / Math.max(1, perRoad.filter((n) => n > 0).length);
+  const wt = samples.map((q) => Math.max(0.6, Math.min(1.8, mean / (perRoad[q.r] || 1))));
+  const N = cands.length;
+  const live = new Uint8Array(N).fill(1);
+  const val = new Float64Array(N);
+  // sample -> the spots that reach it (and at what share), so a pick only touches the spots that share its road
+  const off = new Int32Array(S + 1);
+  for (const q of idx) off[q + 1]++;
+  for (let q = 0; q < S; q++) off[q + 1] += off[q];
+  const fill = off.slice(0, S), invN = new Int32Array(idx.length), invF = new Float64Array(idx.length);
+  for (let n = 0; n < N; n++) {
+    const c = cands[n];
+    let v = 0;
+    for (let m = c.c0; m < c.c2; m++) {
+      const q = idx[m], f = m < c.c1 ? 1 : 0.33, at = fill[q]++;
+      invN[at] = n; invF[at] = f * c.w; v += GAIN[0] * wt[q] * f;
+    }
+    val[n] = v * c.w;
+  }
+  const take = (c: { x: number; y: number }, n = -1) => {
+    picked.push(c);
+    if (n >= 0) for (let m = cands[n].c0; m < cands[n].c1; m++) {
+      const i = idx[m], k = count[i]++;
+      const drop = ((k < GAIN.length ? GAIN[k] : 0) - (k + 1 < GAIN.length ? GAIN[k + 1] : 0)) * wt[i];
+      if (drop) for (let j = off[i]; j < off[i + 1]; j++) val[invN[j]] -= drop * invF[j];
+    }
+    for (let m = 0; m < N; m++) if (live[m] && !siteGapOk(cands[m], c)) live[m] = 0;
+  };
+  for (const a of spec.add || []) take({ x: a[0], y: a[1] });
+  // which roads each spot stands near; every road first gets a few spots of its own, then the best spots win
+  const N2 = NEAR_R * NEAR_R;
+  const nearMask = (c: { x: number; y: number }) => { let k = 0; for (let q = 0; q < S; q++) if ((sx[q] - c.x) ** 2 + (sy[q] - c.y) ** 2 < N2) k |= 1 << samples[q].r; return k; };
+  const masks = cands.map(nearMask);
+  const have = routes.map(() => 0);
+  const quota = routes.length > 1 ? ROAD_QUOTA : 0;
+  for (const p of picked) { const k = nearMask(p); routes.forEach((_, ri) => { if (k & (1 << ri)) have[ri]++; }); }
+  while (picked.length < max) {
+    let short = 0;
+    routes.forEach((_, ri) => { if (have[ri] < quota) short |= 1 << ri; });
+    let bi = -1;
+    for (let pass = 0; pass < 2 && bi < 0; pass++) {
+      for (let n = 0; n < N; n++) {
+        if (!live[n] || val[n] < 0.2) continue;
+        if (pass === 0 && !(short & masks[n])) continue;
+        if (bi < 0 || val[n] > val[bi] + 1e-9) bi = n;
+      }
+    }
+    if (bi < 0) break;
+    take(cands[bi], bi);
+    routes.forEach((_, ri) => { if (masks[bi] & (1 << ri)) have[ri]++; });
+  }
   picked.sort((a, b) => a.x - b.x || a.y - b.y);
   return picked.filter((_, i) => !(spec.drop || []).includes(i)).map((p, i) => ({ id: 's' + i, x: Math.round(p.x), y: Math.round(p.y) }));
+}
+
+/** A clear patch of ground near (x, y) for a project's building icon: off roads and water, apart from every spot. */
+function clearSpot(era: EraId, routes: Route[], cam: Cam, gate: Pt, x: number, y: number, taken: { x: number; y: number }[], gateR = GATE_CLEAR): Pt {
+  const block = roadBlock(routes), views = HUD_SCREENS.map((s) => viewFor(cam, s));
+  let best: Pt | null = null, bd = 1e18;
+  // nearest clear cell anywhere on the camera
+  for (let j = Math.max(0, Math.floor(cam.y / GSTEP)); j < Math.min(GY, Math.ceil((cam.y + cam.h) / GSTEP)); j++) for (let i = Math.max(0, Math.floor(cam.x / GSTEP)); i < Math.min(GX, Math.ceil((cam.x + cam.w) / GSTEP)); i++) {
+    const px = i * GSTEP + GSTEP / 2, py = j * GSTEP + GSTEP / 2, d = (px - x) ** 2 + ((py - y) / 0.75) ** 2;
+    if (d >= bd || !cellOk(era, cam, gate, views, block, j * GX + i, undefined, gateR)) continue;
+    if (!taken.every((t) => siteGapOk(t, { x: px, y: py }, { x: 84, y: 64 }))) continue;
+    best = [px, py]; bd = d;
+  }
+  return best || [Math.round(x), Math.round(y)];
 }
 
 // ── Wave scripts ─────────────────────────────────────────────────────────────
@@ -287,11 +594,11 @@ const SPECS: Record<EraId, Spec[]> = {
     { id: 'castle_siege', slot: 'finale', cam: 'full', routes: ['B2', 'D', 'F'], tpl: 'finale3', proj: ['link', 'mill_link', 'slow', 'moat'], ch: { type: 'noLeak3' }, rule: 'ram' },
   ],
   sail: [
-    { id: 'port_office', slot: 'arrival', cam: 'wide', routes: ['A2', 'W'], tpl: 'water', proj: ['slow', 'sea_chain', 'range', 'beacon'], ch: { type: 'noSell' }, rule: 'tide', water: { W: [[0, 0.47]] } },
+    { id: 'port_office', slot: 'arrival', cam: 'wide', routes: ['A2', 'W'], tpl: 'water', proj: ['slow', 'sea_chain', 'range', 'beacon'], ch: { type: 'noSell' }, rule: 'tide', water: { W: [[0, 0.488]] } },
     { id: 'dry_dock', slot: 'districtA', cam: 'north', routes: ['N2', 'WN'], tpl: 'water', gate: MILL_GATE, proj: ['sites', 'quay', 'link', 'rope_walk'], ch: { type: 'maxTowers', n: 6 }, rule: 'tide', water: { WN: [[0, 0.86]] } },
     { id: 'salt_yard', slot: 'districtB', cam: 'east', routes: ['F2', 'W2'], tpl: 'water', proj: ['supply', 'customs_house', 'wall', 'breakwater'], ch: { type: 'noLeak3' }, rule: 'tide', water: { W2: [[0, 0.56]] } },
-    { id: 'canal_gate', slot: 'next', cam: 'wide', routes: ['C', 'W'], tpl: 'two', proj: ['sites', 'quay', 'hazard', 'shoal'], ch: { type: 'noFinal' }, rule: 'tide', water: { W: [[0, 0.47]] } },
-    { id: 'night_fleet', slot: 'finale', cam: 'full', routes: ['D', 'W', 'W2'], tpl: 'finale3', proj: ['link', 'rope_walk', 'slow', 'sea_chain'], ch: { type: 'noLeak3' }, rule: 'fleet', water: { W: [[0, 0.47]], W2: [[0, 0.56]] } },
+    { id: 'canal_gate', slot: 'next', cam: 'wide', routes: ['C', 'W'], tpl: 'two', proj: ['sites', 'quay', 'hazard', 'shoal'], ch: { type: 'noFinal' }, rule: 'tide', water: { W: [[0, 0.488]] } },
+    { id: 'night_fleet', slot: 'finale', cam: 'full', routes: ['D', 'W', 'W2'], tpl: 'finale3', proj: ['link', 'rope_walk', 'slow', 'sea_chain'], ch: { type: 'noLeak3' }, rule: 'fleet', water: { W: [[0, 0.488]], W2: [[0, 0.56]] } },
   ],
   steam: [
     { id: 'brick_yard', slot: 'arrival', cam: 'east', routes: ['D2'], tpl: 'one', proj: ['slow', 'level_crossing', 'range', 'gas_lamps'], ch: { type: 'noSell' }, rule: 'rail' },
@@ -318,7 +625,7 @@ const SPECS: Record<EraId, Spec[]> = {
 
 const PROJECT_ICON: Record<ProjectType, string> = { sites: 'sites', link: 'link', slow: 'slow', supply: 'supply', wall: 'wall', hazard: 'hazard', range: 'range' };
 
-function makeProject(mapId: string, i: number, type: ProjectType, textId: string, routes: Route[], sites: SiteDef[], extra: SiteDef[], gate: Pt): ProjectDef {
+function makeProject(era: EraId, cam: Cam, i: number, type: ProjectType, textId: string, routes: Route[], sites: SiteDef[], extra: SiteDef[], gate: Pt): ProjectDef {
   const main = routes[0];
   const other = routes[routes.length - 1];
   const p: ProjectDef = { id: textId, type, x: gate[0] - 120, y: gate[1] + 40, icon: PROJECT_ICON[type] };
@@ -330,11 +637,29 @@ function makeProject(mapId: string, i: number, type: ProjectType, textId: string
   else if (type === 'range') { const q = along(main, 0.5, 100); p.x = q.x; p.y = q.y; p.amount = 0.25; }
   else if (type === 'supply') { p.amount = 0.25; const q = along(main, 0.82, 110); p.x = q.x; p.y = q.y; }
   else if (type === 'wall') { p.amount = 5; p.x = gate[0] - 70; p.y = gate[1] + 55; }
-  void mapId;
+  // what stands on the map (lookout, store, wall, and the free support building a link project raises) goes on
+  // clear ground, apart from every build spot; the wall belongs beside the gate, so it may stand closer to it
+  if (type === 'range' || type === 'supply' || type === 'wall' || type === 'link') [p.x, p.y] = clearSpot(era, routes, cam, gate, p.x, p.y, [...sites, ...extra], type === 'wall' ? 40 : GATE_CLEAR);
   return p;
 }
 
 export interface BuiltMap extends MapDef { built: Route[]; projectSites: SiteDef[]; index: number }
+
+/** Whether a saved battle still fits this map's build spots. Spots are generated, so a new version of the game can
+ *  move them; a battle saved before that has towers standing where no spot is (or names spots that are gone) and
+ *  should be dropped rather than resumed. Checks open spot ids, each tower against its spot, and the free building
+ *  of a link project against the project's position. */
+export function savedSitesFit(m: BuiltMap, st: { sitesOpen: string[]; towers: { site: string; x: number; y: number }[] }): boolean {
+  const all = [...m.sites, ...m.projectSites];
+  const at = (id: string) => all.find((s) => s.id === id);
+  if (!Array.isArray(st.sitesOpen) || !Array.isArray(st.towers)) return false;
+  if (st.sitesOpen.some((id) => !at(id))) return false;
+  return st.towers.every((tw) => {
+    if (!tw.site) return (m.projects || []).some((p) => p.type === 'link' && Math.abs(p.x - tw.x) < 0.5 && Math.abs(p.y - tw.y) < 0.5);
+    const s = at(tw.site);
+    return !!s && Math.abs(s.x - tw.x) < 0.5 && Math.abs(s.y - tw.y) < 0.5;
+  });
+}
 
 function buildMap(era: EraId, spec: Spec, index: number): BuiltMap {
   const cam = CAMS[spec.cam];
@@ -345,20 +670,36 @@ function buildMap(era: EraId, spec: Spec, index: number): BuiltMap {
     forks: (spec.forks || []).filter((f) => f[0] === name).map((f) => ({ at: f[1], to: f[2], toAt: f[3] })),
   }));
   const built = routeDefs.map((r) => buildRoute(r, routeDefs));
-  const want = spec.n || (spec.routes.length === 1 ? 9 : spec.routes.length === 2 ? 11 : 13);
-  const hasSitesProject = !!spec.proj && (spec.proj[0] === 'sites' || spec.proj[2] === 'sites');
-  const all = genSites(era, built, cam, gate, spec.sites || {}, want + (hasSitesProject ? 2 : 0));
-  // The two best-covered spots are held back for a "sites" project.
-  let projectSites: SiteDef[] = [];
-  let sites = all;
-  if (hasSitesProject && all.length > 4) {
-    const cover = (s: SiteDef) => { let c = 0; for (const q of built) for (let t = 0; t < q.len; t += 30) { const w = posAt(q, t); if (Math.hypot(w.x - s.x, w.y - s.y) < 170) c++; } return c; };
-    const ranked = [...all].sort((a, b) => cover(b) - cover(a));
-    const first = ranked[1] || ranked[0];
-    const second = ranked.find((s) => s !== first && Math.hypot(s.x - first.x, s.y - first.y) > 150) || ranked[2];
-    projectSites = [first, second].filter(Boolean).map((s) => ({ ...s, group: 'project' }));
-    sites = all.filter((s) => !projectSites.some((p) => p.id === s.id));
-  }
+  // Build spots and project positions are generated on first use: only the maps a player opens pay for them.
+  let lay: { sites: SiteDef[]; projectSites: SiteDef[]; projects?: [ProjectDef, ProjectDef] } | null = null;
+  const layout = () => {
+    if (lay) return lay;
+    const want = spec.n || (spec.routes.length === 1 ? 9 : spec.routes.length === 2 ? 11 : 13);
+    const hasSitesProject = !!spec.proj && (spec.proj[0] === 'sites' || spec.proj[2] === 'sites');
+    const all = genSites(era, built, cam, gate, spec.sites || {}, want + (hasSitesProject ? 2 : 0));
+    // The two best-covered spots are held back for a "sites" project.
+    let projectSites: SiteDef[] = [];
+    let sites = all;
+    if (hasSitesProject && all.length > 4) {
+      const pts: { x: number; y: number }[] = [];
+      for (const q of built) for (let t = 0; t < q.len; t += 30) pts.push(posAt(q, t));
+      const cov = new Map(all.map((s) => [s, pts.filter((w) => Math.hypot(w.x - s.x, w.y - s.y) < 170).length]));
+      const ranked = [...all].sort((a, b) => cov.get(b)! - cov.get(a)!);
+      // never hold back a spot a road needs: every road keeps at least two spots of its own from the start
+      const samples = roadSamples(built, cam);
+      const roadsNear = new Map(all.map((s) => { let k = 0; for (const q of samples) if (Math.hypot(q.x - s.x, q.y - s.y) < NEAR_R) k |= 1 << q.r; return [s, k]; }));
+      const keeps = (held: SiteDef[]) => built.every((_, ri) => !samples.some((q) => q.r === ri) || all.filter((s) => !held.includes(s) && roadsNear.get(s)! & (1 << ri)).length >= 2);
+      const first = ranked.slice(1).find((s) => keeps([s])) || ranked[1] || ranked[0];
+      const second = ranked.find((s) => s !== first && Math.hypot(s.x - first.x, s.y - first.y) > 150 && keeps([first, s])) || ranked.find((s) => s !== first && Math.hypot(s.x - first.x, s.y - first.y) > 150) || ranked[2];
+      projectSites = [first, second].filter(Boolean).map((s) => ({ ...s, group: 'project' }));
+      sites = all.filter((s) => !projectSites.some((p) => p.id === s.id));
+    }
+    const projects = spec.proj ? [
+      makeProject(era, cam, 0, spec.proj[0], spec.proj[1], built, sites, projectSites, gate),
+      makeProject(era, cam, 1, spec.proj[2], spec.proj[3], built, sites, projectSites, gate),
+    ] as [ProjectDef, ProjectDef] : undefined;
+    return (lay = { sites, projectSites, projects });
+  };
   const econ = ERA_ECON[era];
   const tpl = TPL[spec.tpl];
   const ids = spec.routes;
@@ -368,17 +709,20 @@ function buildMap(era: EraId, spec: Spec, index: number): BuiltMap {
     const r = built.find((q) => q.id === g.route)!;
     if (r.len < 1100 && g.role !== 'boss') g.n = Math.max(1, Math.round(g.n * Math.max(0.4, r.len / 1500)));
   }
-  const projects = spec.proj ? [
-    makeProject(spec.id, 0, spec.proj[0], spec.proj[1], built, sites, projectSites, gate),
-    makeProject(spec.id, 1, spec.proj[2], spec.proj[3], built, sites, projectSites, gate),
-  ] as [ProjectDef, ProjectDef] : undefined;
   const def: BuiltMap = {
-    id: spec.id, era, slot: spec.slot, cam, routes: routeDefs, sites, gate: { x: gate[0], y: gate[1], painted: gate === GATE },
+    id: spec.id, era, slot: spec.slot, cam, routes: routeDefs, sites: [], gate: { x: gate[0], y: gate[1], painted: gate === GATE },
     start: spec.start ?? econ.start, grant: spec.grant ?? econ.grant, health: 20, waves,
-    projects, projectAfter: projects ? Math.floor(waves.length / 2) - 1 : undefined,
+    projectAfter: spec.proj ? Math.floor(waves.length / 2) - 1 : undefined,
     challenge: spec.ch, rule: spec.rule, hpMul: ERA_HP[era] * (BALANCE[spec.id] ?? 1) * (spec.tpl === 'lesson' ? 0.5 : 1), lesson: spec.tpl === 'lesson',
-    built, projectSites, index,
+    built, projectSites: [], index,
   };
+  for (const k of ['sites', 'projectSites', 'projects'] as const) {
+    Object.defineProperty(def, k, {
+      enumerable: true, configurable: true,
+      get: () => layout()[k],
+      set: (v) => Object.defineProperty(def, k, { value: v, writable: true, enumerable: true, configurable: true }),
+    });
+  }
   applyRule(def);
   return def;
 }
