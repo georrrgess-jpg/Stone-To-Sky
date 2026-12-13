@@ -4,6 +4,7 @@ import { allAssetPaths, bgPath, whenLoaded } from './render/assets';
 import { makeBattle } from './ui/battle';
 import { makeHome } from './ui/home';
 import { startIntro } from './ui/intro';
+import { guardScroll } from './ui/scrollguard';
 import { botPlan } from './sim/bot';
 import * as meta from './meta/save';
 import { ERAS } from './data/eras';
@@ -12,6 +13,7 @@ import { ERA_ORDER } from './types';
 declare const __DEV__: boolean;
 
 function boot() {
+  guardScroll();
   const canvas = document.getElementById('world') as HTMLCanvasElement;
   const ui = document.getElementById('ui') as HTMLElement;
   const app = new App(canvas, ui);

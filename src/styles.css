@@ -505,3 +505,8 @@ button.pill { min-height: var(--tap); }
   #ui .rail .card .spr { zoom: .55; } .rail .card { width: 56px; } .rail .card-cost { font-size: .9em; }
   .dock-b { min-height: 38px; } .dock-b .ic svg { width: 20px; height: 20px; }
 }
+
+/* Scrolling stays inside the list it started in: no chaining into the page, no diagonal drift. */
+html, body { overscroll-behavior: none; }
+#ui .page-body, #ui .panel-body, #ui .sheet, #ui .tabs, #ui .era-row, #ui .rail, #ui .host { overscroll-behavior: contain; }
+#ui .tabs, #ui .era-row { touch-action: pan-x; } #ui .page-body, #ui .panel-body { touch-action: pan-y; }
