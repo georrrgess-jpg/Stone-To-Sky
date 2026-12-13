@@ -196,7 +196,7 @@ function texture(c: Ctx, run: Pt[], style: string, st: { edge: string; fill: str
 
 // ── build pads ───────────────────────────────────────────────────────────────
 const padCache = new Map<string, HTMLCanvasElement>();
-const PW = 33, PH = 18; // pad half-size drawn inside (units)
+const PW = 33, PH = 20; // pad half-size drawn inside (units)
 /** An era-styled build pad baked at `k` pixels per world unit. */
 export function padSprite(era: EraId, k: number): HTMLCanvasElement {
   const kq = Math.round(k * 20) / 20;
@@ -214,7 +214,11 @@ export function padSprite(era: EraId, k: number): HTMLCanvasElement {
 function paintPad(c: Ctx, era: EraId) {
   const R = rng(hash(era));
   const rx = 27, ry = 14;
-  c.fillStyle = 'rgba(40,26,50,0.28)'; c.beginPath(); c.ellipse(0, 3, rx + 3, ry + 2.5, 0, 0, TAU); c.fill();
+  c.fillStyle = 'rgba(40,26,50,0.28)'; c.beginPath(); c.ellipse(0, 4.5, rx + 3, ry + 2.5, 0, 0, TAU); c.fill();
+  // the plot is a low raised slab: its side shows below the top face, darker, with a lit lip
+  const side = PAD_SIDE[era] || '#7a6a58';
+  c.fillStyle = side; c.beginPath(); c.ellipse(0, 3, rx, ry, 0, 0, Math.PI); c.lineTo(-rx, 0); c.ellipse(0, 0, rx, ry, 0, Math.PI, 0, true); c.closePath(); c.fill();
+  c.strokeStyle = 'rgba(40,26,50,0.45)'; c.lineWidth = 1; c.beginPath(); c.ellipse(0, 3, rx, ry, 0, 0, Math.PI); c.stroke();
   const disc = (fill: string, rim: string) => { c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, TAU); c.fillStyle = fill; c.fill(); c.strokeStyle = rim; c.lineWidth = 2; c.stroke(); };
   switch (era) {
     case 'stone': {
@@ -293,9 +297,190 @@ function paintPad(c: Ctx, era: EraId) {
       break;
     }
   }
-  // soft top-left highlight
+  // soft top-left highlight, a lit back rim and a faint shade on the near half so the face reads as gently domed
   c.fillStyle = 'rgba(255,255,240,0.16)'; c.beginPath(); c.ellipse(-6, -4, rx * 0.55, ry * 0.45, 0, 0, TAU); c.fill();
+  c.strokeStyle = 'rgba(255,252,235,0.55)'; c.lineWidth = 1.2; c.beginPath(); c.ellipse(0, 0, rx - 1.5, ry - 1, 0, Math.PI * 1.08, Math.PI * 1.92); c.stroke();
+  c.fillStyle = 'rgba(40,26,50,0.08)'; c.beginPath(); c.ellipse(0, 0, rx, ry, 0, Math.PI * 0.05, Math.PI * 0.95); c.ellipse(0, 2, rx * 0.8, ry * 0.55, 0, Math.PI * 0.95, Math.PI * 0.05, true); c.closePath(); c.fill();
 }
+/** The colour of each era's plot side (the slab's edge below its top face). */
+const PAD_SIDE: Partial<Record<EraId, string>> = {
+  stone: '#8c6a3d', bronze: '#8f5a34', ancient: '#9a958a', norse: '#6b4a2c', middle: '#6e665b', renaissance: '#a8916e',
+  sail: '#6b4a2c', steam: '#4a4440', jazz: '#2a7d72', modern: '#4a4f57', future: '#7fb9c4',
+};
+
+/**
+ * Baked into the static layer once per map: soft sunlight from the upper left, a cool shade toward the lower right and
+ * a gentle darkening at the painting's far edges, so the scene has one consistent light. Night maps get a deeper dusk.
+ */
+export function paintLight(c: Ctx, night: boolean) {
+  c.save();
+  c.beginPath(); c.rect(0, 0, WORLD_W, WORLD_H); c.clip();
+  c.globalCompositeOperation = 'soft-light';
+  const sun = c.createRadialGradient(WORLD_W * 0.22, -WORLD_H * 0.1, 60, WORLD_W * 0.3, WORLD_H * 0.15, WORLD_W * 0.85);
+  sun.addColorStop(0, night ? 'rgba(170,190,255,0.35)' : 'rgba(255,236,170,0.55)'); sun.addColorStop(0.55, 'rgba(255,230,180,0.12)'); sun.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = sun; c.fillRect(0, 0, WORLD_W, WORLD_H);
+  const shade = c.createLinearGradient(WORLD_W * 0.35, WORLD_H * 0.3, WORLD_W, WORLD_H);
+  shade.addColorStop(0, 'rgba(40,30,90,0)'); shade.addColorStop(1, night ? 'rgba(30,24,80,0.55)' : 'rgba(50,40,110,0.32)');
+  c.fillStyle = shade; c.fillRect(0, 0, WORLD_W, WORLD_H);
+  c.globalCompositeOperation = 'source-over';
+  const edge = c.createRadialGradient(WORLD_W / 2, WORLD_H / 2, WORLD_H * 0.55, WORLD_W / 2, WORLD_H / 2, WORLD_W * 0.62);
+  edge.addColorStop(0, 'rgba(30,20,40,0)'); edge.addColorStop(1, night ? 'rgba(20,14,40,0.32)' : 'rgba(30,20,40,0.16)');
+  c.fillStyle = edge; c.fillRect(0, 0, WORLD_W, WORLD_H);
+  c.restore();
+}
+
+// ── era landmark on the river islet ─────────────────────────────────────────
+/**
+ * Every era's painting keeps the Stone Age standing stone on the little river islet (upper left). From the Middle Ages
+ * on it is built over, baked into the static layer once: a tower in the era's style stands on the islet and fully
+ * covers the old stone (a lighthouse for the age of sail, a clock tower for steam, a radio mast, a glowing pylon...).
+ */
+export function paintLandmark(c: Ctx, era: EraId) {
+  const L = LANDMARK[era]; if (!L) return;
+  // the stone spans about x 425..502, y 92..216 in world units; the body covers it with a margin
+  const cx = 464, by = 219, ty = 90, bw = 47, tw = L.taper;
+  c.save();
+  c.lineJoin = 'round'; c.lineCap = 'round';
+  // a footing on the islet and its shadow
+  c.fillStyle = 'rgba(30,24,40,0.28)'; c.beginPath(); c.ellipse(cx + 6, by + 3, bw + 16, 9, 0, 0, TAU); c.fill();
+  c.fillStyle = L.base; c.strokeStyle = OUT; c.lineWidth = 2.4;
+  c.beginPath(); c.moveTo(cx - bw - 6, by + 2); c.lineTo(cx - bw - 6, by - 8); c.lineTo(cx + bw + 6, by - 8); c.lineTo(cx + bw + 6, by + 2); c.closePath(); c.fill(); c.stroke();
+  // the body: a tapered shaft, lit from the left, shaded on the right
+  const body = () => { c.beginPath(); c.moveTo(cx - bw, by - 8); c.lineTo(cx - tw, ty); c.lineTo(cx + tw, ty); c.lineTo(cx + bw, by - 8); c.closePath(); };
+  body(); c.fillStyle = L.body; c.fill();
+  c.save(); body(); c.clip();
+  c.fillStyle = L.dark; c.beginPath(); c.moveTo(cx + bw * 0.35, by - 8); c.lineTo(cx + tw * 0.35, ty); c.lineTo(cx + tw + 2, ty); c.lineTo(cx + bw + 2, by - 8); c.closePath(); c.fill();
+  c.fillStyle = 'rgba(255,255,255,0.22)'; c.beginPath(); c.moveTo(cx - bw + 4, by - 8); c.lineTo(cx - tw + 3, ty); c.lineTo(cx - tw + 9, ty); c.lineTo(cx - bw + 12, by - 8); c.closePath(); c.fill();
+  L.detail(c, cx, by - 8, ty, bw, tw);
+  c.restore();
+  body(); c.strokeStyle = OUT; c.lineWidth = 2.6; c.stroke();
+  L.top(c, cx, ty, tw);
+  c.restore();
+}
+interface Landmark { body: string; dark: string; base: string; taper: number; detail: (c: Ctx, cx: number, by: number, ty: number, bw: number, tw: number) => void; top: (c: Ctx, cx: number, ty: number, tw: number) => void }
+const at = (by: number, ty: number, f: number) => by + (ty - by) * f;
+const half = (bw: number, tw: number, f: number) => bw + (tw - bw) * f;
+function bands(c: Ctx, cx: number, by: number, ty: number, bw: number, tw: number, fs: number[], col: string, h: number) {
+  c.fillStyle = col;
+  for (const f of fs) { const y = at(by, ty, f), w = half(bw, tw, f) + 2; c.fillRect(cx - w, y - h / 2, w * 2, h); }
+}
+function windows(c: Ctx, cx: number, by: number, ty: number, fs: number[], col: string, w = 9, h = 13) {
+  for (const f of fs) { const y = at(by, ty, f); c.fillStyle = col; c.beginPath(); c.roundRect(cx - w / 2, y - h / 2, w, h, [w / 2, w / 2, 1, 1]); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1.4; c.stroke(); }
+}
+function outlineFill(c: Ctx, fill: string, lw = 2.2) { c.fillStyle = fill; c.fill(); c.strokeStyle = OUT; c.lineWidth = lw; c.stroke(); }
+const LANDMARK: Partial<Record<EraId, Landmark>> = {
+  ancient: { // a sandstone obelisk with a gilded tip and carved marks
+    body: '#e6cc96', dark: '#bf9e64', base: '#9a958a', taper: 30,
+    detail: (c, cx, by, ty) => {
+      c.strokeStyle = 'rgba(120,84,40,0.6)'; c.lineWidth = 1.6;
+      for (let i = 0; i < 6; i++) { const y = at(by, ty, 0.14 + i * 0.13); c.beginPath(); if (i % 3 === 0) c.arc(cx, y, 4, 0, TAU); else if (i % 3 === 1) { c.moveTo(cx - 6, y); c.lineTo(cx + 6, y); c.moveTo(cx, y - 5); c.lineTo(cx, y + 5); } else { c.moveTo(cx - 5, y + 4); c.lineTo(cx, y - 4); c.lineTo(cx + 5, y + 4); } c.stroke(); }
+    },
+    top: (c, cx, ty, tw) => {
+      c.beginPath(); c.moveTo(cx - tw, ty); c.lineTo(cx, ty - 34); c.lineTo(cx + tw, ty); c.closePath(); outlineFill(c, '#f2c94c');
+      c.fillStyle = 'rgba(255,255,255,0.4)'; c.beginPath(); c.moveTo(cx - tw + 6, ty - 2); c.lineTo(cx - 2, ty - 30); c.lineTo(cx - 4, ty - 2); c.closePath(); c.fill();
+    },
+  },
+  middle: { // a keep tower with battlements and a pennant
+    body: '#bdb29c', dark: '#8e8473', base: '#8e8473', taper: 40,
+    detail: (c, cx, by, ty, bw, tw) => {
+      c.strokeStyle = 'rgba(80,70,60,0.45)'; c.lineWidth = 1.2;
+      for (let i = 1; i < 9; i++) { const f = i / 9, y = at(by, ty, f), w = half(bw, tw, f); c.beginPath(); c.moveTo(cx - w, y); c.lineTo(cx + w, y); c.stroke(); for (let x = -w + ((i % 2) * 9); x < w; x += 18) { c.beginPath(); c.moveTo(cx + x, y); c.lineTo(cx + x, y + (by - ty) / 9); c.stroke(); } }
+      windows(c, cx, by, ty, [0.35, 0.72], '#3a2c3c', 8, 14);
+    },
+    top: (c, cx, ty, tw) => {
+      c.beginPath(); const w = tw + 6; c.moveTo(cx - w, ty + 4); c.lineTo(cx - w, ty - 12);
+      for (let i = 0; i < 5; i++) { const x0 = cx - w + (i * 2 * w) / 5, x1 = x0 + w / 5; c.lineTo(x0, ty - 12); c.lineTo(x0, ty - 20); c.lineTo(x1, ty - 20); c.lineTo(x1, ty - 12); }
+      c.lineTo(cx + w, ty - 12); c.lineTo(cx + w, ty + 4); c.closePath(); outlineFill(c, '#c9bea8');
+      c.strokeStyle = OUT; c.lineWidth = 2.2; c.beginPath(); c.moveTo(cx, ty - 20); c.lineTo(cx, ty - 50); c.stroke();
+      c.beginPath(); c.moveTo(cx, ty - 50); c.lineTo(cx + 24, ty - 44); c.lineTo(cx, ty - 37); c.closePath(); outlineFill(c, '#c2372f', 1.6);
+    },
+  },
+  renaissance: { // a marble campanile with a terracotta band and a dome
+    body: '#efe6d6', dark: '#cbbd9f', base: '#a8916e', taper: 36,
+    detail: (c, cx, by, ty, bw, tw) => {
+      bands(c, cx, by, ty, bw, tw, [0.3, 0.64], '#c86a42', 5);
+      c.strokeStyle = 'rgba(150,130,100,0.5)'; c.lineWidth = 1.2; for (const dx of [-24, -12, 12, 24]) { c.beginPath(); c.moveTo(cx + dx * 1.1, by); c.lineTo(cx + dx * 0.85, ty); c.stroke(); }
+      windows(c, cx, by, ty, [0.48, 0.83], '#4a3a52', 10, 15);
+    },
+    top: (c, cx, ty, tw) => {
+      c.beginPath(); c.rect(cx - tw - 4, ty - 6, (tw + 4) * 2, 8); outlineFill(c, '#e6dccb');
+      c.beginPath(); c.ellipse(cx, ty - 6, tw - 4, tw - 6, 0, Math.PI, 0); c.closePath(); outlineFill(c, '#c86a42');
+      c.fillStyle = 'rgba(255,255,255,0.35)'; c.beginPath(); c.ellipse(cx - 10, ty - 18, 6, 9, -0.4, 0, TAU); c.fill();
+      c.beginPath(); c.arc(cx, ty - tw - 2, 5, 0, TAU); outlineFill(c, '#e6c25a', 1.6);
+    },
+  },
+  sail: { // a lighthouse: white and red bands, a gallery and a lit lantern
+    body: '#f4f0e6', dark: '#cfc6b4', base: '#8a7a68', taper: 32,
+    detail: (c, cx, by, ty, bw, tw) => {
+      c.fillStyle = '#c8432e';
+      for (const [f0, f1] of [[0.18, 0.38], [0.58, 0.78]]) { const y0 = at(by, ty, f0), y1 = at(by, ty, f1); c.fillRect(cx - bw - 2, y1, (bw + 2) * 2, y0 - y1); }
+      void tw; windows(c, cx, by, ty, [0.48, 0.88], '#3a4a62', 8, 12);
+    },
+    top: (c, cx, ty, tw) => {
+      c.beginPath(); c.rect(cx - tw - 8, ty - 6, (tw + 8) * 2, 7); outlineFill(c, '#3b3f47');
+      c.beginPath(); c.rect(cx - 18, ty - 32, 36, 26); outlineFill(c, '#fff1a8');
+      c.drawImage(glowSprite('rgb(255,230,140)'), cx - 40, ty - 58, 80, 80);
+      c.strokeStyle = OUT; c.lineWidth = 1.4; c.beginPath(); c.moveTo(cx - 6, ty - 32); c.lineTo(cx - 6, ty - 6); c.moveTo(cx + 6, ty - 32); c.lineTo(cx + 6, ty - 6); c.stroke();
+      c.beginPath(); c.moveTo(cx - 24, ty - 32); c.lineTo(cx, ty - 54); c.lineTo(cx + 24, ty - 32); c.closePath(); outlineFill(c, '#c8432e');
+      c.beginPath(); c.arc(cx, ty - 56, 3.5, 0, TAU); outlineFill(c, '#3b3f47', 1.2);
+    },
+  },
+  steam: { // a brick clock tower with a slate spire
+    body: '#b0603f', dark: '#86452c', base: '#5b524a', taper: 38,
+    detail: (c, cx, by, ty, bw, tw) => {
+      c.strokeStyle = 'rgba(60,24,16,0.4)'; c.lineWidth = 1;
+      for (let i = 1; i < 14; i++) { const f = i / 14, y = at(by, ty, f), w = half(bw, tw, f); c.beginPath(); c.moveTo(cx - w, y); c.lineTo(cx + w, y); c.stroke(); }
+      bands(c, cx, by, ty, bw, tw, [0.5], '#d9c7a0', 5);
+      windows(c, cx, by, ty, [0.25], '#2e2a33', 10, 18);
+      const y = at(by, ty, 0.8); c.beginPath(); c.arc(cx, y, 15, 0, TAU); outlineFill(c, '#f4ecd8', 2);
+      c.strokeStyle = OUT; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, y); c.lineTo(cx, y - 10); c.moveTo(cx, y); c.lineTo(cx + 7, y + 3); c.stroke();
+    },
+    top: (c, cx, ty, tw) => {
+      c.beginPath(); c.rect(cx - tw - 5, ty - 6, (tw + 5) * 2, 8); outlineFill(c, '#d9c7a0');
+      c.beginPath(); c.moveTo(cx - tw - 2, ty - 6); c.lineTo(cx, ty - 58); c.lineTo(cx + tw + 2, ty - 6); c.closePath(); outlineFill(c, '#4f5866');
+      c.fillStyle = 'rgba(255,255,255,0.18)'; c.beginPath(); c.moveTo(cx - tw + 6, ty - 8); c.lineTo(cx - 2, ty - 52); c.lineTo(cx - 8, ty - 8); c.closePath(); c.fill();
+      c.strokeStyle = OUT; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, ty - 58); c.lineTo(cx, ty - 72); c.stroke();
+    },
+  },
+  jazz: { // an art-deco spire: stepped cream tower with gold fins
+    body: '#ece0c4', dark: '#c9b78f', base: '#2a7d72', taper: 30,
+    detail: (c, cx, by, ty, bw, tw) => {
+      c.strokeStyle = '#d9b25a'; c.lineWidth = 3; for (const dx of [-0.55, 0, 0.55]) { c.beginPath(); c.moveTo(cx + dx * bw, by); c.lineTo(cx + dx * tw, ty); c.stroke(); }
+      bands(c, cx, by, ty, bw, tw, [0.12, 0.88], '#2a9d8f', 6);
+      windows(c, cx, by, ty, [0.4, 0.65], '#36404f', 7, 14);
+    },
+    top: (c, cx, ty, tw) => {
+      for (let i = 0; i < 3; i++) { const w = tw - 4 - i * 8, y = ty - i * 11; c.beginPath(); c.rect(cx - w, y - 11, w * 2, 11); outlineFill(c, i % 2 ? '#d9b25a' : '#ece0c4'); }
+      c.beginPath(); c.moveTo(cx - 6, ty - 33); c.lineTo(cx, ty - 62); c.lineTo(cx + 6, ty - 33); c.closePath(); outlineFill(c, '#d9b25a');
+    },
+  },
+  modern: { // a concrete radio tower with a striped mast
+    body: '#cdcac2', dark: '#a3a198', base: '#62676f', taper: 26,
+    detail: (c, cx, by, ty, bw, tw) => {
+      c.fillStyle = '#5c7fa3'; for (const f of [0.2, 0.42, 0.64]) { const y = at(by, ty, f), w = half(bw, tw, f) - 8; c.fillRect(cx - w, y - 5, w * 2, 9); }
+      bands(c, cx, by, ty, bw, tw, [0.86], '#62676f', 5);
+    },
+    top: (c, cx, ty, tw) => {
+      c.beginPath(); c.ellipse(cx, ty - 4, tw + 12, 8, 0, 0, TAU); outlineFill(c, '#e6e4de');
+      for (let i = 0; i < 5; i++) { c.beginPath(); c.rect(cx - 3.5, ty - 12 - (i + 1) * 12, 7, 12); outlineFill(c, i % 2 ? '#f4f1ea' : '#d6402f', 1.4); }
+      c.beginPath(); c.arc(cx, ty - 76, 4, 0, TAU); outlineFill(c, '#ff5a4a', 1.2);
+      c.drawImage(glowSprite('rgb(255,90,74)'), cx - 12, ty - 88, 24, 24);
+    },
+  },
+  future: { // a white pylon ringed in light, an orb floating above it
+    body: '#eef4f5', dark: '#bfd2d6', base: '#7fb9c4', taper: 24,
+    detail: (c, cx, by, ty, bw, tw) => {
+      bands(c, cx, by, ty, bw, tw, [0.22, 0.5, 0.78], '#5fd8e6', 4);
+      c.fillStyle = 'rgba(95,216,230,0.28)'; c.beginPath(); c.moveTo(cx - 5, by); c.lineTo(cx - 3, ty); c.lineTo(cx + 3, ty); c.lineTo(cx + 5, by); c.closePath(); c.fill();
+    },
+    top: (c, cx, ty, tw) => {
+      c.beginPath(); c.ellipse(cx, ty, tw + 6, 7, 0, 0, TAU); outlineFill(c, '#dfeef0');
+      c.drawImage(glowSprite('rgb(110,226,240)'), cx - 36, ty - 64, 72, 72);
+      c.beginPath(); c.arc(cx, ty - 28, 10, 0, TAU); outlineFill(c, '#bff4fa', 1.6);
+      c.fillStyle = '#ffffff'; c.beginPath(); c.arc(cx - 3, ty - 31, 3, 0, TAU); c.fill();
+    },
+  },
+};
 
 // ── ambient life ─────────────────────────────────────────────────────────────
 interface Tuft { x: number; y: number; h: number; p: number; f: string }

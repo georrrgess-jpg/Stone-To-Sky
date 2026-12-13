@@ -45,6 +45,8 @@ const SPECIAL: [string, string, (v: number) => string][] = [
 ];
 const r1 = (v: number) => (Math.abs(v) >= 10 ? String(Math.round(v)) : String(Math.round(v * 10) / 10));
 
+/** Short names for the long stat labels, shown on phones where the full word would squeeze the numbers. */
+const SHORT_STAT: Record<string, string> = { 'stat.dmg': 'stat.s.dmg', 'stat.dps': 'stat.s.dps', 'stat.range': 'stat.s.range', 'stat.rate': 'stat.s.rate', 'stat.ap': 'stat.s.ap', 'stat.uses': 'stat.s.uses' };
 /** One stat line: label, old value, new value (new stats show only the new value). */
 function deltaChips(def: string, lvl: number, br: number, nl: number, nb: number, max = 5): HTMLElement {
   const a = statsOf(def, lvl, br) as unknown as Record<string, number>, b = statsOf(def, nl, nb) as unknown as Record<string, number>;
@@ -53,7 +55,7 @@ function deltaChips(def: string, lvl: number, br: number, nl: number, nb: number
   const add = (label: string, va: number | undefined, vb: number | undefined, fmt: (v: number) => string, betterLow = false) => {
     if (vb === undefined || vb === va || rows.length >= max) return;
     const up = va === undefined ? true : betterLow ? vb < va : vb > va;
-    rows.push(h('span', { class: 'dl ' + (up ? 'up' : 'down') }, h('small', null, t(label)), va !== undefined ? h('em', null, fmt(va)) : null, h('b', null, (va === undefined ? '+' : '') + fmt(vb))));
+    rows.push(h('span', { class: 'dl ' + (up ? 'up' : 'down') }, h('small', null, SHORT_STAT[label] ? [h('span', { class: 'dl-l' }, t(label)), h('span', { class: 'dl-s' }, t(SHORT_STAT[label]))] : t(label)), va !== undefined ? h('em', null, fmt(va)) : null, va !== undefined ? h('i', { class: 'dl-ar', 'aria-hidden': 'true' }) : null, h('b', null, (va === undefined ? '+' : '') + fmt(vb))));
   };
   if (a.dmg > 0 || b.dmg > 0) add(perSec ? 'stat.dps' : 'stat.dmg', a.dmg, b.dmg, r1);
   add('stat.range', Math.round(a.range), Math.round(b.range), (v) => String(v));
@@ -120,6 +122,7 @@ export class BattleScreen implements Screen {
   /** enemy info card: the enemy shown and when the card leaves */
   private foeId = 0; private foeTimer = 0;
   private panelFlash = false;
+  private callTimer = 0;
 
   constructor(public app: App, b: Battle) {
     this.b = b;
@@ -131,11 +134,14 @@ export class BattleScreen implements Screen {
     this.view = { battle: b, selected: 0, placing: '', hoverSite: '', linkFor: 0, moving: 0, previewProject: -1, alpha: 1, trim: app.trim(era), crew: app.crew(era), contrast: app.save.settings.contrast, reduced: app.save.settings.reduced, prev: new Map(), hint: '' };
     const E = this.els;
     this.el = h('div', { class: 'battle' },
+      // a soft tray behind the card rail (and the safe-area strip beside it), so that edge reads as part of the HUD
+      (E.tray = h('div', { class: 'rail-tray', 'aria-hidden': 'true' })),
       (E.tl = h('div', { class: 'hud hud-tl' },
-        h('div', { class: 'pill pill-map' }, h('b', null, mapName(b.map.id)), h('span', null, (E.waveN = h('span', null, '')), (E.stack = h('em', { class: 'stack hidden' }, ''))), (E.waveBar = h('i', { class: 'wave-bar' }, h('i')))))),
+        h('div', { class: 'pill pill-map' }, h('b', null, mapName(b.map.id)), h('span', { class: 'wave-line' }, (E.waveN = h('span', null, '')), (E.stack = h('em', { class: 'stack hidden' }, ''))), (E.pips = h('span', { class: 'wave-pips', 'aria-hidden': 'true' }))))),
       h('div', { class: 'hud hud-tr' },
         (E.sup = h('div', { class: 'pill pill-num pill-sup', title: t('supplies') }, icon('supplies', 22), h('span', { class: 'pill-txt' }, (E.supN = h('b', null, '0')), h('small', null, t('cap.supplies'))))),
-        (E.gate = h('div', { class: 'pill pill-num pill-gate', title: t('gateHealth') }, icon('gate', 22), h('span', { class: 'pill-txt' }, (E.gateN = h('b', null, '0')), h('small', null, t('cap.gate'))))),
+        (E.gate = h('div', { class: 'pill pill-num pill-gate', title: t('gateHealth') }, icon('gate', 22), h('span', { class: 'pill-txt' }, (E.gateN = h('b', null, '0')), h('small', null, t('cap.gate'))),
+          (E.gateBar = h('i', { class: 'gate-bar' }, h('i', { class: 'gb-trail' }), h('i', { class: 'gb-fill' }))))),
         (E.speed = btn('1×', 'round speed capd', () => this.cycleSpeed(), undefined, { 'aria-label': t('speed'), title: t('speed') + ' (F)' })),
         (E.meterB = btn(null, 'round meter-b capd', () => this.toggleMeter(), 'bars', { 'aria-label': t('meter'), title: t('meter') + ' (M)' })),
         (E.pauseB = btn(null, 'round capd', () => this.pause(true), 'pause', { 'aria-label': t('pause') }))),
@@ -146,6 +152,7 @@ export class BattleScreen implements Screen {
       (E.bl = h('div', { class: 'hud hud-bl' })),
       (E.panel = h('div', { class: 'panel hidden' })),
       (E.tag = h('div', { class: 'tw-tag hidden', 'aria-hidden': 'true' })),
+      (E.call = h('div', { class: 'wave-call hidden', 'aria-live': 'polite' })),
       (E.tipHost = h('div', { class: 'tip-host' })),
       (E.over = h('div', { class: 'overlay hidden' })));
     E.speedT = E.speed.lastElementChild as HTMLElement;
@@ -191,8 +198,37 @@ export class BattleScreen implements Screen {
   }
   /** The card rail sits along the bottom on squarer screens (same rule as the stylesheet), whatever its length. */
   private railBottom() { return window.matchMedia('(max-aspect-ratio: 3/2)').matches; }
-  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; this.app.world.avoid = []; clearTimeout(this.roleTimer); clearTimeout(this.ttTimer); clearTimeout(this.foeTimer); this.tips.hide(); }
+  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; this.app.world.avoid = []; clearTimeout(this.roleTimer); clearTimeout(this.ttTimer); clearTimeout(this.foeTimer); clearTimeout(this.callTimer); this.tips.hide(); }
+  /**
+   * Short side rails: every card must show without scrolling. When the cards' natural height does not fit, they get a
+   * compact layout (smaller art, the name dropped below about 50 px a card) sized from the room there is.
+   */
+  private fitRail() {
+    const R = this.els.rail, n = R.childElementCount;
+    R.classList.remove('fit', 'noname'); R.style.removeProperty('--cz');
+    if (!n || this.railBottom()) return;
+    const room = R.clientHeight;
+    if (!room || R.scrollHeight <= room + 1) return;
+    const gap = 3, per = (room - gap * (n - 1)) / n;
+    // compact card: 4 px padding, the art (46 px tall at zoom 1), a 10 px name line, a 13 px cost tab overlapping the art by 3
+    const noname = per < 52;
+    const z = Math.max(0.36, Math.min(0.8, (per - 4 - 10 - (noname ? 0 : 10)) / 46));
+    R.classList.add('fit'); R.classList.toggle('noname', noname);
+    R.style.setProperty('--cz', z.toFixed(3));
+  }
+  /** The tray behind the rail runs to the screen edge (through the safe-area inset), the full height or width. */
+  private placeTray() {
+    const T = this.els.tray, r = this.els.rail.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
+    if (!r.width) { T.style.display = 'none'; return; }
+    T.style.display = '';
+    const bottom = this.railBottom();
+    T.classList.toggle('bottom', bottom);
+    if (bottom) { T.style.left = '0'; T.style.width = ''; T.style.top = Math.round(r.top - ui.top - 10) + 'px'; }
+    else { T.style.left = Math.round(r.left - ui.left - 10) + 'px'; T.style.top = '0'; }
+  }
   resize() {
+    this.fitRail();
+    this.placeTray();
     const r = this.els.rail.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
     const bottom = this.railBottom();
     this.app.world.setView(this.b.map.era, this.b.map.cam, this.b.map, bottom ? { l: 6, t: 44, r: 6, b: ui.bottom - r.top + 4 } : { l: 6, t: 44, r: ui.right - r.left + 4, b: 6 });
@@ -399,9 +435,18 @@ export class BattleScreen implements Screen {
   private placeTag() {
     const T = this.els.tag, tw = this.b.tower(this.view.selected);
     if (!tw || T.classList.contains('hidden')) return;
-    const p = this.app.world.toScreen(tw.x, tw.y - 112);
-    const y = Math.max(T.offsetHeight + 4, p.y);
-    const tf = `translate(${Math.round(p.x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+    const p = this.app.world.toScreen(tw.x, tw.y - 112), ui = this.el.getBoundingClientRect();
+    const tw2 = T.offsetWidth / 2, th = T.offsetHeight;
+    const x = Math.max(tw2 + 4, Math.min(ui.width - tw2 - 4, p.x));
+    let y = Math.max(th + 4, p.y), below = false;
+    // never over the top controls (map name, supplies, speed): drop the tag under the tower instead
+    for (const el of [this.els.tl, this.el.querySelector('.hud-tr') as HTMLElement | null]) {
+      if (!el) continue;
+      const r = el.getBoundingClientRect(), l = r.left - ui.left, rt = r.right - ui.left, b = r.bottom - ui.top;
+      if (x + tw2 > l && x - tw2 < rt && y - th < b) below = true;
+    }
+    if (below) y = this.app.world.toScreen(tw.x, tw.y + 26).y;
+    const tf = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, ${below ? '0%' : '-100%'})`;
     T.style.transform = tf; T.style.setProperty('--tf', tf);
   }
   private cancel() { const v = this.view; v.placing = ''; v.hoverSite = ''; v.linkFor = 0; v.moving = 0; v.selected = 0; this.refresh(true); }
@@ -432,13 +477,13 @@ export class BattleScreen implements Screen {
     if (b.st.phase !== 'plan' || this.done) return;
     if (b.projectReady()) { this.showProject(); return; }
     this.cancel();
-    if (b.startWave()) { this.acc = 0; this.tips.hide('start'); this.app.stash(); this.refresh(true); }
+    if (b.startWave()) { this.callWave(b.st.wave); this.acc = 0; this.tips.hide('start'); this.app.stash(); this.refresh(true); }
   }
   private callEarly() {
     const b = this.b;
     if (this.done || !b.canCallEarly()) return;
-    const bonus = b.earlyBonus();
-    if (b.callEarly()) { this.tips.hide('early'); if (bonus) this.floatOn(this.els.sup, '+' + bonus, 'up'); this.refresh(true); }
+    const bonus = b.earlyBonus(), next = b.st.open.length ? b.st.open[b.st.open.length - 1].w + 1 : b.st.wave + 1;
+    if (b.callEarly()) { this.callWave(next); this.tips.hide('early'); if (bonus) this.floatOn(this.els.sup, '+' + bonus, 'up'); this.refresh(true); }
   }
 
   // ── small HUD effects ──────────────────────────────────────────────────────
@@ -493,6 +538,8 @@ export class BattleScreen implements Screen {
         h('p', null, ROLE_TEXT[role] ? ROLE_TEXT[role][2] : ''),
         d.leak > 1 ? h('small', { class: 'nr-gate' }, icon('gate', 13), t('line.costsGate', { n: d.leak })) : null));
     this.roleSide();
+    // a passing tip gives way to the new-enemy card (tips that pause the battle stay until "Got it")
+    if (this.tips.cur && !this.tips.cur.block) this.tips.hide();
     R.classList.remove('hidden', 'out');
     this.app.persist();
     this.roleTimer = window.setTimeout(() => { R.classList.add('out'); this.roleTimer = window.setTimeout(() => this.nextRole(), 350); }, 6000);
@@ -517,7 +564,7 @@ export class BattleScreen implements Screen {
     const name = this.baseName(key, def);
     if (key === 'hazard') return name;
     const same = Object.entries(this.b.st.dmg || {}).filter(([k, e]) => k !== 'hazard' && this.baseName(k, e.def) === name).map(([k]) => parseInt(k, 10)).sort((a, c) => a - c);
-    return same.length > 1 ? name + ' ' + (same.indexOf(parseInt(key, 10)) + 1) : name;
+    return same.length > 1 ? name + ' #' + (same.indexOf(parseInt(key, 10)) + 1) : name;
   }
   /** Live meter: five fixed rows updated in place a few times a second. */
   private patchMeter() {
@@ -588,6 +635,11 @@ export class BattleScreen implements Screen {
     this.tickSupplies(st.supplies);
     setText(E.gateN, String(st.health));
     E.gate.classList.toggle('low', st.health <= 5);
+    if (changed('gate', st.health + '/' + st.healthMax)) {
+      const f = Math.max(0, Math.min(1, st.health / Math.max(1, st.healthMax)));
+      E.gateBar.style.setProperty('--f', f.toFixed(3));
+      E.gate.classList.toggle('mid', f <= 0.5 && f > 0.25); E.gate.classList.toggle('crit', f <= 0.25);
+    }
     setText(E.speedT, this.speed + '×');
     E.speed.classList.toggle('on', this.speed > 1);
     E.meterB.classList.toggle('on', this.meterOn);
@@ -599,7 +651,7 @@ export class BattleScreen implements Screen {
     setText(E.waveN, t('waveOf', { a: Math.min(st.wave + 1, b.totalWaves), b: b.totalWaves }));
     E.stack.classList.toggle('hidden', open < 2);
     if (open >= 2) { setText(E.stack, '×' + open); E.stack.title = t('line.wavesOpen', { n: open }); }
-    (E.waveBar.firstElementChild as HTMLElement).style.width = Math.round((100 * Math.min(b.totalWaves, st.wave + (st.phase === 'plan' ? 0 : 0.5))) / b.totalWaves) + '%';
+    this.patchPips();
     // the map label turns see-through while a boss (and its health bar) passes under it, e.g. as a finale boss enters
     E.tl.classList.toggle('see-through', this.bossUnderLabel());
     // no hint while a tower panel or a sheet is open: the sheet title already says it
@@ -628,6 +680,8 @@ export class BattleScreen implements Screen {
         card.addEventListener('contextmenu', (e) => e.preventDefault());
         E.rail.append(card);
       }
+      this.fitRail();
+      this.placeTray();
       this.fitCardNames();
       this.prevSup = -1;
     }
@@ -668,6 +722,52 @@ export class BattleScreen implements Screen {
       setText(E.supN, String(this.supShown));
     }
   }
+  /** True when a wave sends a boss. */
+  private bossWave(i: number) { const w = this.b.waves[i]; return !!w && w.groups.some((g) => g.role === 'boss'); }
+  /**
+   * Round track under the map name: one pip per wave (boss waves are crowned), cleared ones filled, the running ones
+   * glowing, the next one outlined. Rebuilt only when the wave count changes, classes patched when the state does.
+   */
+  private patchPips() {
+    const b = this.b, st = b.st, P = this.els.pips, n = b.totalWaves;
+    if (P.childElementCount !== n) {
+      clear(P);
+      P.classList.toggle('many', n > 12);
+      for (let i = 0; i < n; i++) P.append(h('i', { class: this.bossWave(i) ? 'boss' : '' }));
+    }
+    const op = st.phase !== 'plan' && st.open ? st.open : [];
+    // cheap key first (this runs every frame): phase, wave, open waves and the end of the battle
+    const key = st.phase + st.wave + ':' + (op.length ? op[0].w + '-' + op[op.length - 1].w + 'x' + op.length : '') + this.done;
+    if (this.sig.pips === key) return;
+    this.sig.pips = key;
+    const open = op.map((o) => o.w), first = open.length ? Math.min(...open) : st.wave;
+    for (let i = 0; i < n; i++) {
+      const p = P.children[i] as HTMLElement, run = open.includes(i);
+      p.classList.toggle('done', i < first && !run || (this.done && st.phase === 'won'));
+      p.classList.toggle('run', run);
+      p.classList.toggle('next', st.phase === 'plan' && i === st.wave && !this.done);
+    }
+  }
+  /** A ribbon that drops in when a wave starts ("Wave 4 of 10", a boss warning on boss waves) and leaves by itself. */
+  private callWave(i: number) {
+    const C = this.els.call, b = this.b;
+    if (i >= b.totalWaves) return;
+    clearTimeout(this.callTimer);
+    const boss = this.bossWave(i), last = i === b.totalWaves - 1;
+    clear(C);
+    C.className = 'wave-call' + (boss ? ' boss' : last ? ' last' : '');
+    C.append(h('span', { class: 'wc-ribbon' }, boss ? icon('crown', 18) : icon('wave', 18), h('b', null, t('waveOf', { a: i + 1, b: b.totalWaves })),
+      boss || last ? h('small', null, boss ? t('badge.boss') : t('line.lastWave')) : null));
+    if (this.app.save.settings.reduced) C.classList.add('still');
+    // on short screens the field is crowded (enemy cards, the boss bar): the ribbon sits in the free top band between
+    // the map label and the top-right pills when it fits there
+    C.style.left = ''; C.style.top = '';
+    C.classList.remove('band');
+    const ui = this.el.getBoundingClientRect(), l = this.els.tl.getBoundingClientRect().right - ui.left, rr = (this.el.querySelector('.hud-tr') as HTMLElement).getBoundingClientRect().left - ui.left;
+    const cw = (C.firstElementChild as HTMLElement).offsetWidth;
+    if (ui.height < 480 && rr - l > cw + 12) { C.classList.add('band'); C.style.left = Math.round((l + rr) / 2) + 'px'; }
+    this.callTimer = window.setTimeout(() => { C.classList.add('out'); this.callTimer = window.setTimeout(() => { C.classList.add('hidden'); clear(C); }, 380); }, 1500);
+  }
   private undoRefund(): number { const p = this.b.st.purchases; return p.length ? p[p.length - 1].cost : 0; }
   private renderBottom(plan: boolean, early: boolean) {
     const b = this.b, st = b.st, m = b.map, E = this.els;
@@ -688,7 +788,10 @@ export class BattleScreen implements Screen {
     };
     if (plan) {
       const row = h('div', { class: 'row' });
-      row.append(btn(b.projectReady() ? t('line.project') : t('startWave'), 'primary big', () => this.startWave(), b.projectReady() ? 'flag' : 'play', { id: 'start-wave' }));
+      const go = btn(b.projectReady() ? t('line.project') : t('startWave'), 'primary big start-b' + (st.towers.length && !b.projectReady() ? ' go' : ''), () => this.startWave(), b.projectReady() ? 'flag' : 'play', { id: 'start-wave' });
+      // which wave this sends, on a small medal (a crown when it is a boss wave)
+      if (!b.projectReady()) go.append(h('small', { class: 'sw-n' + (this.bossWave(st.wave) ? ' boss' : ''), title: t('waveOf', { a: st.wave + 1, b: b.totalWaves }) }, String(st.wave + 1)));
+      row.append(go);
       if (b.canUndo()) {
         const last = st.purchases[st.purchases.length - 1];
         const u = btn(t('undo'), 'ghost undo-b', () => this.undo(), 'undo', { title: t('undoLast', { what: t('undo.' + last.kind) }) + ' (U)' });
@@ -716,19 +819,24 @@ export class BattleScreen implements Screen {
     const T = this.els.tag;
     T.classList.toggle('hidden', !tw);
     if (!tw) { this.tips.hide('upgrade'); this.tips.hide('sell'); return; }
-    if (this.panelFlash && !this.app.save.settings.reduced) { P.classList.remove('lvlup'); void P.offsetWidth; P.classList.add('lvlup'); }
+    const flash = this.panelFlash && !this.app.save.settings.reduced;
+    if (flash) { P.classList.remove('lvlup'); void P.offsetWidth; P.classList.add('lvlup'); }
     this.panelFlash = false;
     // sit on the side away from the tower
     this.panelSx = this.app.world.toScreen(tw.x, tw.y).x;
     const d = TOWER[tw.def];
     const plan = st.phase === 'plan';
     const title = tw.lvl >= 2 ? finalName(tw.def, tw.branch) : towerName(tw.def);
-    const pips = h('span', { class: 'lvl-pips', title: t('tw.level', { n: tw.lvl + 1 }) }, [0, 1, 2].map((i) => h('i', { class: i <= tw.lvl ? 'on' : '' })));
-    P.append(h('div', { class: 'panel-head' }, spriteEl(towerSprite(tw.def, tw.lvl, tw.branch), 46, 42),
-      h('div', null, h('b', null, title),
-        h('span', { class: 'panel-sub' }, towerRoles(tw.def).map((r) => roleTag(r, 11)), d.kind !== 'support' ? h('span', { class: 'lvl-txt' }, tw.lvl >= 2 ? t('lvl.max') : t('lvl.of', { a: tw.lvl + 1, b: 3 })) : null),
+    // tier track: three diamonds on a line (I, II, III); the next one glows when it can be bought
+    const nextCost = tw.lvl === 0 ? d.upCost : tw.lvl === 1 ? d.finalCost : 0;
+    const pips = h('span', { class: 'lvl-pips tier-track', title: t('tw.level', { n: tw.lvl + 1 }) }, [0, 1, 2].map((i) => h('i', { class: (i <= tw.lvl ? 'on' : '') + (i === tw.lvl + 1 ? ' nx' + (st.supplies >= nextCost ? ' can' : '') : '') + (i === tw.lvl && flash ? ' got' : '') }, h('em', null, ['I', 'II', 'III'][i]))));
+    P.classList.toggle('maxed', d.kind !== 'support' && tw.lvl >= 2);
+    P.classList.toggle('br-a', tw.lvl >= 2 && tw.branch === 0); P.classList.toggle('br-b', tw.lvl >= 2 && tw.branch === 1);
+    P.append(h('div', { class: 'panel-head' }, h('span', { class: 'panel-medal' + (flash ? ' burst' : '') }, spriteEl(towerSprite(tw.def, tw.lvl, tw.branch), 46, 42), tw.lvl >= 2 ? h('span', { class: 'medal-crown' }, icon('crown', 14)) : null),
+      h('div', { class: 'panel-title' }, h('b', null, title),
+        h('span', { class: 'panel-sub' }, towerRoles(tw.def).map((r) => roleTag(r, 11)), d.kind !== 'support' ? h('span', { class: 'lvl-line' }, pips, h('span', { class: 'lvl-txt' }, tw.lvl >= 2 ? t('lvl.max') : t('lvl.of', { a: tw.lvl + 1, b: 3 }))) : null),
         h('span', { class: 'panel-desc' }, tw.lvl >= 2 ? finalLine(tw.def, tw.branch) : towerLine(tw.def))),
-      h('div', { class: 'panel-head-r' }, btn(null, 'round small', () => this.select(0), 'close', { 'aria-label': t('close') }), d.kind !== 'support' ? pips : null)));
+      h('div', { class: 'panel-head-r' }, btn(null, 'round small', () => this.select(0), 'close', { 'aria-label': t('close') }))));
     // name tag over the tower on the map
     clear(T); T.append(h('span', null, title));
     if (d.kind !== 'support') T.append(h('span', { class: 'lvl-pips' }, [0, 1, 2].map((i) => h('i', { class: i <= tw.lvl ? 'on' : '' }))));
@@ -740,6 +848,7 @@ export class BattleScreen implements Screen {
       if (tw.lvl === 0) {
         const up = this.costBtn(t('upgrade'), d.upCost, 'up', () => { if (b.upgrade(tw.id)) { this.tips.hide('upgrade'); this.panelFlash = true; this.refresh(true); } else { this.deny(); this.shake(up); } });
         up.classList.add('upbig');
+        up.querySelector('.cb-label')!.append(h('small', { class: 'up-to' }, t('tw.level', { n: 2 })));
         up.append(deltaChips(tw.def, 0, -1, 1, -1, 4));
         const said = plainFx(tw.def, 0, -1, 1, -1);
         if (said) up.append(h('span', { class: 'up-plain' }, said));
@@ -748,10 +857,20 @@ export class BattleScreen implements Screen {
       }
       if (tw.lvl === 1) {
         acts.append(h('div', { class: 'panel-note' }, t('pickUpgrade')));
-        for (const br of [0, 1]) acts.append(h('button', { class: 'btn final ' + (br ? 'fb' : 'fa') + (st.supplies < d.finalCost ? ' poor' : ''), type: 'button', onclick: (ev: Event) => { if (b.upgrade(tw.id, br)) { this.panelFlash = true; this.refresh(true); } else { this.deny(); this.shake(ev.currentTarget as Element); } } },
-          spriteEl(towerSprite(tw.def, 2, br), 40, 36), h('span', { class: 'final-text' }, h('b', null, finalName(tw.def, br)), h('small', null, finalLine(tw.def, br)), deltaChips(tw.def, 1, -1, 2, br, 3)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.finalCost))));
+        // the two finals side by side: art on a branch-coloured halo, name, what it does, the stat changes and the price
+        const pair = h('div', { class: 'finals' });
+        for (const br of [0, 1]) pair.append(h('button', { class: 'btn final ' + (br ? 'fb' : 'fa') + (st.supplies < d.finalCost ? ' poor' : ''), type: 'button', onclick: (ev: Event) => { if (b.upgrade(tw.id, br)) { this.panelFlash = true; this.refresh(true); } else { this.deny(); this.shake(ev.currentTarget as Element); } } },
+          h('span', { class: 'final-art' }, spriteEl(towerSprite(tw.def, 2, br), 44, 40)), h('span', { class: 'final-text' }, h('b', null, finalName(tw.def, br)), h('small', null, finalLine(tw.def, br)), deltaChips(tw.def, 1, -1, 2, br, 3)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.finalCost))));
+        acts.append(pair);
       }
-      if (tw.lvl === 2 && plan) { const c = b.switchCost(tw); acts.append(this.costBtn(t('switch') + ': ' + finalName(tw.def, 1 - tw.branch), c, 'swap', () => { if (b.switchBranch(tw.id)) this.refresh(true); else this.deny(); })); }
+      if (tw.lvl === 2 && plan) {
+        const c = b.switchCost(tw);
+        const sw = this.costBtn(t('switch') + ': ' + finalName(tw.def, 1 - tw.branch), c, 'swap', () => { if (b.switchBranch(tw.id)) this.refresh(true); else this.deny(); });
+        sw.classList.add('switch-b');
+        // say what a switch does: the other final upgrade replaces this one (the first switch in a battle costs nothing)
+        sw.querySelector('.cb-label')!.append(h('small', { class: 'up-to' }, t('tw.switchSub')));
+        acts.append(sw);
+      }
       if (['shot', 'line', 'burst', 'beam', 'patrol'].includes(d.kind) && !d.base.pulse && d.base.uses === undefined) {
         pin.append(h('div', { class: 'seg prio', role: 'group', 'aria-label': t('target') }, PRIOS.map((p) => h('button', { class: 'seg-b' + (tw.prio === p ? ' on' : ''), type: 'button', title: t('prio.' + p), 'aria-pressed': String(tw.prio === p), onclick: () => { b.setPriority(tw.id, p); this.app.sfx('tap'); this.refresh(true); } }, icon(p, 16), h('span', null, t(p))))));
       }
@@ -788,12 +907,14 @@ export class BattleScreen implements Screen {
     P.style.width = '';
     let w = P.offsetWidth;
     const pad = 8, sx = this.panelSx;
+    // phones with a notch: keep clear of the safe-area insets, measured from where the corner controls sit
+    const padL = Math.max(pad, tops[0].left - ui.left), padR = Math.max(pad, ui.right - tops[1].right);
     // pick the side that keeps the selected tower (about 40 px each way) in view
-    const xr = (sideRail ? rail.left - ui.left : ui.width) - pad - w;
-    const gapL = sx - 40 - (pad + w), gapR = xr - (sx + 40);
+    const xr = sideRail ? rail.left - ui.left - pad - w : ui.width - padR - w;
+    const gapL = sx - 40 - (padL + w), gapR = xr - (sx + 40);
     const left = gapR < 0 && gapL >= 0;
     P.classList.toggle('left', left);
-    let x0 = left ? pad : xr;
+    let x0 = left ? padL : xr;
     // short screens: when the panel only clips the edge of the bottom-left buttons, narrow it rather than lifting it above them
     if (!left && bl && bl.width) {
       const ov = bl.right - ui.left + 6 - x0;
@@ -802,6 +923,9 @@ export class BattleScreen implements Screen {
     const x1 = x0 + w;
     let bottom = ui.height - pad;
     for (const r of [rail, bl]) if (r && r.width && r.left - ui.left < x1 && r.right - ui.left > x0 && r.top - ui.top > top + 60) bottom = Math.min(bottom, r.top - ui.top - 6);
+    // the smallest frames: too little room above the bottom-left buttons for the panel's header, choices and Sell
+    // row, so it covers them while it is open (they are back as soon as it closes)
+    if (bottom - top < 150 && !this.railBottom()) bottom = ui.height - pad;
     P.style.left = Math.round(x0) + 'px'; P.style.right = 'auto'; P.style.top = 'auto';
     P.style.bottom = Math.round(ui.height - bottom) + 'px';
     P.style.maxHeight = Math.round(bottom - top) + 'px';
@@ -819,7 +943,12 @@ export class BattleScreen implements Screen {
 
   // ── one-time tips ──────────────────────────────────────────────────────────
   private checkTips() {
+    const cur = this.tips.cur;
+    // the speed and enemy tips are about the running wave: they leave with it
+    if (cur && !cur.block && (cur.id === 'speed' || cur.id === 'enemy') && this.b.st.phase !== 'wave') this.tips.hide();
     if (this.done || this.paused || this.tips.cur) return;
+    // one popup at a time: tips wait while a new-enemy card is up
+    if (!this.els.role.classList.contains('hidden')) return;
     const b = this.b, st = b.st, m = b.map, E = this.els, lesson = m.lesson && st.cfg.mode === 'story';
     const show = (spec: TipSpec) => this.tips.show(spec);
     if (st.phase === 'plan' && !this.els.over.classList.contains('hidden')) return;
@@ -885,16 +1014,20 @@ export class BattleScreen implements Screen {
     const soundOn = (s.musicOn !== false || s.sfxOn !== false) && !s.mute; // the Music and Sounds switches together
     const exit = () => { this.app.stash(); this.leave(); };
     this.tips.hide();
-    this.openOver('center', h('div', { class: 'sheet-title' }, t('paused'), h('small', null, mapName(b.map.id) + ' · ' + t('waveOf', { a: Math.min(b.st.wave + 1, b.totalWaves), b: b.totalWaves }))),
+    const st = b.st, chip = (ic: string, label: string, value: string, cls = '') => h('span', { class: 'ps-chip' + cls }, icon(ic, 18), h('span', null, h('small', null, label), h('b', null, value)));
+    this.openOver('center pause', h('div', { class: 'sheet-title' }, t('paused'), h('small', null, mapName(b.map.id))),
+      // where the battle stands: the wave, the gate and the supplies
+      h('div', { class: 'pause-stats' }, chip('wave', t('wave'), Math.min(st.wave + 1, b.totalWaves) + ' / ' + b.totalWaves),
+        chip('gate', t('cap.gate'), st.health + ' / ' + st.healthMax, st.health <= st.healthMax * 0.25 ? ' bad' : ''), chip('supplies', t('cap.supplies'), String(st.supplies))),
       h('div', { class: 'col' },
         btn(t('resume'), 'primary big', () => this.pause(false), 'play'),
         b.snapshot && b.st.phase === 'wave' ? btn(t('retryWave'), 'ghost', () => { b.retryWave(); this.paused = false; this.closeOver(); this.refresh(true); }, 'retry') : null,
         b.midSnapshot ? btn(t('restartFromBuild'), 'ghost', () => { b.restartFromProject(); this.paused = false; this.closeOver(); this.refresh(true); }, 'swap') : null,
         btn(t('restart'), 'ghost', () => this.restart(), 'retry'),
+        btn(t('backToValley'), 'ghost', exit, 'valley'),
         h('div', { class: 'row two' },
           btn(t('set.sound') + ': ' + t(soundOn ? 'set.on' : 'set.off'), 'ghost', () => { const on = !soundOn; s.musicOn = on; s.sfxOn = on; s.mute = false; this.app.applySettings(); this.app.persist(); this.showPause(); }, 'sound'),
           btn(t('set.contrast') + ': ' + t(s.contrast ? 'set.on' : 'set.off'), 'ghost', () => { s.contrast = !s.contrast; this.view.contrast = s.contrast; this.showPause(); }, 'eye')),
-        btn(t('backToValley'), 'ghost', exit, 'valley'),
         b.st.cfg.mode !== 'preview' ? h('small', { class: 'muted center' }, t('line.saved')) : null));
   }
   private restart() { const cfg = { ...this.b.st.cfg, seed: (this.b.st.cfg.seed * 31 + 7) | 0 }; this.app.save.battle = null; this.app.startBattle(cfg); }
@@ -977,13 +1110,14 @@ export class BattleScreen implements Screen {
     } else {
       const story = cfg.mode === 'story' || cfg.mode === 'replay';
       const goNext = story && next && next !== cfg.mapId ? () => app.startBattle(withPerks(save, { mapId: next, mode: 'story', seed: (Date.now() & 0xfffff) | 1, roster: rosterFor(save, next) })) : null;
-      if (chests) acts.append(btn(t('openChest'), 'primary big', () => app.home('chests:' + era + ':open'), 'chests'));
-      if (goNext) acts.append(btn(t('nextMap') + ': ' + mapName(next), chests ? 'ghost' : 'primary big', goNext, 'play'));
-      acts.append(btn(story ? t('backToValley') : t('back'), 'ghost', () => this.leave(), 'valley'));
+      if (chests) acts.append(btn(t('openChest'), 'primary big hero', () => app.home('chests:' + era + ':open'), 'chests'));
+      if (goNext) acts.append(btn(t('nextMap') + ': ' + mapName(next), chests ? 'ghost' : 'primary big hero', goNext, 'play'));
+      // with nothing new to open or play, going back is the clear next step and gets the primary style
+      acts.append(btn(story ? t('backToValley') : t('back'), chests || goNext ? 'ghost' : 'primary big', () => this.leave(), 'valley'));
     }
     const story = cfg.mode === 'story' || cfg.mode === 'replay';
     const starRow = story
-      ? h('div', { class: 'star-row' }, [t('res.starWin'), t('res.starFull'), t('star.' + b.map.challenge.type, { n: b.map.challenge.n || 0 })].map((label, i) => h('div', { class: 'star-cell' + (rec && rec.stars[i] ? ' on' : ''), style: `--i:${i}` }, icon('star', 34), h('small', null, label))))
+      ? h('div', { class: 'star-row' }, [t('res.starWin'), t('res.starFull'), t('star.' + b.map.challenge.type, { n: b.map.challenge.n || 0 }).replace(/\.$/, '')].map((label, i) => h('div', { class: 'star-cell' + (rec && rec.stars[i] ? ' on' : ''), style: `--i:${i}` }, icon('star', 34), h('small', null, label))))
       : null;
     const badge = rewards.find((r) => r.kind === 'badge');
     const finish = badge ? h('div', { class: 'col' }, h('div', { class: 'sheet-title small' }, t('res.landmark')), h('div', { class: 'seg' }, [1, 2].map((i) => h('button', { class: 'seg-b' + ((save.landmark[era] || 0) === i - 1 ? ' on' : ''), type: 'button', onclick: (e: Event) => { save.landmark[era] = i - 1; app.persist(); (e.currentTarget as HTMLElement).parentElement!.querySelectorAll('.seg-b').forEach((x, k) => x.classList.toggle('on', k === i - 1)); } }, ERA_LANDMARK[era][i])))) : null;
@@ -992,6 +1126,13 @@ export class BattleScreen implements Screen {
     setTimeout(() => {
       this.openOver('center win', h('div', { class: 'sheet-title' }, t('youWon'), h('small', null, mapName(cfg.mapId) + (cfg.mode === 'run' ? ' · ' + t('cl.runLeg', { a: (cfg.leg || 0) + 1 }) : ''))),
         starRow, flawless, h('div', { class: 'res-grid' + (report ? '' : ' one') }, h('div', { class: 'col' }, list, finish), report), boons, boons ? null : acts);
+      // a short burst of confetti in the age's colours behind the sheet, and slow light rays (fixed count, CSS only)
+      if (!save.settings.reduced) {
+        const cols = ['var(--gold)', 'var(--acc)', 'var(--red)', 'var(--cta-1)', 'var(--green)', '#fff'];
+        const conf = h('div', { class: 'confetti', 'aria-hidden': 'true' });
+        for (let i = 0; i < 18; i++) conf.append(h('i', { style: `--x:${((i * 37) % 100) - 50};--d:${(i % 6) * 0.07}s;--r:${(i * 53) % 360}deg;--c:${cols[i % cols.length]};--s:${0.8 + ((i * 7) % 5) * 0.12}` }));
+        this.els.over.prepend(h('div', { class: 'win-rays', 'aria-hidden': 'true' }), conf);
+      }
       const lit = rec ? rec.stars.filter(Boolean).length : 0;
       for (let i = 0; i < lit; i++) setTimeout(() => app.sfx('star', { pitch: i }), 380 + i * 260);
       if (rewards.some((r) => r.kind === 'tower' || r.kind === 'era')) setTimeout(() => app.sfx('unlock'), 1100);
@@ -1011,14 +1152,23 @@ export class BattleScreen implements Screen {
     this.app.persist();
     const kept = save.valley.harvest - harvest0;
     const again = () => { this.done = false; this.paused = false; this.closeOver(); this.refresh(true); };
-    setTimeout(() => this.openOver('center lose', h('div', { class: 'sheet-title' }, t('res.lost'), h('small', null, line)),
-      worst ? h('div', { class: 'loss-who' }, roleChip(worst[0] as Role, b.map.era, 54, altBoss(b.map.rule))) : null,
-      kept > 0 ? h('div', { class: 'loss-harvest' }, harvestIcon(20), h('span', null, t('res.harvestKept') + ' +' + kept)) : null,
-      h('div', { class: 'col' },
-        b.snapshot ? btn(t('retryWave'), 'primary big', () => { b.retryWave(); again(); }, 'retry') : null,
-        b.midSnapshot ? btn(t('restartFromBuild'), 'ghost', () => { b.restartFromProject(); again(); }, 'swap') : null,
-        btn(t('restart'), 'ghost', () => this.restart(), 'retry'),
-        btn(t('backToValley'), 'ghost', () => { this.app.save.battle = null; this.app.persist(); this.leave(); }, 'valley'))), 600);
+    // how far it got, what it cost the enemy, and one concrete hint for the next try
+    const chip = (ic: string | HTMLElement, label: string, value: string) => h('span', { class: 'ps-chip' }, typeof ic === 'string' ? icon(ic, 18) : ic, h('span', null, h('small', null, label), h('b', null, value)));
+    const stats = h('div', { class: 'pause-stats loss-stats' }, chip('wave', t('res.reached'), Math.min(from + 1, b.totalWaves) + ' / ' + b.totalWaves),
+      chip('skull', t('res.defeated'), String(st.stats.kills)), kept > 0 ? chip(harvestIcon(18), t('res.harvestKept'), '+' + kept) : chip('towers', t('res.built'), String(st.towers.length)));
+    const hint = worst && ROLE_TEXT[worst[0]] ? ROLE_TEXT[worst[0]][2] : t('res.lossHint');
+    // one clear primary: retry the wave when it can, otherwise play the map again
+    const retry = !!b.snapshot;
+    setTimeout(() => this.openOver('center lose', h('div', { class: 'sheet-title' }, t('res.lost'), line ? h('small', null, line) : null),
+      h('div', { class: 'loss-top' }, worst ? h('div', { class: 'loss-who' }, roleChip(worst[0] as Role, b.map.era, 54, altBoss(b.map.rule))) : null,
+        h('p', { class: 'loss-tip' }, icon('info', 16), h('span', null, hint))),
+      stats,
+      h('div', { class: 'col loss-acts' },
+        retry ? btn(t('retryWave'), 'primary big hero', () => { b.retryWave(); again(); }, 'retry') : null,
+        h('div', { class: 'row two' },
+          b.midSnapshot ? btn(t('restartFromBuild'), 'ghost', () => { b.restartFromProject(); again(); }, 'swap') : null,
+          btn(t('restart'), retry ? 'ghost' : 'primary big hero', () => this.restart(), 'retry'),
+          btn(t('backToValley'), 'ghost', () => { this.app.save.battle = null; this.app.persist(); this.leave(); }, 'valley')))), 600);
   }
 }
 export const makeBattle = (app: App, b: Battle) => new BattleScreen(app, b);

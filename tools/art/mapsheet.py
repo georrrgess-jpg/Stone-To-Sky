@@ -4,14 +4,14 @@
 # One sheet per era (maps_<era>.jpg, two maps per row at half scale). Spots are white discs with their id;
 # spots held for a "sites" project are green; a spot that fails a hard rule has a thick red ring. Magenta squares
 # are project buildings. The white frame is the map's camera; dashed frames are what the 844x390 phone (cyan) and
-# the 1024x768 tablet (orange) show, and their HUD controls are shaded. With `mask`, ground the generator treats
+# the 1024x768 tablet (orange) and the 667x260 artifact phone (pink) show, and their HUD controls are shaded. With `mask`, ground the generator treats
 # as unbuildable is tinted red, water blue, and the avoid zones are outlined.
 import json, sys
 from PIL import Image, ImageDraw
 
 data = json.load(open(sys.argv[1])); bgdir = sys.argv[2]; out = sys.argv[3]; mask = len(sys.argv) > 4
 S = 0.5
-VIEW_COL = {'844x390': (0, 230, 255, 255), '667x375': (120, 255, 120, 255), '1024x768': (255, 160, 40, 255)}
+VIEW_COL = {'844x390': (0, 230, 255, 255), '667x375': (120, 255, 120, 255), '1024x768': (255, 160, 40, 255), '667x260': (255, 70, 200, 255)}
 
 
 def dashed_rect(d, box, col, dash=8):
@@ -37,7 +37,7 @@ for m in data['maps']:
         for poly in data.get('avoidPoly', {}).get(m['era'], []):
             d.polygon([(x * S, y * S) for x, y in poly], outline=(255, 0, 0, 220), width=2)
     for v in m['views']:
-        if v['name'] == '667x375': continue
+        if v['name'] == '667x375' or v['name'] not in VIEW_COL: continue
         col = VIEW_COL[v['name']]
         for b in v['boxes']:
             d.rectangle([b[0] * S, b[1] * S, b[2] * S, b[3] * S], fill=col[:3] + (45,))

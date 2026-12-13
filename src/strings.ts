@@ -65,7 +65,7 @@ const ui: Record<string, string> = {
   'res.newTower': 'New tower', 'res.newBuilding': 'New in the valley', 'res.newDistrict': 'New map', 'res.chest': 'River Chest earned', 'res.chests': '{n} River Chests earned',
   'res.starWin': 'Win', 'res.starFull': 'Full Gate Health', 'res.badge': 'Era badge', 'res.nextGoal': 'Next goal', 'res.record': 'New best!',
   'res.banner': 'Crew banner earned', 'res.mastered': 'Tower mastered', 'res.landmark': 'Choose your landmark', 'res.bothPlans': 'Both projects won. Pick the one to show at home.',
-  'res.lost': 'The gate fell.', 'res.reviewBuild': 'Review Build', 'res.replayCount': 'Replay win {a} of 3', 'res.stamp': 'Stamp earned',
+  'res.lost': 'The gate fell.', 'res.reached': 'Wave', 'res.defeated': 'Defeated', 'res.built': 'Towers', 'res.lossHint': 'Build near the bends where the road slows enemies, and upgrade before adding more towers.', 'res.reviewBuild': 'Review Build', 'res.replayCount': 'Replay win {a} of 3', 'res.stamp': 'Stamp earned',
   // Menus
   'set.title': 'Settings', 'set.music': 'Music', 'set.musicVol': 'Music Volume', 'set.soundVol': 'Sound Volume', 'set.sound': 'Sound', 'set.sounds': 'Sounds', 'set.haptics': 'Vibration', 'set.reduced': 'Reduced Motion', 'set.contrast': 'High-Contrast Roads',
   'set.alwaysPause': 'Pause When Inspecting', 'set.speed': 'Start at 2× Speed', 'set.reset': 'Erase Save', 'set.resetAsk': 'Erase all progress? This cannot be undone.', 'set.resetYes': 'Erase', 'set.credits': 'Art made from the Stone to Sky concept set. Original soundtrack and sound effects made for the game.',
@@ -135,6 +135,8 @@ const ui: Record<string, string> = {
   'stat.dmg': 'Damage', 'stat.dps': 'Damage / s', 'stat.range': 'Range', 'stat.rate': 'Attacks / s', 'stat.splash': 'Splash', 'stat.stun': 'Stun', 'stat.slow': 'Slow',
   'stat.burn': 'Burn', 'stat.chain': 'Chain', 'stat.ap': 'Armor pierce', 'stat.pierce': 'Pierce', 'stat.crews': 'Targets', 'stat.burst': 'Volley', 'stat.mark': 'Mark',
   'stat.push': 'Push', 'stat.guards': 'Guards', 'stat.hold': 'Hold', 'stat.radius': 'Area', 'stat.links': 'Links', 'stat.uses': 'Uses / wave',
+  'stat.s.dmg': 'DMG', 'stat.s.dps': 'DPS', 'stat.s.range': 'RNG', 'stat.s.rate': 'SPD', 'stat.s.ap': 'AP', 'stat.s.uses': 'Uses',
+  'tw.switchSub': 'Swap to the other final upgrade',
   'tw.level': 'Level {n}', 'tw.thenPick': 'Then pick one final:', 'tw.current': 'Now',
   'sell.full': 'Full refund', 'sell.part': '75% back', 'sell.mixed': '75% + upgrades in full', 'line.sellMixed': 'Upgrades bought in this planning break come back in full; the rest at 75%.', 'undoLast': 'Undo {what}', 'undo.build': 'build', 'undo.up': 'upgrade', 'undo.final': 'final', 'undo.switch': 'switch',
   'prio.first': 'Closest to the gate', 'prio.strong': 'Toughest in range', 'prio.crowd': 'Biggest group',
@@ -181,6 +183,32 @@ const ui: Record<string, string> = {
   'tip.sell': 'Sell a tower here. Before the next wave starts you get every supply back.',
   'tip.enemy': 'Tap an enemy to see what it is and how to stop it.',
   'tip.hold': 'Hold a tower card to see what it does.',
+  // Menu pages: one line under each title saying what the page is for
+  'pg.towers': 'Your defenses in each age, their final upgrades and tests.',
+  'pg.chests': 'Open chests to collect finds that decorate the valley.',
+  'pg.challenges': 'Extra battles for skilled players, with their own rewards.',
+  'pg.settings': 'Sound, motion and display options.',
+  'pg.timeline': 'Pick an age to visit. Finish an age to open the next.',
+  'pg.guide': 'How to play, every tower and every enemy of an age.',
+  'pg.builder': 'Spend Harvest on buildings that help every battle in their age.',
+  'pg.tests': 'Win with one tower and a tight budget. Each test you pass earns a chest.',
+  'pg.runs': 'Three maps in a row with no rest between. Pick two maps, the finale is fixed.',
+  'pg.weekly': 'A new twist every week. Each win adds a stamp to your book.',
+  // empty states and reasons a button is not ready
+  'empty.coll': 'No finds yet. Open a chest to start your collection.',
+  'empty.tests': 'No tests open yet. Use both final upgrades of a tower in won battles to earn its crew banner.',
+  'why.noChest': 'No chest to open yet.', 'why.pickTwo': 'Pick two maps first.',
+  // home: the next-step chip and the play card
+  'step.chests': 'Open {n} chests', 'step.chest': 'Open your chest', 'step.build': 'Build in the valley', 'step.tower': 'New tower to try',
+  'home.tapPlay': 'Tap to see the map and start',
+  // first-visit page tips
+  'tip.pg_towers': 'Try any tower in a free practice battle. Pin one to be reminded on the valley.',
+  'tip.pg_challenges': 'Three kinds of challenge. Switch between them with these tabs.',
+  // settings: what each option does
+  'set.d.music': 'The soundtrack of each age.', 'set.d.sounds': 'Towers, enemies and buttons.', 'set.d.haptics': 'A light buzz on taps and big moments.',
+  'set.d.reduced': 'Calmer menus and effects, no shaking.', 'set.d.contrast': 'Bolder enemy roads on the battle map.', 'set.d.speed': 'Battles start at double speed.',
+  'set.d.tips': 'See the one-time help bubbles again.', 'set.d.reset': 'Start over from the first map. This cannot be undone.',
+  'tip.pg_timeline': 'Each card is an age. Tap an open one to visit its valley.',
 };
 
 /** Short tower names for the narrowest card rail (phones in short landscape). Names that already fit are left out. */

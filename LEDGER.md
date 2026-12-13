@@ -22,12 +22,16 @@
   Two layouts each for navigation and battle controls were sketched; the choice is recorded in the README.
 - Art: eight valley backgrounds, eight tower sheets and four collection sheets generated with Higgsfield from the
   concept art and processed locally; sources in `ART_SOURCES.md`. Enemies are painted sprite sheets (8 roles × 11 eras); villagers and effects drawn in code.
-- Audio: AI-generated soundtrack (7 tracks) and 13 sampled effects, crossfaded and loaded only after a tap; synth fallbacks. Era-themed UI, Field Guide, coach tips and animations throughout.
+- Audio: AI-generated soundtrack (10 tracks, including calm planning layers between waves) and 13 sampled effects, crossfaded and loaded only after a tap; synth fallbacks. Era-themed UI, Field Guide, coach tips and animations throughout.
 - Save: version 3 with migration from v1 and v2, damaged-field recovery, in-memory fallback when storage is blocked.
 
 - Large update: animated enemies, boats and bosses per era; tower wind-up, recoil, level visuals (trim, ring,
   aura, emblem); textured roads, water glints, ambient life, era build pads; capped particles with an automatic
   lite mode. Build-spot audit with `tools/placement.ts` (no spot on water, buildings, other spots or the road).
+- Menus and battle update: redesigned home with hero Play card and next-step chip, press ripple and bounce on every
+  button, page intros, empty states and first-visit hints; dock fits short artifact screens; battle HUD and tower
+  panel refresh with labelled stats; layered build and upgrade animations with clearer tier steps; era landmark on
+  every map; calm music between waves with ducking and limits on repeated sounds; spots re-placed for phone HUDs.
   3× speed, call early with bonus, armor, crowd-control caps, aim prediction, gentler first waves, wave badges,
   new-enemy cards, damage meter, stronger upgrades, stuck-wave safety. Valley Builder with Harvest, daily basket
   and tasks (save v4). Interface overhaul, opening sequence, new chest art and reveal. Rebalance with four bot
@@ -56,6 +60,8 @@
 - Fireworks and Mooring Mast tower tests need high multipliers (probably strong towers).
 - Lazy play still wins most runs on five single-damage-tower maps; a dear-tower opening is strong on most maps.
 - Lite mode never switches back off within a session once it turns on.
+- Eleven maps keep build spots part-way towards their old places for balance; a balance re-run would free them.
+- High Water keeps one half-cropped spot at 4:3; the lazy bot now wins Last Train.
 
 - Human playtesting of balance, star challenges and pacing across all 55 maps.
 - Checks on physical phones, Safari and assistive technology (the published artifact was opened once in the

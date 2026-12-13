@@ -5,9 +5,9 @@ import type { App } from '../app';
 import { t } from '../strings';
 import { h, icon } from './dom';
 
-export type TipId = 'build' | 'start' | 'upgrade' | 'speed' | 'early' | 'projects' | 'chests' | 'builder' | 'meter' | 'sell' | 'hold' | 'enemy';
+export type TipId = 'build' | 'start' | 'upgrade' | 'speed' | 'early' | 'projects' | 'chests' | 'builder' | 'meter' | 'sell' | 'hold' | 'enemy' | 'pg_towers' | 'pg_challenges' | 'pg_timeline';
 /** The picture in each tip's badge. */
-const TIP_ICON: Record<TipId, string> = { build: 'towers', start: 'play', upgrade: 'up', speed: 'speed', early: 'early', projects: 'flag', chests: 'chests', builder: 'valley', meter: 'bars', sell: 'sell', hold: 'info', enemy: 'skull' };
+const TIP_ICON: Record<TipId, string> = { build: 'towers', start: 'play', upgrade: 'up', speed: 'speed', early: 'early', projects: 'flag', chests: 'chests', builder: 'valley', meter: 'bars', sell: 'sell', hold: 'info', enemy: 'skull', pg_towers: 'eye', pg_challenges: 'challenges', pg_timeline: 'timeline' };
 export interface TipSpec { id: TipId; anchor: () => Element | null; block?: boolean; ttl?: number; side?: 'l' | 'r' | 't' | 'b' }
 
 export const tipSeen = (app: App, id: TipId) => !!app.save.seen['tip:' + id];

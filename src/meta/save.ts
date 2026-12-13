@@ -69,7 +69,7 @@ export function newSave(): Save {
   return {
     v: SAVE_VERSION, created: Date.now(), maps: {}, towers: ['sling', 'lookout'], proofs: {}, tests: {}, payouts: {}, chests, equipped: {},
     runs: {}, run: null, weekly: { stamps: [], best: {} }, landmark: {}, seen: {}, goal: '', era: 'stone',
-    settings: { music: 0.55, sfx: 0.8, mute: false, musicOn: true, sfxOn: true, reduced: false, contrast: false, fast: false, haptics: true, pauseInspect: false },
+    settings: { music: 0.5, sfx: 0.8, mute: false, musicOn: true, sfxOn: true, reduced: false, contrast: false, fast: false, haptics: true, pauseInspect: false },
     valley: emptyValley(),
     eraPass: [], newEras: [],
     battle: null,

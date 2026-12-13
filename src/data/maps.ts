@@ -180,34 +180,110 @@ export const ROAD_QUOTA = 3;
 export const GATE_CLEAR = 100;
 
 type Box = [number, number, number, number];
-/** A screen the spots must stay usable on. The canvas is fitted as World.fit() does (src/render/world.ts) with the
- *  pads ui/battle.ts resize() passes; boxes are HUD controls in CSS px (top pills, the card rail on the right, the
- *  bottom-left forecast and wave buttons, the bottom card bar on 4:3). `soft` screens only warn when a spot is
- *  outside the visible area (4:3 crops the sides of wide cameras). */
-export interface HudScreen { name: string; w: number; h: number; pad: { l: number; t: number; r: number; b: number }; boxes: Box[]; soft?: boolean }
+/** A screen the spots must stay usable on, measured from the battle HUD as drawn (tools/ui, Dec 2026). The canvas
+ *  fills the screen and is fitted as World.fit() does for a battle (src/render/world.ts) with the pads ui/battle.ts
+ *  resize() passes: the card rail on the right on wide screens (`rail` is its pad), along the bottom on 4:3. Boxes are
+ *  HUD controls in CSS px with a few px of margin: map label, top pills, the rail column, the bottom-left forecast and
+ *  wave button. `inset` is an iPhone safe-area inset on each side (the HUD moves in, the canvas does not).
+ *  The artifact phones are the game inside the claude.ai viewer on a sideways phone (48 px header gone).
+ *  `soft` screens only warn when a spot is outside the visible area (4:3 crops the sides of wide cameras); `warn`
+ *  screens only warn about anything (the smallest phone frame, where the HUD covers a third of the map). */
+export interface HudScreen { name: string; w: number; h: number; pad: { l: number; t: number; r: number; b: number }; boxes: Box[]; soft?: boolean; inset?: number; warn?: boolean; chan: Box }
+/** A phone held sideways: rail on the right. `chan` is the channel button beside Undo on maps with channels. */
+function phone(name: string, w: number, h: number, rail: number, inset = 0, warn = false): HudScreen {
+  const L = inset, R = w - inset;
+  const boxes: Box[] = [
+    [L, 0, L + 100, 52],                 // map label and wave count
+    [R - 338, 0, w, 56],                 // supplies, gate, speed, damage, pause
+    [R - rail + 2, 0, w, h],             // the card rail and the strip right of it
+    [L, h - 104, L + 174, h - 54],       // the wave forecast (or the next-wave strip during a wave)
+    [L, h - 58, L + 256, h],             // start wave (call early) and Undo after a purchase
+  ];
+  if (inset) boxes.push([0, 0, inset, h]); // behind the notch side
+  return { name, w, h, pad: { l: 6, t: 44, r: rail + inset, b: 6 }, boxes, soft: warn, warn, inset, chan: [L, h - 58, L + 392, h] };
+}
+/** A tablet or desktop at 4:3-ish: the card bar along the bottom. */
+function tablet(name: string, w: number, h: number): HudScreen {
+  return { name, w, h, pad: { l: 6, t: 44, r: 6, b: 98 }, soft: true, chan: [0, h - 198, 532, h - 136],
+    boxes: [[0, 0, 140, 64], [w - 384, 0, w, 64], [w / 2 - 238, h - 102, w / 2 + 238, h], [0, h - 240, 188, h - 184], [0, h - 198, 348, h - 136]] };
+}
 export const HUD_SCREENS: HudScreen[] = [
-  { name: '844x390', w: 844, h: 390, pad: { l: 6, t: 44, r: 74, b: 6 }, boxes: [[0, 0, 92, 46], [598, 0, 844, 58], [764, 50, 844, 390], [0, 300, 262, 390]] },
-  { name: '667x375', w: 667, h: 375, pad: { l: 6, t: 44, r: 74, b: 6 }, boxes: [[0, 0, 86, 42], [424, 0, 667, 58], [587, 50, 667, 375], [0, 285, 262, 375]] },
-  { name: '1024x768', w: 1024, h: 768, pad: { l: 6, t: 44, r: 6, b: 96 }, boxes: [[0, 0, 140, 64], [712, 0, 1024, 66], [276, 664, 748, 768], [0, 528, 214, 652]], soft: true },
+  phone('844x390', 844, 390, 70),
+  phone('667x375', 667, 375, 70),
+  phone('844x342', 844, 342, 70),        // artifact, big phone
+  phone('844x342i', 844, 342, 70, 47),   // the same with the iPhone notch insets
+  phone('740x292', 740, 292, 66),        // artifact, mid phone
+  phone('667x260', 667, 260, 66),        // artifact, small phone
+  phone('568x240', 568, 240, 66, 0, true),
+  tablet('1024x768', 1024, 768),
+  tablet('1024x720', 1024, 720),
 ];
-/** Where World.fit() puts a camera rectangle on a screen. */
-export function viewFor(cam: { x: number; y: number; w: number; h: number }, s: HudScreen): { scale: number; vx: number; vy: number } {
+/** `span` (battle views only): the world box World.fit() keeps whole when it can; a spot reaching outside it (with its
+ *  tower) would make the game shift the view, so on phones every spot must sit inside it. */
+export interface View { scale: number; vx: number; vy: number; span?: [number, number, number, number]; extra?: Box[] }
+/** Road sets of maps with water channels: their HUD has a channel button beside Undo. */
+const CHANNEL_ROADS = new WeakSet<Route[]>();
+/** The world box a battle view keeps whole when it can (World.focusBox): the camera, every road point on the painting, the gate. */
+function focusBox(cam: Cam, routes: Route[], gate: Pt): Cam {
+  let x0 = cam.x, y0 = cam.y, x1 = cam.x + cam.w, y1 = cam.y + cam.h;
+  const add = (x: number, y: number) => { if (x < 0 || y < 0 || x > WORLD_W || y > WORLD_H) return; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+  for (const r of routes) for (const p of r.pts) add(p[0], p[1]);
+  add(Math.max(0, gate[0] - 70), Math.max(0, gate[1] - 120)); add(Math.min(WORLD_W, gate[0] + 60), Math.min(WORLD_H, gate[1] + 40));
+  x0 = Math.max(0, x0 - 20); y0 = Math.max(0, y0 - 30); x1 = Math.min(WORLD_W, x1 + 20); y1 = Math.min(WORLD_H, y1 + 20);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+/** Where World.fit() puts a battle on a screen. Without routes it is the plain camera fit (menus). `sites` adds the
+ *  build spots to what the view must hold (World.mustBox); the generator leaves them out and keeps every spot inside
+ *  the view the gate alone gives, which then is the view the game shows. */
+export function viewFor(cam: Cam, s: HudScreen, routes?: Route[], gate: Pt = GATE, sites: { x: number; y: number }[] = []): View {
   const fw = Math.max(50, s.w - s.pad.l - s.pad.r), fh = Math.max(50, s.h - s.pad.t - s.pad.b);
-  const scale = Math.max(Math.min(fw / cam.w, fh / cam.h), s.w / WORLD_W, s.h / WORLD_H);
   const cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2;
-  const vx = Math.max(0, Math.min(WORLD_W - s.w / scale, cx - (s.pad.l + fw / 2) / scale));
-  const vy = Math.max(0, Math.min(WORLD_H - s.h / scale, cy - (s.pad.t + fh / 2) / scale));
-  return { scale, vx, vy };
+  if (!routes) {
+    const scale = Math.max(Math.min(fw / cam.w, fh / cam.h), s.w / WORLD_W, s.h / WORLD_H);
+    return { scale, vx: Math.max(0, Math.min(WORLD_W - s.w / scale, cx - (s.pad.l + fw / 2) / scale)), vy: Math.max(0, Math.min(WORLD_H - s.h / scale, cy - (s.pad.t + fh / 2) / scale)) };
+  }
+  const box = focusBox(cam, routes, gate);
+  const railRight = s.pad.r >= s.pad.b;
+  const cw = railRight ? s.w - s.pad.r : s.w, ch = railRight ? s.h : s.h - s.pad.b;
+  const scale = Math.max(Math.max(cw / WORLD_W, ch / WORLD_H), Math.min(fw / cam.w, fh / cam.h, fw / box.w, fh / box.h));
+  const sw = fw / scale, sh = fh / scale;
+  let x0 = gate[0] - 70, x1 = gate[0] + 60, y0 = gate[1] - 120, y1 = gate[1] + 40;
+  for (const st of sites) { x0 = Math.min(x0, st.x - 34); x1 = Math.max(x1, st.x + 34); y0 = Math.min(y0, st.y - 70); y1 = Math.max(y1, st.y + 20); }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(WORLD_W, x1); y1 = Math.min(WORLD_H, y1);
+  const place = (a: number, b: number, c: number, span: number, ma: number, mb: number) => {
+    if (b - a <= span) return Math.min(a, Math.max(b - span, c - span / 2));
+    if (mb - ma > span) return (ma + mb - span) / 2;
+    const s0 = Math.max(a, Math.min(b - span, c - span / 2));
+    return Math.min(ma, Math.max(mb - span, s0));
+  };
+  const px = place(box.x, box.x + box.w, cx, sw, x0, x1), py = place(box.y, box.y + box.h, cy, sh, y0, y1);
+  const vx = Math.max(0, Math.min(WORLD_W - cw / scale, px - s.pad.l / scale));
+  const vy = Math.max(0, Math.min(WORLD_H - ch / scale, py - s.pad.t / scale));
+  return { scale, vx, vy, span: [px, py, px + sw, py + sh], ...(CHANNEL_ROADS.has(routes) ? { extra: [s.chan] } : {}) };
+}
+/** The battle views of a map on every HUD screen (cached per road set; spots left out, see viewFor). */
+const viewCache = new WeakMap<Route[], View[]>();
+export function screenViews(cam: Cam, routes: Route[], gate: Pt): View[] {
+  let v = viewCache.get(routes);
+  if (!v) viewCache.set(routes, (v = HUD_SCREENS.map((s) => viewFor(cam, s, routes, gate))));
+  return v;
+}
+/** Whether any of hudProblems' findings breaks a hard rule. */
+export function hudHard(list: { screen: HudScreen; what: 'off' | 'hud' }[]): boolean {
+  return list.some((p) => !p.screen.warn && (!p.screen.soft || p.what === 'hud'));
 }
 /** Screen problems of a footprint at (x, y): 'off' (outside the screen) or 'hud' (under a control), per screen. */
-export function hudProblems(cam: { x: number; y: number; w: number; h: number }, x: number, y: number, foot = SITE_FOOT, views = HUD_SCREENS.map((s) => viewFor(cam, s))): { screen: HudScreen; what: 'off' | 'hud' }[] {
+export function hudProblems(views: View[], x: number, y: number, foot = SITE_FOOT): { screen: HudScreen; what: 'off' | 'hud' }[] {
   const out: { screen: HudScreen; what: 'off' | 'hud' }[] = [];
   for (let n = 0; n < HUD_SCREENS.length; n++) {
     const s = HUD_SCREENS[n], v = views[n];
     const l = (x - foot.rx - v.vx) * v.scale, r = (x + foot.rx - v.vx) * v.scale;
     const t = (y - foot.up - v.vy) * v.scale, b = (y + foot.ry - v.vy) * v.scale;
     if (l < 2 || t < 2 || r > s.w - 2 || b > s.h - 2) { out.push({ screen: s, what: 'off' }); continue; }
-    if (s.boxes.some((q) => l < q[2] && r > q[0] && t < q[3] && b > q[1])) out.push({ screen: s, what: 'hud' });
+    const sp = v.span;
+    if (sp && foot === SITE_FOOT && !s.soft && (x - 34 < sp[0] || x + 34 > sp[2] || y - 70 < sp[1] || y + 20 > sp[3])) { out.push({ screen: s, what: 'off' }); continue; }
+    const hit = (q: Box) => l < q[2] && r > q[0] && t < q[3] && b > q[1];
+    if (s.boxes.some(hit) || (v.extra && v.extra.some(hit))) out.push({ screen: s, what: 'hud' });
   }
   return out;
 }
@@ -328,15 +404,16 @@ export function siteGapOk(a: { x: number; y: number }, b: { x: number; y: number
 interface Cam { x: number; y: number; w: number; h: number }
 const CAM_INSET = 26;
 /** Every hard rule a build spot must pass; returns the names of the rules it breaks (empty when fine).
- *  With `all` false it stops at the first broken rule (cheap checks run first). */
-export function siteFaults(era: EraId, routes: Route[], cam: Cam, gate: Pt, x: number, y: number, avoid: [number, number, number, number][] = [], all = true, gateR = GATE_CLEAR): string[] {
+ *  With `all` false it stops at the first broken rule (cheap checks run first). `views` replaces the battle views the
+ *  HUD rule uses (null skips that rule). */
+export function siteFaults(era: EraId, routes: Route[], cam: Cam, gate: Pt, x: number, y: number, avoid: [number, number, number, number][] = [], all = true, gateR = GATE_CLEAR, views?: View[] | null): string[] {
   const bad: string[] = [];
   const fail = (k: string) => { bad.push(k); return !all; };
   if (x - SITE_FOOT.rx < cam.x + CAM_INSET || x + SITE_FOOT.rx > cam.x + cam.w - CAM_INSET || y - SITE_FOOT.up < cam.y + CAM_INSET * 0.5 || y + SITE_FOOT.ry > cam.y + cam.h - CAM_INSET * 0.5) { if (fail('camera')) return bad; }
   if (Math.hypot(x - gate[0], y - gate[1]) < gateR) { if (fail('gate')) return bad; }
   if (inAvoid(era, x, y, avoid)) { if (fail('avoid')) return bad; }
   if (roadClearance(routes, x, y) < 1) { if (fail('road')) return bad; }
-  if (hudProblems(cam, x, y).some((p) => !p.screen.soft || p.what === 'hud')) { if (fail('hud')) return bad; }
+  if (views !== null && hudHard(hudProblems(views || screenViews(cam, routes, gate), x, y))) { if (fail('hud')) return bad; }
   let wet = false;
   for (let dy = -SITE_FOOT.ry; dy <= SITE_FOOT.ry && !wet; dy += 6) for (let dx = -SITE_FOOT.rx; dx <= SITE_FOOT.rx; dx += 8) if ((dx / SITE_FOOT.rx) ** 2 + (dy / SITE_FOOT.ry) ** 2 <= 1 && isWater(era, x + dx, y + dy)) { wet = true; break; }
   if (wet) { if (fail('water')) return bad; }
@@ -400,15 +477,15 @@ function roadBlock(routes: Route[]): Uint8Array {
 
 /** The hard rules for a grid cell, using the era grid and road raster (same rules as siteFaults). Returns the
  *  'soft' when only the 4:3 tablet crops it, 'clear' when it passes everywhere, null when it fails. */
-const hudCache = new WeakMap<Cam, Uint8Array>();
-function cellOk(era: EraId, cam: Cam, gate: Pt, views: { scale: number; vx: number; vy: number }[], block: Uint8Array, k: number, avoid?: [number, number, number, number][], gateR = GATE_CLEAR) {
+const hudCache = new WeakMap<Route[], Uint8Array>();
+function cellOk(era: EraId, cam: Cam, gate: Pt, views: View[], routes: Route[], block: Uint8Array, k: number, avoid?: [number, number, number, number][], gateR = GATE_CLEAR) {
   const x = (k % GX) * GSTEP + GSTEP / 2, y = Math.floor(k / GX) * GSTEP + GSTEP / 2;
   if (block[k]) return null;
   if (x - SITE_FOOT.rx < cam.x + CAM_INSET || x + SITE_FOOT.rx > cam.x + cam.w - CAM_INSET || y - SITE_FOOT.up < cam.y + CAM_INSET * 0.5 || y + SITE_FOOT.ry > cam.y + cam.h - CAM_INSET * 0.5) return null;
   if (Math.hypot(x - gate[0], y - gate[1]) < gateR || (avoid && inAvoid(era, x, y, avoid))) return null;
-  let hc = hudCache.get(cam);
-  if (!hc) hudCache.set(cam, (hc = new Uint8Array(GX * GY)));
-  if (!hc[k]) { const hud = hudProblems(cam, x, y, SITE_FOOT, views); hc[k] = hud.some((p) => !p.screen.soft || p.what === 'hud') ? 3 : hud.length ? 2 : 1; }
+  let hc = hudCache.get(routes);
+  if (!hc) hudCache.set(routes, (hc = new Uint8Array(GX * GY)));
+  if (!hc[k]) { const hud = hudProblems(views, x, y, SITE_FOOT); hc[k] = hudHard(hud) ? 3 : hud.some((p) => !p.screen.warn) ? 2 : 1; }
   if (hc[k] === 3) return null;
   return eraOk(era, k) ? (hc[k] === 2 ? 'soft' : 'clear') : null;
 }
@@ -416,7 +493,7 @@ function cellOk(era: EraId, cam: Cam, gate: Pt, views: { scale: number; vx: numb
 function genSites(era: EraId, routes: Route[], cam: Cam, gate: Pt, spec: SiteSpec, max: number): SiteDef[] {
   const samples = roadSamples(routes, cam);
   const block = roadBlock(routes);
-  const views = HUD_SCREENS.map((s) => viewFor(cam, s));
+  const views = screenViews(cam, routes, gate);
   const S = samples.length, sx = new Float64Array(S), sy = new Float64Array(S);
   samples.forEach((q, i) => { sx[i] = q.x; sy[i] = q.y; });
   const cands: Cand[] = [];
@@ -425,7 +502,7 @@ function genSites(era: EraId, routes: Route[], cam: Cam, gate: Pt, spec: SiteSpe
   for (let j = Math.max(0, Math.floor(cam.y / GSTEP)); j < Math.min(GY, Math.ceil((cam.y + cam.h) / GSTEP)); j++) for (let i = Math.max(0, Math.floor(cam.x / GSTEP)); i < Math.min(GX, Math.ceil((cam.x + cam.w) / GSTEP)); i++) {
     const k = j * GX + i;
     const x = i * GSTEP + GSTEP / 2, y = j * GSTEP + GSTEP / 2;
-    const hud = cellOk(era, cam, gate, views, block, k, spec.avoid);
+    const hud = cellOk(era, cam, gate, views, routes, block, k, spec.avoid);
     if (!hud) continue;
     // road within common reach, and road only long-range towers reach (counted at a third)
     const c0 = idx.length;
@@ -502,12 +579,12 @@ function genSites(era: EraId, routes: Route[], cam: Cam, gate: Pt, spec: SiteSpe
 
 /** A clear patch of ground near (x, y) for a project's building icon: off roads and water, apart from every spot. */
 function clearSpot(era: EraId, routes: Route[], cam: Cam, gate: Pt, x: number, y: number, taken: { x: number; y: number }[], gateR = GATE_CLEAR): Pt {
-  const block = roadBlock(routes), views = HUD_SCREENS.map((s) => viewFor(cam, s));
+  const block = roadBlock(routes), views = screenViews(cam, routes, gate);
   let best: Pt | null = null, bd = 1e18;
   // nearest clear cell anywhere on the camera
   for (let j = Math.max(0, Math.floor(cam.y / GSTEP)); j < Math.min(GY, Math.ceil((cam.y + cam.h) / GSTEP)); j++) for (let i = Math.max(0, Math.floor(cam.x / GSTEP)); i < Math.min(GX, Math.ceil((cam.x + cam.w) / GSTEP)); i++) {
     const px = i * GSTEP + GSTEP / 2, py = j * GSTEP + GSTEP / 2, d = (px - x) ** 2 + ((py - y) / 0.75) ** 2;
-    if (d >= bd || !cellOk(era, cam, gate, views, block, j * GX + i, undefined, gateR)) continue;
+    if (d >= bd || !cellOk(era, cam, gate, views, routes, block, j * GX + i, undefined, gateR)) continue;
     if (!taken.every((t) => siteGapOk(t, { x: px, y: py }, { x: 84, y: 64 }))) continue;
     best = [px, py]; bd = d;
   }
@@ -596,14 +673,14 @@ const SPECS: Record<EraId, Spec[]> = {
     { id: 'boat_shed', slot: 'districtA', cam: 'north', routes: ['N3', 'WN'], tpl: 'water', gate: MILL_GATE, proj: ['sites', 'plank_jetty', 'link', 'feast_fire'], ch: { type: 'maxTowers', n: 6 }, rule: 'longships', water: { WN: [[0, 0.86]] } },
     { id: 'barley_field', slot: 'districtB', cam: 'full', routes: ['D2', 'W2'], tpl: 'water', proj: ['supply', 'smoke_shed', 'wall', 'palisade'], ch: { type: 'noLeak3' }, rule: 'longships', water: { W2: [[0, 0.56]] } },
     { id: 'rune_ford', slot: 'next', cam: 'wide', routes: ['B2', 'W'], tpl: 'two', proj: ['sites', 'plank_jetty', 'hazard', 'stake_row'], ch: { type: 'oneKind' }, rule: 'longships', water: { W: [[0, 0.488]] } },
-    { id: 'dragon_raid', slot: 'finale', cam: 'full', routes: ['W', 'B', 'W2'], tpl: 'finale3', proj: ['link', 'feast_fire', 'slow', 'turf_dyke'], ch: { type: 'noLeak3' }, rule: 'searaid', water: { W: [[0, 0.488]], W2: [[0, 0.56]] } },
+    { id: 'dragon_raid', slot: 'finale', cam: 'full', routes: ['W', 'B', 'W2'], tpl: 'finale3', n: 11, proj: ['link', 'feast_fire', 'slow', 'turf_dyke'], ch: { type: 'noLeak3' }, rule: 'searaid', water: { W: [[0, 0.488]], W2: [[0, 0.56]] } },
   ],
   middle: [
     { id: 'orchard_wall', slot: 'arrival', cam: 'mid', routes: ['C'], tpl: 'one', proj: ['slow', 'moat', 'range', 'watch_tower'], ch: { type: 'noSell' } },
     { id: 'mill_creek', slot: 'districtA', cam: 'north', routes: ['N1', 'N4'], tpl: 'mill', gate: MILL_GATE, start: 340, grant: 100, proj: ['link', 'mill_link', 'sites', 'ferry'], ch: { type: 'maxTowers', n: 6 } },
     { id: 'west_bank', slot: 'districtB', cam: 'west', routes: ['V1', 'V2'], tpl: 'fork', gate: WEST_GATE, proj: ['supply', 'market_stall', 'wall', 'drawbridge'], ch: { type: 'noLeak3' }, forks: [['V1', 0.62, 'V2', 0.7]] },
     { id: 'toll_bridge', slot: 'next', cam: 'east', routes: ['B2', 'C2'], tpl: 'two', proj: ['sites', 'ferry', 'hazard', 'caltrops'], ch: { type: 'oneKind' }, rule: 'escort' },
-    { id: 'castle_siege', slot: 'finale', cam: 'full', routes: ['B2', 'D', 'F'], tpl: 'finale3', proj: ['link', 'mill_link', 'slow', 'moat'], ch: { type: 'noLeak3' }, rule: 'ram' },
+    { id: 'castle_siege', slot: 'finale', cam: 'full', routes: ['B2', 'D', 'F'], tpl: 'finale3', n: 12, proj: ['link', 'mill_link', 'slow', 'moat'], ch: { type: 'noLeak3' }, rule: 'ram' },
   ],
   renaissance: [
     { id: 'lemon_grove', slot: 'arrival', cam: 'mid', routes: ['A'], tpl: 'one', proj: ['slow', 'canal_cut', 'range', 'bell_loft'], ch: { type: 'noSell' }, rule: 'festival' },
@@ -651,7 +728,7 @@ const SPECS: Record<EraId, Spec[]> = {
 
 const PROJECT_ICON: Record<ProjectType, string> = { sites: 'sites', link: 'link', slow: 'slow', supply: 'supply', wall: 'wall', hazard: 'hazard', range: 'range' };
 
-function makeProject(era: EraId, cam: Cam, i: number, type: ProjectType, textId: string, routes: Route[], sites: SiteDef[], extra: SiteDef[], gate: Pt): ProjectDef {
+function makeProject(era: EraId, cam: Cam, i: number, type: ProjectType, textId: string, routes: Route[], sites: SiteDef[], extra: SiteDef[], gate: Pt, at?: Pt | null): ProjectDef {
   const main = routes[0];
   const other = routes[routes.length - 1];
   const p: ProjectDef = { id: textId, type, x: gate[0] - 120, y: gate[1] + 40, icon: PROJECT_ICON[type] };
@@ -665,9 +742,77 @@ function makeProject(era: EraId, cam: Cam, i: number, type: ProjectType, textId:
   else if (type === 'wall') { p.amount = 5; p.x = gate[0] - 70; p.y = gate[1] + 55; }
   // what stands on the map (lookout, store, wall, and the free support building a link project raises) goes on
   // clear ground, apart from every build spot; the wall belongs beside the gate, so it may stand closer to it
-  if (type === 'range' || type === 'supply' || type === 'wall' || type === 'link') [p.x, p.y] = clearSpot(era, routes, cam, gate, p.x, p.y, [...sites, ...extra], type === 'wall' ? 40 : GATE_CLEAR);
+  if (type === 'range' || type === 'supply' || type === 'wall' || type === 'link') [p.x, p.y] = at || clearSpot(era, routes, cam, gate, p.x, p.y, [...sites, ...extra], type === 'wall' ? 40 : GATE_CLEAR);
   return p;
 }
+
+// ── Optimised build spots ────────────────────────────────────────────────────
+// Written by `node tools/run.mjs tools/placement.ts --write` (coverage of the road within reach, bends, double
+// coverage and the last stretch before the gate, every road and every part of it covered, on open painted ground,
+// clear of the HUD on every screen in HUD_SCREENS). `s` are the starting spots, `p` the two a "sites" project opens,
+// `q` where the two projects' buildings stand (null: a project with no building).
+// A map missing here falls back to genSites().
+// BEGIN SPOTS
+const SPOTS: Record<string, { s: Pt[]; p?: Pt[]; q?: (Pt | null)[] }> = {
+  river_camp: { s: [[738, 462], [1494, 654], [1062, 582], [630, 462], [1398, 678], [966, 558], [498, 522]] },
+  reed_creek: { s: [[678, 414], [270, 246], [462, 378], [726, 522], [138, 282], [570, 402], [378, 306], [822, 558], [150, 366]], p: [[258, 378], [930, 546]], q: [null, null] },
+  orchard_path: { s: [[642, 558], [894, 642], [762, 534], [258, 474], [570, 498], [882, 486], [138, 390], [678, 486], [234, 354], [786, 450], [498, 426]], q: [[973, 469], [987, 497]] },
+  stone_bend: { s: [[630, 498], [318, 306], [918, 618], [1398, 678], [534, 474], [1494, 654], [822, 594], [234, 474], [402, 450], [714, 606], [1254, 726]], q: [[637, 637], null] },
+  last_harvest: { s: [[618, 570], [1026, 498], [1398, 678], [798, 558], [510, 582], [1494, 654], [918, 498], [306, 414], [450, 450], [702, 522], [294, 330]], p: [[546, 414], [390, 366]], q: [null, [1337, 735]] },
+  clay_dock: { s: [[630, 486], [1398, 678], [1038, 486], [1494, 654], [942, 510], [534, 450], [870, 450], [546, 534], [762, 486]], q: [null, [777, 637]] },
+  canal_walk: { s: [[882, 462], [282, 294], [690, 414], [138, 354], [510, 450], [882, 582], [174, 426], [378, 330], [774, 462]], p: [[402, 438], [762, 570]], q: [null, [595, 497]] },
+  copper_hill: { s: [[738, 438], [150, 366], [630, 438], [270, 342], [1002, 486], [186, 294], [474, 342], [378, 318], [294, 258], [1086, 558], [150, 222]], q: [[1155, 497], [903, 511]] },
+  low_fields: { s: [[690, 642], [894, 462], [498, 582], [1398, 678], [426, 522], [882, 642], [1494, 654], [330, 486], [810, 510], [642, 498], [246, 438]], p: [[1254, 726], [774, 438]], q: [null, null] },
+  high_water: { s: [[654, 474], [870, 450], [282, 330], [1398, 678], [570, 414], [774, 474], [162, 390], [366, 378], [1494, 654], [474, 378], [1266, 726], [1470, 738]], q: [[721, 413], [721, 413]] },
+  old_road: { s: [[1398, 678], [318, 306], [750, 498], [1494, 654], [1062, 582], [414, 330], [642, 486], [222, 378], [966, 558]], q: [null, [707, 553]] },
+  stone_road: { s: [[858, 522], [402, 438], [894, 594], [162, 294], [510, 450], [306, 282], [786, 582], [330, 366], [594, 498]], p: [[678, 450], [198, 366]], q: [null, [595, 427]] },
+  east_market: { s: [[1398, 678], [1542, 714], [726, 510], [1326, 750], [1014, 498], [1470, 774], [630, 558], [1146, 498], [546, 414], [906, 498], [1230, 774]], q: [[1057, 805], [917, 623]] },
+  twin_roads: { s: [[714, 534], [330, 318], [1038, 594], [1398, 678], [630, 486], [222, 330], [1494, 654], [822, 510], [570, 414], [906, 630], [462, 342]], p: [[1254, 726], [522, 630]], q: [null, null] },
+  city_gate: { s: [[1446, 726], [906, 534], [498, 582], [1266, 726], [810, 510], [570, 678], [1338, 810], [882, 642], [234, 390], [426, 510], [546, 510], [1242, 834], [678, 510]], q: [[791, 623], null] },
+  birch_shore: { s: [[738, 426], [354, 318], [1398, 678], [594, 402], [1062, 582], [234, 330], [1506, 666], [774, 498], [342, 426], [654, 474], [966, 558]], q: [null, [777, 651]] },
+  boat_shed: { s: [[594, 402], [354, 318], [690, 426], [450, 342], [258, 342], [750, 558], [282, 258], [150, 378], [846, 534], [162, 294], [954, 546]], p: [[714, 630], [882, 606]], q: [null, [217, 217]] },
+  barley_field: { s: [[978, 606], [582, 666], [1398, 678], [282, 498], [786, 558], [606, 534], [978, 486], [1266, 726], [378, 534], [882, 510], [1050, 810]], q: [[1505, 665], [1505, 665]] },
+  rune_ford: { s: [[666, 426], [330, 306], [1062, 582], [1506, 666], [426, 342], [774, 450], [1398, 678], [966, 618], [570, 402], [894, 558], [258, 450]], p: [[798, 582], [1254, 726]], q: [null, null] },
+  dragon_raid: { s: [[990, 582], [282, 258], [894, 630], [354, 318], [450, 342], [1398, 678], [894, 546], [666, 498], [774, 510], [786, 654], [558, 474]], q: [[819, 581], null] },
+  orchard_wall: { s: [[882, 546], [1482, 654], [1074, 486], [498, 630], [606, 582], [1398, 714], [978, 510], [726, 558], [510, 546]], q: [null, [1057, 805]] },
+  mill_creek: { s: [[678, 414], [726, 630], [822, 558], [270, 246], [570, 414], [138, 282], [930, 570], [462, 378], [858, 630], [210, 342], [378, 306]], p: [[990, 498], [1038, 570]], q: [[273, 385], null] },
+  west_bank: { s: [[618, 570], [882, 462], [522, 594], [138, 354], [894, 642], [726, 558], [774, 462], [498, 510], [282, 294], [174, 426], [378, 330]], q: [[595, 497], [707, 413]] },
+  toll_bridge: { s: [[966, 534], [618, 654], [1398, 678], [498, 582], [870, 450], [1494, 654], [666, 474], [882, 642], [1254, 726], [582, 426], [774, 474]], p: [[1530, 726], [726, 630]], q: [null, null] },
+  castle_siege: { s: [[1398, 678], [606, 438], [234, 294], [870, 450], [1266, 726], [330, 354], [702, 474], [858, 606], [450, 378], [510, 510], [210, 462], [750, 594]], q: [[777, 441], null] },
+  lemon_grove: { s: [[726, 462], [1482, 654], [378, 462], [1062, 582], [606, 462], [966, 558], [1398, 714], [378, 318], [822, 510]], q: [null, [777, 651]] },
+  water_wheel: { s: [[606, 414], [174, 366], [714, 558], [378, 318], [138, 282], [474, 342], [822, 522], [270, 246], [798, 606], [918, 558]], p: [[990, 498], [1014, 582]], q: [null, [1155, 497]] },
+  vineyard_lane: { s: [[594, 498], [174, 366], [870, 606], [522, 438], [786, 522], [138, 294], [330, 354], [978, 606], [618, 414], [426, 390], [738, 426]], q: [[805, 651], [805, 651]] },
+  shop_bridge: { s: [[654, 570], [942, 510], [1398, 678], [558, 534], [1038, 486], [1494, 654], [522, 606], [798, 558], [870, 450], [702, 498], [1254, 726]], p: [[1530, 726], [546, 414]], q: [null, null] },
+  carnival_night: { s: [[606, 546], [870, 522], [522, 486], [1398, 678], [222, 378], [762, 510], [1494, 654], [354, 318], [1254, 726], [450, 342], [1470, 738], [1350, 750]], q: [[679, 497], null] },
+  port_office: { s: [[702, 498], [402, 342], [1398, 678], [954, 618], [570, 402], [306, 306], [786, 546], [1494, 654], [450, 414], [846, 618], [306, 390]], q: [null, [707, 581]] },
+  dry_dock: { s: [[726, 474], [618, 474], [306, 282], [666, 402], [522, 414], [498, 498], [822, 546], [390, 330], [222, 234], [930, 546], [714, 606]], p: [[294, 366], [1002, 486]], q: [null, [469, 357]] },
+  salt_yard: { s: [[1398, 678], [1542, 690], [1086, 570], [1470, 774], [810, 654], [1146, 498], [1362, 750], [966, 618], [702, 654], [1254, 726], [1050, 810]], q: [[1309, 805], [1029, 497]] },
+  canal_gate: { s: [[906, 546], [1398, 678], [450, 342], [822, 498], [1494, 654], [354, 318], [726, 474], [522, 606], [582, 414], [750, 558], [1254, 726]], p: [[618, 546], [258, 342]], q: [null, null] },
+  night_fleet: { s: [[918, 618], [594, 426], [306, 282], [822, 642], [1398, 678], [390, 330], [1494, 654], [798, 474], [1254, 726], [678, 474], [714, 642], [222, 330], [498, 402]], q: [[609, 511], null] },
+  brick_yard: { s: [[678, 510], [1398, 678], [1038, 594], [582, 534], [1494, 654], [978, 486], [570, 450], [774, 570], [870, 522]], q: [null, [1057, 805]] },
+  rail_pass: { s: [[666, 486], [246, 474], [894, 606], [546, 462], [138, 390], [882, 486], [594, 546], [234, 354], [786, 522]], p: [[426, 390], [798, 642]], q: [null, [623, 427]] },
+  pump_street: { s: [[1398, 678], [1542, 690], [846, 642], [1434, 750], [1014, 498], [534, 570], [1146, 498], [870, 510], [498, 498], [1326, 738], [630, 522]], q: [[1253, 777], [1253, 777]] },
+  train_yard: { s: [[906, 534], [606, 582], [1398, 678], [810, 510], [1494, 654], [318, 306], [498, 594], [726, 558], [222, 378], [1254, 726], [642, 510]], p: [[534, 522], [318, 426]], q: [null, null] },
+  last_train: { s: [[870, 450], [522, 570], [774, 618], [366, 378], [1398, 678], [618, 654], [882, 642], [1494, 654], [498, 390], [1254, 726], [1494, 738], [1362, 750], [1050, 810]], q: [[623, 385], null] },
+  bandstand_park: { s: [[618, 654], [1398, 678], [1014, 498], [1494, 654], [918, 522], [498, 582], [1146, 498], [750, 618], [606, 546]], q: [null, [847, 637]] },
+  boathouse: { s: [[642, 510], [714, 630], [714, 450], [522, 486], [810, 570], [810, 654], [606, 438], [906, 546], [990, 498], [906, 630]], p: [[450, 390], [1002, 582]], q: [null, [357, 385]] },
+  victory_garden: { s: [[726, 558], [894, 462], [618, 570], [138, 354], [894, 642], [522, 594], [282, 294], [786, 462], [498, 510], [174, 426], [378, 330]], q: [[707, 427], [707, 427]] },
+  streetcar_line: { s: [[534, 474], [318, 306], [918, 618], [1398, 678], [678, 498], [1494, 654], [234, 474], [822, 594], [402, 450], [1254, 726], [714, 606]], p: [[414, 330], [1470, 738]], q: [null, null] },
+  air_show: { s: [[1398, 678], [690, 558], [222, 366], [1506, 738], [954, 618], [1326, 738], [474, 438], [786, 534], [966, 486], [330, 390], [1230, 774], [414, 342], [606, 510]], q: [[889, 455], null] },
+  ring_road: { s: [[1062, 570], [618, 450], [1398, 678], [282, 330], [1494, 654], [966, 594], [258, 450], [726, 462], [378, 354]], q: [null, [763, 623]] },
+  stadium: { s: [[690, 450], [714, 630], [270, 342], [810, 570], [594, 426], [174, 366], [810, 654], [450, 354], [906, 546], [138, 294]], p: [[366, 306], [990, 498]], q: [null, [301, 259]] },
+  east_station: { s: [[1398, 678], [1326, 738], [750, 462], [1542, 714], [1050, 582], [582, 402], [498, 534], [942, 582], [858, 486], [1470, 774], [618, 474]], q: [[1253, 777], [1253, 777]] },
+  crossroads: { s: [[654, 642], [1038, 486], [1398, 678], [546, 534], [774, 618], [1494, 654], [462, 486], [882, 642], [294, 366], [582, 462], [942, 510]], p: [[234, 474], [1254, 726]], q: [null, null] },
+  blackout: { s: [[1398, 678], [702, 522], [222, 378], [1470, 774], [858, 522], [486, 462], [1038, 594], [1362, 750], [354, 318], [606, 498], [906, 630], [330, 498], [1266, 726]], q: [[777, 553], null] },
+  roof_garden: { s: [[918, 462], [1038, 486], [654, 654], [1146, 498], [510, 570], [954, 534], [414, 546], [606, 546], [750, 618]], q: [null, [847, 637]] },
+  sky_bridge: { s: [[786, 558], [498, 522], [882, 534], [594, 498], [162, 294], [330, 366], [894, 642], [474, 438], [306, 282], [678, 450]], p: [[198, 366], [582, 414]], q: [null, [469, 371]] },
+  river_park: { s: [[666, 414], [714, 606], [270, 246], [558, 414], [798, 558], [138, 282], [462, 378], [906, 570], [210, 342], [834, 630], [378, 306]], q: [[973, 525], [931, 497]] },
+  sea_wall: { s: [[642, 570], [978, 486], [858, 534], [558, 522], [330, 498], [882, 450], [678, 498], [282, 378], [762, 558], [786, 474], [486, 462]], p: [[378, 402], [594, 450]], q: [null, null] },
+  sky_city: { s: [[870, 450], [522, 570], [222, 282], [882, 642], [666, 474], [222, 450], [774, 474], [318, 318], [714, 642], [642, 390], [426, 330]], q: [[721, 413], null] },
+};
+// END SPOTS
+/** How many starting spots each map wants and how many a "sites" project adds (filled in as maps lay out). */
+export const SPOT_PLAN: Record<string, { want: number; extra: number }> = {};
 
 export interface BuiltMap extends MapDef { built: Route[]; projectSites: SiteDef[]; index: number }
 
@@ -702,6 +847,20 @@ function buildMap(era: EraId, spec: Spec, index: number): BuiltMap {
     if (lay) return lay;
     const want = spec.n || (spec.routes.length === 1 ? 9 : spec.routes.length === 2 ? 11 : 13);
     const hasSitesProject = !!spec.proj && (spec.proj[0] === 'sites' || spec.proj[2] === 'sites');
+    SPOT_PLAN[spec.id] = { want, extra: hasSitesProject ? 2 : 0 };
+    const baked = SPOTS[spec.id];
+    if (baked) {
+      // the optimised spots (tools/placement.ts --write); ids run left to right over both groups, as generated ones do
+      const tagged = [...baked.s.map((p) => ({ p, project: false })), ...(hasSitesProject ? baked.p || [] : []).map((p) => ({ p, project: true }))]
+        .sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1]);
+      const all = tagged.map((t, i) => ({ id: 's' + i, x: t.p[0], y: t.p[1], ...(t.project ? { group: 'project' as const } : {}) }));
+      const sites = all.filter((q) => !q.group), projectSites = all.filter((q) => q.group);
+      const projects = spec.proj ? [
+        makeProject(era, cam, 0, spec.proj[0], spec.proj[1], built, sites, projectSites, gate, baked.q && baked.q[0]),
+        makeProject(era, cam, 1, spec.proj[2], spec.proj[3], built, sites, projectSites, gate, baked.q && baked.q[1]),
+      ] as [ProjectDef, ProjectDef] : undefined;
+      return (lay = { sites, projectSites, projects });
+    }
     const all = genSites(era, built, cam, gate, spec.sites || {}, want + (hasSitesProject ? 2 : 0));
     // The two best-covered spots are held back for a "sites" project.
     let projectSites: SiteDef[] = [];
@@ -750,6 +909,7 @@ function buildMap(era: EraId, spec: Spec, index: number): BuiltMap {
     });
   }
   applyRule(def);
+  if (def.channels) CHANNEL_ROADS.add(built);
   return def;
 }
 

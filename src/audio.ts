@@ -2,8 +2,13 @@
 // Music: recorded tracks in assets/audio/music, streamed through media elements (small memory on phones), with
 // crossfades between screens and seamless self-crossfaded loops. If a track cannot play, the old synthesised
 // arrangement for that screen takes over (one three-note motif, A – B – D, re-arranged per era).
-// Sound effects: recorded samples in assets/audio/sfx for the busiest events (decoded once, lazily), with small
-// pitch and level variation and per-sound voice limits; everything else is synthesised with the Web Audio API.
+// In a match the music follows the play: a calm between-wave layer (plan_*), a 2 s blend into the battle track when
+// a wave starts and back after it is cleared, the boss track over bosses. Each looped track resumes where it last
+// stopped rather than from the top, the battle tracks sit a little lower, recorded music runs through a gentle
+// high-shelf cut and low-pass, and it dips a few dB under big moments (boss, gate hit, upgrades, wave cleared).
+// Sound effects: recorded samples in assets/audio/sfx for the busiest events (decoded once, lazily), with pitch and
+// level variation, per-sound gaps, a shared combat budget and a level drop for rapid repeats; rewards layer tuned
+// synth sparkles over the samples; everything tuned sits on D major pentatonic. The rest is synthesised.
 import type { EraId } from './types';
 
 export type SfxName =
@@ -15,8 +20,10 @@ export type SfxName =
   | 'chest_clasp' | 'chest_lid' | 'chest_wave' | 'chest_tile' | 'chest_common' | 'chest_rare' | 'chest_epic' | 'chest_legend' | 'equip'
   // interface and feedback
   | 'click' | 'whoosh' | 'ding' | 'poof' | 'boss_arrive' | 'zap'
+  // a rising tone for defeats in quick succession (pitch = step up the D major pentatonic scale)
+  | 'combo'
   // layers used inside other sounds
-  | 'knock' | 'motif';
+  | 'knock' | 'motif' | 'l_place' | 'l_upgrade' | 'l_final' | 'l_sell' | 'l_lid';
 export interface SfxOpts { pan?: number; pitch?: number; vol?: number; material?: 'wood' | 'clay' | 'stone' | 'iron' | 'steel' | 'tech' }
 
 type TrackId = EraId | 'menu' | 'chests';
@@ -46,10 +53,16 @@ class Engine {
     lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20;
     lim.attack.value = 0.001; lim.release.value = 0.09;
     this.out = ctx.createGain(); this.out.connect(lim); lim.connect(ctx.destination);
+    // synthesised sound (effects and fallback music): a gentle high-shelf cut keeps long sessions easy on the ears
     this.master = ctx.createGain(); this.master.gain.value = 0.9;
-    this.master.connect(comp); comp.connect(this.out);
+    const shelf = ctx.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 7500; shelf.gain.value = -2;
+    this.master.connect(shelf); shelf.connect(comp); comp.connect(this.out);
     this.duckS = ctx.createGain(); this.duckS.connect(this.out);
-    this.stream = ctx.createGain(); this.stream.connect(this.duckS);
+    // recorded music: rumble cut, a soft high-shelf cut and a touch of low-pass, so hours of it never feel sharp
+    const mHp = ctx.createBiquadFilter(); mHp.type = 'highpass'; mHp.frequency.value = 32; mHp.Q.value = 0.6;
+    const mShelf = ctx.createBiquadFilter(); mShelf.type = 'highshelf'; mShelf.frequency.value = 5200; mShelf.gain.value = -3.5;
+    const mLp = ctx.createBiquadFilter(); mLp.type = 'lowpass'; mLp.frequency.value = 11500; mLp.Q.value = 0.5;
+    this.stream = ctx.createGain(); this.stream.connect(mHp); mHp.connect(mShelf); mShelf.connect(mLp); mLp.connect(this.duckS);
     this.music = ctx.createGain(); this.music.connect(this.master);
     this.sfx = ctx.createGain(); this.sfx.connect(this.master);
     this.duckG = ctx.createGain(); this.duckG.connect(this.music);
@@ -90,6 +103,7 @@ function done(src: AudioScheduledSourceNode, out: AudioNode, end: number): Src {
 }
 /** Attack → decay to a sustain level → release at relAt. */
 function shape(p: AudioParam, t: number, a: number, peak: number, sus: number, decTc: number, relAt: number, relTc: number) {
+  p.value = 0; // silent before the note starts too (a gain left at its default 1 lets the first noise sample through as a click)
   p.setValueAtTime(0.0001, t);
   p.linearRampToValueAtTime(peak, t + a);
   p.setTargetAtTime(peak * sus, t + a, decTc);
@@ -113,7 +127,7 @@ const flute: NoteFn = (e, t, m, dur, vel, dest) => {
   o1.connect(env); const h = lvl(c, 0.12); o2.connect(h); h.connect(env); const tr = lvl(c, 0.14); o3.connect(tr); tr.connect(env);
   if (dur > 0.3) vibrato(c, [o1, o2, o3], t, stop, 4.8, 9, 0.18);
   const n = e.noiseSrc(t, stop), bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = Math.min(f * 2.2, 5000); bp.Q.value = 1.1;
-  const ng = c.createGain(); ng.gain.setValueAtTime(0.0001, t); ng.gain.linearRampToValueAtTime(0.5, t + 0.03);
+  const ng = c.createGain(); ng.gain.value = 0; ng.gain.setValueAtTime(0.0001, t); ng.gain.linearRampToValueAtTime(0.5, t + 0.03);
   ng.gain.setTargetAtTime(0.11, t + 0.03, 0.08); ng.gain.setTargetAtTime(0.0001, t + dur, 0.05);
   n.connect(bp); bp.connect(ng); ng.connect(out);
   return done(o1, out, stop);
@@ -137,7 +151,7 @@ const recorder: NoteFn = (e, t, m, dur, vel, dest) => {
   o1.connect(env); const h = lvl(c, 0.07); o2.connect(h); h.connect(env); const tr = lvl(c, 0.22); o3.connect(tr); tr.connect(env);
   if (dur > 0.35) vibrato(c, [o1, o3], t, stop, 5.2, 6, 0.2);
   const n = e.noiseSrc(t, t + 0.12), hp = c.createBiquadFilter(); hp.type = 'bandpass'; hp.frequency.value = Math.min(f * 3, 6000); hp.Q.value = 0.8;
-  const ng = c.createGain(); ng.gain.setValueAtTime(0.25, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+  const ng = c.createGain(); ng.gain.value = 0; ng.gain.setValueAtTime(0.25, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
   n.connect(hp); hp.connect(ng); ng.connect(out);
   return done(o1, out, stop);
 };
@@ -149,7 +163,7 @@ function pluckOf(bright: number, decay: number, gain: number, body: OscillatorTy
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1.2;
     lp.frequency.setValueAtTime(Math.min(f * bright, 9000), t);
     lp.frequency.exponentialRampToValueAtTime(Math.max(f * 1.4, 200), t + decay * 0.5);
-    const env = c.createGain(); env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(1, t + 0.004);
+    const env = c.createGain(); env.gain.value = 0; env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(1, t + 0.004);
     env.gain.exponentialRampToValueAtTime(0.0001, t + decay);
     const o1 = mk(c, body, f, t, stop), o2 = mk(c, 'sawtooth', f, t, stop, 5);
     const s = lvl(c, 0.3); o1.connect(lp); o2.connect(s); s.connect(lp); lp.connect(env); env.connect(out);
@@ -287,7 +301,7 @@ function drumOf(f0: number, f1: number, dur: number, noiseAmt: number, noiseCut:
     const out = lvl(c, vel * gain); out.connect(dest);
     const o = c.createOscillator(); o.type = 'sine';
     o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.6);
-    const env = c.createGain(); env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(1, t + 0.003);
+    const env = c.createGain(); env.gain.value = 0; env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(1, t + 0.003);
     env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(env); env.connect(out); o.start(t); o.stop(stop);
     if (noiseAmt > 0) {
@@ -303,7 +317,7 @@ function noiseHit(type: BiquadFilterType, freq: number, q: number, dur: number, 
     const c = e.ctx, stop = t + dur + 0.02;
     const out = lvl(c, vel * gain); out.connect(dest);
     const n = e.noiseSrc(t, stop), f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const env = c.createGain(); env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(1, t + attack);
+    const env = c.createGain(); env.gain.value = 0; env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(1, t + attack);
     env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     n.connect(f); f.connect(env); env.connect(out);
     return done(n, out, stop);
@@ -492,7 +506,7 @@ function o(v: V, type: OscillatorType, f0: number, f1: number, at: number, dur: 
   const os = c.createOscillator(); os.type = type;
   os.frequency.setValueAtTime(Math.max(20, f0), t);
   if (f1 !== f0) os.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + d);
-  const g = c.createGain();
+  const g = c.createGain(); g.gain.value = 0;
   g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(a, d * 0.5)); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
   if (lp > 0) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; os.connect(f); f.connect(g); } else os.connect(g);
   g.connect(v.out); os.start(t); os.stop(t + d + 0.02);
@@ -506,7 +520,7 @@ function n(v: V, at: number, dur: number, vol: number, type: BiquadFilterType, f
   const f = c.createBiquadFilter(); f.type = type; f.Q.value = q;
   f.frequency.setValueAtTime(Math.max(30, f0), t);
   if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + d);
-  const g = c.createGain();
+  const g = c.createGain(); g.gain.value = 0; // silent before it starts: a highpass would pass the first sample as a click
   g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(a, d * 0.5)); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
   src.connect(f); f.connect(g); g.connect(v.out);
   src.addEventListener('ended', () => g.disconnect());
@@ -527,41 +541,83 @@ function mat(v: V, m: Mat, at: number, s: number, pm: number) {
   }
 }
 
+/** Shortest gap between two of the same sound (seconds). Combat sounds are spaced wider than they once were: a busy
+ *  wave reads as a rhythm, not a buzz. At double speed combat gaps stretch by 1.4x. */
 const GAP: Partial<Record<SfxName, number>> = {
-  shot_sling: 0.06, shot_arrow: 0.06, shot_bolt: 0.07, shot_pot: 0.07, shot_gun: 0.05, shot_steam: 0.07, shot_net: 0.07, shot_laser: 0.07, shot_pulse: 0.1,
-  shot_cannon: 0.12, shot_rail: 0.12, shot_axe: 0.06, shot_fire: 0.06, shot_water: 0.08, shot_rocket: 0.1, shot_klaxon: 0.15, shot_sandbag: 0.12, drop: 0.12, hit_soft: 0.055, hit_hard: 0.065, hit_metal: 0.065, splash: 0.08, burn: 0.12, block: 0.07, stun: 0.08, pop: 0.05,
-  leak: 0.09, gate_hit: 0.1, chest_tile: 0.04, coin: 0.04, place: 0.05, tap: 0.03,
-  click: 0.03, whoosh: 0.08, ding: 0.3, poof: 0.06, zap: 0.06, shot_beam: 0.3, boss_arrive: 1,
+  shot_sling: 0.085, shot_arrow: 0.08, shot_bolt: 0.09, shot_pot: 0.09, shot_gun: 0.075, shot_steam: 0.1, shot_net: 0.09, shot_laser: 0.09, shot_pulse: 0.12,
+  shot_cannon: 0.14, shot_rail: 0.14, shot_axe: 0.08, shot_fire: 0.08, shot_water: 0.1, shot_rocket: 0.12, shot_klaxon: 0.2, shot_sandbag: 0.14, drop: 0.14,
+  hit_soft: 0.09, hit_hard: 0.09, hit_metal: 0.09, splash: 0.1, burn: 0.14, block: 0.09, stun: 0.1, pop: 0.05,
+  leak: 0.09, gate_hit: 0.12, chest_tile: 0.04, coin: 0.05, place: 0.05, tap: 0.03, combo: 0.07,
+  click: 0.035, whoosh: 0.08, ding: 0.3, poof: 0.08, zap: 0.09, shot_beam: 0.3, boss_arrive: 1, bell: 0.25,
 };
 const PRIORITY = new Set<SfxName>(['drop', 'shot_cannon', 'shot_rail', 'win', 'lose', 'final', 'unlock', 'wave_start', 'wave_clear', 'gate_hit', 'boss_arrive',
   'tap', 'click', 'pop', 'whoosh', 'back', 'invalid', 'ding', 'place', 'upgrade', 'sell', 'star', 'coin',
   'chest_clasp', 'chest_lid', 'chest_wave', 'chest_common', 'chest_rare', 'chest_epic', 'chest_legend', 'equip']);
 const MAX_VOICES = 10;
 const MOTIF = [69, 71, 74]; // A4 B4 D5
+/**
+ * Everything tuned in the interface sits on the D major pentatonic scale (D E F# A B), the key of the calm layers and
+ * the theme, so taps, chimes and rewards never clash with the music under them.
+ */
+const PENT = [0, 2, 4, 7, 9];
+/** The i-th note of D major pentatonic counted up from `base` (a D). */
+const pent = (i: number, base = 74) => base + 12 * Math.floor(i / 5) + PENT[((i % 5) + 5) % 5];
+/** Combat sounds share one budget, so a busy wave stays a texture instead of a wall of noise. */
+const COMBAT = new Set<SfxName>(['shot_sling', 'shot_arrow', 'shot_bolt', 'shot_pot', 'shot_cannon', 'shot_gun', 'shot_steam', 'shot_net', 'shot_laser',
+  'shot_rail', 'shot_pulse', 'drop', 'shot_axe', 'shot_fire', 'shot_water', 'shot_rocket', 'shot_klaxon', 'shot_sandbag', 'shot_beam',
+  'hit_soft', 'hit_hard', 'hit_metal', 'splash', 'burn', 'block', 'stun', 'poof', 'zap', 'bell']);
+const COMBAT_VOICES = 7;      // at once
+const COMBAT_PER_SEC = 14;    // started in any one second
 
 function render(v: V, name: SfxName, op: SfxOpts) {
   const pm = Math.pow(2, (op.pitch ?? 0) / 12) * rnd(0.97, 1.03);
+  // tuned interface sounds keep their pitch (a hair of drift only, so repeats are not identical)
+  const tu = rnd(0.997, 1.003), F = (midi: number) => mtof(midi) * tu;
   const m: Mat = op.material ?? 'wood';
   switch (name) {
-    case 'tap': case 'click': // soft wooden tick: a short bright knock over a small hollow body
-      o(v, 'triangle', 1500 * pm, 1020 * pm, 0, 0.028, 0.11, 0.001); o(v, 'sine', 430 * pm, 310 * pm, 0, 0.055, 0.1, 0.002);
-      n(v, 0, 0.012, 0.07, 'bandpass', 3300 * pm, 2700 * pm, 4, 0.001); break;
-    case 'pop': // card picked: a round rising pop
-      o(v, 'sine', 330 * pm, 780 * pm, 0, 0.06, 0.15, 0.002); o(v, 'sine', 940 * pm, 1350 * pm, 0.014, 0.045, 0.045, 0.002);
-      n(v, 0, 0.016, 0.05, 'bandpass', 1900 * pm, 1900 * pm, 2, 0.001); break;
-    case 'whoosh': // tab or page: an airy swish that opens upward
-      n(v, 0, 0.22, 0.075, 'bandpass', 520 * pm, 2700 * pm, 1.3, 0.09); n(v, 0.05, 0.15, 0.03, 'highpass', 3200, 6500, 0.7, 0.06);
-      o(v, 'sine', 250 * pm, 430 * pm, 0, 0.13, 0.03, 0.05); break;
-    case 'back': // the whoosh in reverse, closing down
-      n(v, 0, 0.18, 0.07, 'bandpass', 2500 * pm, 620 * pm, 1.3, 0.04); o(v, 'sine', 560 * pm, 360 * pm, 0, 0.09, 0.08, 0.004); break;
+    case 'tap': case 'click': // a soft tactile press: a rounded D5 body, a light A5 edge, and a tiny "release" A6 just after
+      o(v, 'sine', F(74), F(74) * 0.94, 0, 0.055, 0.085, 0.0015); o(v, 'triangle', F(81), F(81) * 0.97, 0, 0.022, 0.03, 0.001, 3800);
+      n(v, 0, 0.007, 0.03, 'bandpass', 4200, 3600, 3, 0.0008); o(v, 'sine', F(93), F(93), 0.042, 0.03, 0.014, 0.002); break;
+    case 'pop': // card picked: a round pop that rises D5 -> A5, with a soft sparkle on top
+      o(v, 'sine', F(74), F(81), 0, 0.065, 0.13, 0.002); o(v, 'sine', F(93), F(98), 0.016, 0.05, 0.03, 0.002);
+      n(v, 0, 0.012, 0.03, 'bandpass', 2400, 2400, 2, 0.001); break;
+    case 'whoosh': // tab or page: an airy swish that opens upward onto a faint A
+      n(v, 0, 0.2, 0.055, 'bandpass', 520 * pm, 2600 * pm, 1.3, 0.08); n(v, 0.05, 0.14, 0.018, 'highpass', 3200, 6000, 0.7, 0.06);
+      o(v, 'sine', F(69), F(74), 0, 0.14, 0.024, 0.05); o(v, 'sine', F(93), F(93), 0.1, 0.12, 0.008, 0.02); break;
+    case 'back': // the whoosh in reverse, closing down A5 -> D5
+      n(v, 0, 0.16, 0.05, 'bandpass', 2400 * pm, 620 * pm, 1.3, 0.04); o(v, 'sine', F(81), F(74), 0, 0.1, 0.07, 0.004); break;
+    case 'combo': { // defeats in quick succession: each one a step higher on the pentatonic scale, soft and round
+      const step = Math.max(0, Math.min(11, Math.round(op.pitch ?? 0))), x = pent(step, 81);
+      inst(v, musicbox, 0, x, 0.25, 0.24 + step * 0.015); o(v, 'sine', F(x), F(x), 0, 0.16, 0.026, 0.003);
+      if (step >= 5) o(v, 'sine', F(x + 12), F(x + 12), 0.03, 0.12, 0.012, 0.003);
+      break;
+    }
+    case 'l_place': // under the build sample: the era's material knock, a low settle and a small tuned sparkle
+      mat(v, m, 0, 0.5, pm); o(v, 'sine', 110, 55, 0, 0.16, 0.16, 0.003);
+      inst(v, musicbox, 0.11, 81, 0.25, 0.22); inst(v, musicbox, 0.16, 86, 0.3, 0.18); break;
+    case 'l_upgrade': // under the upgrade sample: a quick rising D-F#-A arpeggio with a shimmer
+      mat(v, m, 0, 0.45, pm * 1.15);
+      [86, 90, 93].forEach((x, i) => inst(v, musicbox, 0.05 + i * 0.06, x, 0.3, 0.42 - i * 0.06));
+      n(v, 0.08, 0.28, 0.018, 'highpass', 5500, 8500, 0.7, 0.08); break;
+    case 'l_final': // the last upgrade: motif, a pentatonic run upward and a warm D chord bloom with a low thump
+      mat(v, m, 0, 0.8, pm); o(v, 'sine', 98, 49, 0, 0.35, 0.2, 0.004);
+      MOTIF.forEach((x, i) => inst(v, musicbox, 0.06 + i * 0.09, x + 12, 0.4, 0.75));
+      [0, 1, 2, 3, 4, 5].forEach((i) => inst(v, musicbox, 0.36 + i * 0.045, pent(i, 86), 0.3, 0.3 - i * 0.03));
+      [62, 69, 74].forEach((x) => inst(v, glass, 0.32, x, 0.7, 0.38));
+      n(v, 0.3, 0.6, 0.025, 'highpass', 5000, 9000, 0.7, 0.2); break;
+    case 'l_sell': // over the sell sample: a falling A-F#-D coin cascade
+      [93, 90, 86].forEach((x, i) => { o(v, 'sine', F(x), F(x), i * 0.06, 0.16, 0.055 - i * 0.008, 0.002); o(v, 'sine', F(x) * 2.41, F(x) * 2.41, i * 0.06, 0.05, 0.01, 0.001); });
+      break;
+    case 'l_lid': // over the chest sample: a faint lift as the lid opens
+      inst(v, musicbox, 0.28, 81, 0.3, 0.3); inst(v, musicbox, 0.36, 86, 0.4, 0.28); n(v, 0.25, 0.45, 0.014, 'highpass', 6000, 9000, 0.7, 0.15); break;
     case 'ding': { // notification: a small two-note glass bell
       const f = 1318.5 * pm;
       o(v, 'sine', f, f, 0, 0.45, 0.075, 0.002); o(v, 'sine', f * 2.01, f * 2.01, 0, 0.18, 0.022, 0.002);
       o(v, 'sine', f * 1.498, f * 1.498, 0.09, 0.6, 0.075, 0.002); o(v, 'sine', f * 2.996, f * 2.996, 0.09, 0.2, 0.018, 0.002); break;
     }
-    case 'invalid': // not available: a soft low double buzz, never harsh
-      o(v, 'square', 150, 146, 0, 0.075, 0.06, 0.004, 720); o(v, 'square', 150, 145, 0.11, 0.09, 0.06, 0.004, 720);
-      o(v, 'sine', 76, 72, 0, 0.2, 0.13, 0.004); break;
+    case 'invalid': // not available: a soft low double bump on D, never harsh
+      o(v, 'square', F(50), F(50) * 0.98, 0, 0.07, 0.04, 0.004, 600); o(v, 'square', F(50), F(50) * 0.98, 0.11, 0.085, 0.04, 0.004, 600);
+      o(v, 'sine', F(38), F(38) * 0.96, 0, 0.2, 0.12, 0.004); break;
     case 'poof': // enemy defeated (fallback when the sample is missing): a little puff
       n(v, 0, 0.15, 0.09, 'bandpass', 950 * pm, 320 * pm, 0.8, 0.008); o(v, 'sine', 520 * pm, 240 * pm, 0, 0.08, 0.06, 0.002); break;
     case 'zap': o(v, 'sine', 1900 * pm, 420 * pm, 0, 0.1, 0.07, 0.002); n(v, 0, 0.06, 0.06, 'bandpass', 3200 * pm, 1600 * pm, 2, 0.002); break;
@@ -574,11 +630,14 @@ function render(v: V, name: SfxName, op: SfxOpts) {
     case 'place': mat(v, m, 0, 1, pm); mat(v, m, 0.085, 0.55, pm * 1.12); o(v, 'sine', 95, 55, 0, 0.16, 0.22); n(v, 0.02, 0.18, 0.05, 'lowpass', 900, 300, 0.6, 0.02); break;
     case 'upgrade': mat(v, m, 0, 0.6, pm * 1.2); inst(v, blip, 0.03, 81, 0.2, 0.9); inst(v, blip, 0.12, 86, 0.2, 1); n(v, 0.05, 0.2, 0.03, 'highpass', 5000, 8000, 0.7, 0.06); break;
     case 'final': mat(v, m, 0, 0.9, pm); MOTIF.forEach((x, i) => inst(v, musicbox, 0.06 + i * 0.09, x + 12, 0.4, 0.8)); inst(v, glass, 0.3, 86, 0.5, 0.5); n(v, 0.1, 0.4, 0.035, 'highpass', 4000, 9000, 0.7, 0.15); break;
-    case 'sell': o(v, 'sine', 1568, 1560, 0, 0.12, 0.1); o(v, 'sine', 1175, 1170, 0.07, 0.14, 0.1); o(v, 'sine', 880, 876, 0.14, 0.18, 0.09); n(v, 0, 0.2, 0.04, 'bandpass', 1800, 600, 1, 0.03); break;
+    case 'sell': o(v, 'sine', F(93), F(93), 0, 0.12, 0.09); o(v, 'sine', F(86), F(86), 0.07, 0.14, 0.09); o(v, 'sine', F(81), F(81), 0.14, 0.18, 0.08); n(v, 0, 0.2, 0.035, 'bandpass', 1800, 600, 1, 0.03); break;
     case 'undo': n(v, 0, 0.18, 0.09, 'bandpass', 2200, 500, 1.2, 0.02); o(v, 'sine', 620, 310, 0, 0.16, 0.1, 0.01); break;
     case 'link': o(v, 'sine', 587 * pm, 587 * pm, 0, 0.11, 0.13, 0.006); o(v, 'sine', 880 * pm, 880 * pm, 0.09, 0.16, 0.13, 0.006); o(v, 'sine', 884 * pm, 884 * pm, 0.09, 0.16, 0.05, 0.006); break;
     case 'wave_start': inst(v, brassPad, 0, 62, 0.16, 1.2); inst(v, brassPad, 0.17, 69, 0.34, 1.3); o(v, 'sine', 100, 55, 0, 0.3, 0.3); break;
-    case 'wave_clear': inst(v, musicbox, 0, 81, 0.3, 0.8); inst(v, musicbox, 0.11, 86, 0.5, 0.9); inst(v, glass, 0.11, 74, 0.4, 0.4); break;
+    case 'wave_clear': // wave cleared: a bright, unhurried D-F#-A-D arpeggio over a glass bed and a warm low D
+      [86, 90, 93, 98].forEach((x, i) => inst(v, musicbox, i * 0.075, x, 0.45, 0.62 - i * 0.07));
+      inst(v, glass, 0.02, 74, 0.6, 0.35); inst(v, glass, 0.1, 81, 0.6, 0.28); inst(v, pad, 0.05, 50, 0.6, 0.5);
+      n(v, 0.18, 0.5, 0.016, 'highpass', 6000, 9500, 0.7, 0.15); break;
     case 'leak': o(v, 'sine', 240, 110, 0, 0.24, 0.28, 0.006); o(v, 'triangle', 180, 90, 0.02, 0.2, 0.1, 0.006, 700); break;
     case 'gate_hit': o(v, 'sine', 95, 48, 0, 0.3, 0.42); n(v, 0, 0.16, 0.2, 'lowpass', 420, 180, 0.7); mat(v, 'wood', 0.03, 0.5, 0.8); break;
     case 'win':
@@ -588,8 +647,8 @@ function render(v: V, name: SfxName, op: SfxOpts) {
       o(v, 'sine', 100, 60, 0.55, 0.3, 0.22); break;
     case 'lose': [74, 70, 69].forEach((x, i) => inst(v, glass, i * 0.3, x - 12, 0.5, 0.8)); [57, 60, 64].forEach(x => inst(v, pad, 0.6, x, 0.7, 0.6)); o(v, 'sine', 80, 45, 0.6, 0.4, 0.2); break;
     case 'star': { // star earned: a rising chime per star, with a sparkle and a soft low thump
-      const st = [81, 85, 88][Math.max(0, Math.min(2, Math.round(op.pitch ?? 0)))];
-      inst(v, musicbox, 0, st, 0.4, 1); inst(v, glass, 0, st - 12, 0.4, 0.4); inst(v, musicbox, 0.07, st + 7, 0.3, 0.35); inst(v, musicbox, 0.13, st + 12, 0.3, 0.25);
+      const si = Math.max(0, Math.min(2, Math.round(op.pitch ?? 0))), st = [78, 81, 86][si];
+      inst(v, musicbox, 0, st, 0.4, 1); inst(v, glass, 0, st - 12, 0.4, 0.4); inst(v, musicbox, 0.07, [83, 86, 93][si], 0.3, 0.35); inst(v, musicbox, 0.13, st + 12, 0.3, 0.25);
       n(v, 0, 0.3, 0.03, 'highpass', 6000, 9500, 0.7, 0.04); o(v, 'sine', 140, 70, 0, 0.16, 0.12, 0.003); break;
     }
     case 'unlock': [74, 78, 81, 86].forEach((x, i) => inst(v, musicbox, i * 0.07, x, 0.4, 0.85)); inst(v, glass, 0.26, 74, 0.6, 0.5); break;
@@ -649,13 +708,18 @@ function render(v: V, name: SfxName, op: SfxOpts) {
 
 let E: Engine | null = null;
 let live: AudioContext | null = null;
-let musicVol = 0.55, sfxVol = 0.8, muted = false, speed = 1, musicOn = true, sfxOn = true;
+let musicVol = 0.5, sfxVol = 0.8, muted = false, speed = 1, musicOn = true, sfxOn = true;
 let wanted: TrackId | null = null;
 let cur: TrackState | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 let held = false; // suspended by the page (hidden)
 const lastPlay: Partial<Record<SfxName, number>> = {};
 let voiceEnds: number[] = [];
+let combatEnds: number[] = [], combatStarts: number[] = [];
+/** recent repeats of each sound (decaying count), for the repetition level drop */
+const rep: Partial<Record<SfxName, { n: number; t: number }>> = {};
+/** what the effects budget did (shown by audioDebug) */
+const stats = { played: 0, gap: 0, voices: 0, combat: 0, sample: 0 };
 const LOOKAHEAD = 0.35;
 /** Recorded music sits a little under the effects; the synthesised fallback has its own level. */
 const STREAM_K = 0.72;
@@ -716,16 +780,32 @@ function note(msg: string) {
 // ── recorded music ────────────────────────────────────────────────────────────
 /** The screens the game reports. Intro, home, menus, chests and the builder share the theme. */
 export type ScreenId = 'intro' | 'home' | 'menus' | 'chests' | 'builder' | 'battle';
-export type Cue = 'theme' | 'battle_early' | 'battle_mid' | 'battle_late' | 'boss' | 'victory' | 'defeat';
+export type Cue = 'theme' | 'battle_early' | 'battle_mid' | 'battle_late' | 'plan_early' | 'plan_mid' | 'plan_late' | 'boss' | 'victory' | 'defeat';
 const EARLY: EraId[] = ['stone', 'bronze', 'ancient', 'norse'];
 const LATE: EraId[] = ['jazz', 'modern', 'future'];
-const battleCue = (e: EraId): Cue => (EARLY.includes(e) ? 'battle_early' : LATE.includes(e) ? 'battle_late' : 'battle_mid');
+const group = (e: EraId): 'early' | 'mid' | 'late' => (EARLY.includes(e) ? 'early' : LATE.includes(e) ? 'late' : 'mid');
+const battleCue = (e: EraId): Cue => ('battle_' + group(e)) as Cue;
+/** The calm between-wave layer of an era group (D major, 84 BPM, gentle). */
+const planCue = (e: EraId): Cue => ('plan_' + group(e)) as Cue;
+/**
+ * Per-track level, from measured loudness (ffmpeg ebur128, tools/audio/measure.sh): the battle loops sit about
+ * 1.5 dB under the calm layers' perceived level so a long wave never wears, the theme (mastered hotter) comes down
+ * to match, and the boss track keeps a little more weight.
+ *   measured LUFS: theme -14.8, battle -16.0/-14.9/-15.8, boss -15.8, plan -17.5/-17.3/-17.6, victory -15.4, defeat -15.7
+ */
+const CUE_GAIN: Record<Cue, number> = {
+  theme: 0.8, battle_early: 0.78, battle_mid: 0.7, battle_late: 0.77, boss: 0.86,
+  plan_early: 0.95, plan_mid: 0.93, plan_late: 0.95, victory: 0.9, defeat: 0.95,
+};
 const ROOT = 'assets/audio/';
-const XFADE = 1.2;   // between tracks
+const XFADE = 1.2;   // between screens
+const XFADE_IN = 2;  // calm <-> battle <-> boss inside a match: slow enough to feel like one piece of music
+/** Where each looped track was when it last faded out: it picks up from there instead of restarting every wave. */
+const resumePos = new Map<Cue, number>();
 const LOOP_X = 2.5;  // a loop's end crossfades into its own start this long before the file ends
 const POOL = 6;
 
-interface Deck { el: HTMLAudioElement; g: GainNode; cue: Cue | null; busy: boolean; used: number; tok: number }
+interface Deck { el: HTMLAudioElement; g: GainNode; cue: Cue | null; busy: boolean; used: number; tok: number; fading?: boolean }
 interface Loop { cue: Cue; a: Deck; b: Deck | null; crossing: boolean }
 let decks: Deck[] = [];
 let allowStream = true;   // off under automation unless asked for
@@ -745,6 +825,8 @@ let sting: Deck | null = null;
 let afterSting = false;
 let scr: ScreenId = 'intro', scrEra: EraId = 'stone';
 let boss = false, bossOffAt = 0;
+/** Between waves (the calm layer plays); calmAt delays the return so the wave-cleared chime rings out first. */
+let calm = false, calmAt = 0;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let pagePaused: Deck[] = [];
 let tokens = 0;
@@ -801,19 +883,49 @@ function alloc(cue: Cue): Deck | null {
   }
   return d;
 }
+/**
+ * Load a cue into an idle deck ahead of time (the first wave's battle track and the victory sting while planning), so
+ * neither starts late on a slow connection. alloc() reuses the deck holding the cue without fetching again.
+ */
+function warm(cue: Cue) {
+  const ds = pool();
+  if (!ds.length || ds.some((d) => d.cue === cue)) return;
+  const free = ds.filter((d) => !d.busy && !d.fading && (!loop || d.cue !== loop.cue));
+  // keep two decks untouched for the loop's own crossfade and a fade-out
+  if (free.length < 3) return;
+  const d = free.sort((a, b) => a.used - b.used)[0];
+  d.cue = cue; d.used = performance.now();
+  d.el.onerror = () => { if (d.cue === cue && !d.busy) { d.cue = null; d.el.onerror = null; } };
+  try { d.el.loop = cue !== 'victory' && cue !== 'defeat'; d.el.preload = 'auto'; d.el.src = ROOT + 'music/' + cue + '.mp3'; d.el.load(); } catch { d.cue = null; return; }
+  note('preload ' + cue);
+}
+/** In a match, fetch what comes next while the current track plays: the battle track while planning, and the victory sting. */
+function warmNext() {
+  if (scr !== 'battle' || afterSting || sting || !loop || loop.crossing || streamBroken) return;
+  if (loop.a.el.readyState < 3) return; // the playing track first
+  const next = calm ? battleCue(scrEra) : null;
+  if (next && !isFailed(next)) warm(next);
+  else if (!isFailed('victory')) warm('victory');
+}
 function release(d: Deck, tok?: number) {
   if (tok !== undefined && d.tok !== tok) return;
-  d.busy = false; d.tok = ++tokens;
+  // remember where a looped track was, so it resumes there next time instead of from the top
+  try { if (d.cue && d.el.loop && !d.el.paused && d.el.currentTime > 1) resumePos.set(d.cue, d.el.currentTime); } catch { /* ignore */ }
+  d.busy = false; d.fading = false; d.tok = ++tokens;
   try { d.el.pause(); } catch { /* ignore */ }
   try { if (live) { d.g.gain.cancelScheduledValues(live.currentTime); d.g.gain.setValueAtTime(0, live.currentTime); } } catch { /* ignore */ }
   pagePaused = pagePaused.filter((x) => x !== d);
 }
-function start(d: Deck, fade: number) {
+function start(d: Deck, fade: number, from = 0) {
   if (!live) return;
   const tok = d.tok;
-  try { d.el.currentTime = 0; } catch { /* not loaded yet: starts at 0 anyway */ }
+  // a resume point too close to the end would trip the loop crossfade at once: start from the top instead
+  const dur = d.el.duration;
+  if (from > 0 && isFinite(dur) && from > dur - LOOP_X - 6) from = 0;
+  try { d.el.currentTime = from; } catch { /* not loaded yet: starts at 0 anyway */ }
   try { d.g.gain.cancelScheduledValues(live.currentTime); d.g.gain.setValueAtTime(0, live.currentTime); } catch { /* ignore */ }
-  const go = () => { if (d.tok !== tok) return; ramp(d, 1, fade); note('play ' + d.cue + ' (fade ' + fade.toFixed(1) + 's)'); };
+  const lvlTo = d.cue ? CUE_GAIN[d.cue] : 1;
+  const go = () => { if (d.tok !== tok) return; ramp(d, lvlTo, fade); note('play ' + d.cue + (from > 0 ? ' from ' + from.toFixed(1) + 's' : '') + ' (fade ' + fade.toFixed(1) + 's)'); };
   try {
     const p = held ? null : d.el.play();
     if (held) { pagePaused.push(d); return; }
@@ -846,15 +958,19 @@ function fail(d: Deck) {
 function fadeLoop(l: Loop, secs: number) {
   for (const d of [l.a, l.b]) {
     if (!d) continue;
+    // where it will be once faded out: a quick return resumes from there
+    try { if (d.cue && d.el.loop && !d.el.paused && d.el.currentTime > 1) resumePos.set(d.cue, d.el.currentTime + secs); } catch { /* ignore */ }
+    d.fading = true;
     const tok = d.tok;
     ramp(d, 0, secs);
     setTimeout(() => release(d, tok), secs * 1000 + 150);
   }
 }
 function desired(): Cue | null {
+  if (!calm && calmAt && performance.now() >= calmAt) { calm = true; calmAt = 0; }
   if (!allowStream || muted || !musicOn || musicVol <= 0.001) return null;
   if (afterSting) return 'theme';
-  if (scr === 'battle') return boss ? 'boss' : battleCue(scrEra);
+  if (scr === 'battle') return boss ? 'boss' : calm ? planCue(scrEra) : battleCue(scrEra);
   return 'theme';
 }
 /** Bring the music in line with the screen, the boss state and the settings. */
@@ -864,18 +980,30 @@ function sync() {
     const want = desired();
     // a missing file or no media support: the synthesised arrangement for this screen plays instead
     const synth = !!want && (streamBroken || isFailed(want));
-    const synthId: TrackId | null = synth ? (scr === 'battle' && !afterSting ? scrEra : 'menu') : null;
+    // the calm layer falls back to the gentle menu arrangement, battle and boss to the era's own
+    const synthId: TrackId | null = synth ? (scr === 'battle' && !afterSting && !calm ? scrEra : 'menu') : null;
     synthPlay(muted || !musicOn ? null : synthId);
     if (!ticker && want) ticker = setInterval(musicTick, 200);
     if (sting) { if (loop) { fadeLoop(loop, 0.5); loop = null; } return; } // the sting has the floor; the loop returns after it
     const streamWant = synth ? null : want;
     if (loop && loop.cue === streamWant) return;
     const had = !!loop;
-    if (loop) { note('crossfade ' + loop.cue + ' -> ' + (streamWant || 'silence')); fadeLoop(loop, XFADE); loop = null; }
+    // inside a match (calm, battle, boss) the change is a slow 2 s blend; screens change a little quicker
+    const inMatch = !!loop && scr === 'battle' && !afterSting && loop.cue !== 'theme';
+    const fade = inMatch ? XFADE_IN : XFADE;
+    if (loop) { note('crossfade ' + loop.cue + ' -> ' + (streamWant || 'silence') + ' (' + fade + 's)'); fadeLoop(loop, fade); loop = null; }
     if (!streamWant) return;
+    // the track asked for is still fading out (a wave called straight after a clear): turn it back up where it is
+    const back = decks.find((x) => x.busy && x.fading && x.cue === streamWant && !x.el.paused);
+    if (back) {
+      back.fading = false; back.tok = ++tokens; ramp(back, CUE_GAIN[streamWant], fade);
+      loop = { cue: streamWant, a: back, b: null, crossing: false };
+      note('back to ' + streamWant + ' at ' + back.el.currentTime.toFixed(1) + 's (fade ' + fade + 's)');
+      return;
+    }
     const d = alloc(streamWant); if (!d) return;
     loop = { cue: streamWant, a: d, b: null, crossing: false };
-    start(d, had ? XFADE : 0.8);
+    start(d, had ? fade : 0.8, resumePos.get(streamWant) || 0);
     if (!ticker) ticker = setInterval(musicTick, 200);
   } catch { /* never throw into game code */ }
 }
@@ -883,8 +1011,10 @@ function musicTick() {
   if (!live || held) return;
   try {
     if (boss && bossOffAt && performance.now() >= bossOffAt) { boss = false; bossOffAt = 0; note('boss off'); sync(); }
+    if (!calm && calmAt && performance.now() >= calmAt) { calm = true; calmAt = 0; note('calm on (between waves)'); sync(); }
     // a failed cue that is due for another try: leave the synth arrangement and fetch the file again
     if (!loop && !sting) { const w = desired(); if (w && failed.has(w) && !isFailed(w)) { note('retry ' + w); sync(); } }
+    warmNext();
     const l = loop;
     if (!l || l.crossing) return;
     const el = l.a.el, dur = el.duration;
@@ -894,7 +1024,7 @@ function musicTick() {
     if (left <= LOOP_X && l.b) {
       l.crossing = true;
       const old = l.a, nu = l.b, tok = old.tok;
-      start(nu, LOOP_X); ramp(old, 0, LOOP_X);
+      start(nu, LOOP_X, 0); ramp(old, 0, LOOP_X);
       note('loop ' + l.cue + ' (crossfade into its start)');
       setTimeout(() => { release(old, tok); if (loop === l) { l.a = nu; l.b = null; l.crossing = false; } }, LOOP_X * 1000 + 200);
     }
@@ -914,21 +1044,54 @@ function playSting(c: 'victory' | 'defeat'): boolean {
   return true;
 }
 
+// ── ducking ───────────────────────────────────────────────────────────────────
+/** The music dips under big moments (boss, gate hit, upgrades, wave cleared) and swells back on a smooth curve. */
+let duckLevel = 1, duckUntil = 0;
+function duckMusic(level: number, hold: number) {
+  if (!E) return;
+  try {
+    const t = E.ctx.currentTime, end = t + Math.max(0.1, hold);
+    // a deeper or longer dip already under way wins; a new one only deepens or extends it
+    if (t < duckUntil && level >= duckLevel && end <= duckUntil) return;
+    const lv = t < duckUntil ? Math.min(level, duckLevel) : level;
+    duckLevel = lv; duckUntil = Math.max(end, t < duckUntil ? duckUntil : 0);
+    for (const g of [E.duckG.gain, E.duckS.gain]) {
+      g.cancelScheduledValues(t); g.setValueAtTime(Math.max(0.0001, g.value), t);
+      g.setTargetAtTime(lv, t, 0.035);                 // ~0.1 s down
+      g.setTargetAtTime(1, duckUntil, 0.22);           // ~0.7 s back up
+    }
+    note('duck ' + (20 * Math.log10(lv)).toFixed(1) + ' dB for ' + (duckUntil - t).toFixed(1) + 's');
+  } catch { /* ignore */ }
+}
+/** sound → [music level while it sounds, seconds held] */
+const DUCK: Partial<Record<SfxName, [number, number]>> = {
+  boss_arrive: [0.45, 2.4], gate_hit: [0.7, 0.6], final: [0.6, 1.5], upgrade: [0.78, 0.7], place: [0.85, 0.45],
+  wave_clear: [0.7, 1.1], wave_start: [0.75, 0.9], unlock: [0.6, 1.3], star: [0.72, 0.6], horn: [0.7, 1],
+  chest_rare: [0.55, 1.2], chest_epic: [0.45, 1.8], chest_legend: [0.35, 2.6], equip: [0.75, 0.7],
+};
+
 // ── recorded sound effects ────────────────────────────────────────────────────
 type Smp = 'arrow' | 'boss' | 'build' | 'cannon' | 'chest' | 'gate' | 'hit' | 'poof' | 'reveal' | 'sell' | 'upgrade' | 'wave' | 'zap';
 const SMPS: Smp[] = ['build', 'upgrade', 'sell', 'wave', 'gate', 'poof', 'hit', 'arrow', 'cannon', 'zap', 'boss', 'chest', 'reveal'];
-/** event → [sample, level, playback rate, most voices of this sample at once] */
-const SAMPLE: Partial<Record<SfxName, [Smp, number, number, number]>> = {
-  place: ['build', 0.8, 1, 2], upgrade: ['upgrade', 0.72, 1, 2], final: ['upgrade', 0.8, 0.92, 2], sell: ['sell', 0.72, 1, 2],
-  wave_start: ['wave', 0.78, 1, 1], gate_hit: ['gate', 0.82, 1, 2], poof: ['poof', 0.34, 1, 3], boss_arrive: ['boss', 0.9, 1, 1],
-  chest_lid: ['chest', 0.8, 1, 1], chest_rare: ['reveal', 0.55, 1, 1], chest_epic: ['reveal', 0.7, 0.96, 1], chest_legend: ['reveal', 0.85, 0.9, 1],
-  shot_arrow: ['arrow', 0.34, 1, 4], shot_sling: ['arrow', 0.28, 1.18, 4], shot_bolt: ['arrow', 0.36, 0.86, 4], shot_axe: ['arrow', 0.34, 0.78, 4], shot_fire: ['arrow', 0.32, 0.94, 4],
-  shot_cannon: ['cannon', 0.46, 1, 3], drop: ['cannon', 0.4, 0.78, 3], shot_rocket: ['cannon', 0.38, 1.14, 3],
-  shot_laser: ['zap', 0.3, 1, 4], shot_pulse: ['zap', 0.34, 0.78, 4], shot_rail: ['zap', 0.42, 0.68, 4], zap: ['zap', 0.24, 1.25, 4],
-  hit_soft: ['hit', 0.2, 1, 3], hit_hard: ['hit', 0.3, 0.84, 3],
+/**
+ * event → [sample, level, playback rate, most voices of this sample at once, low-pass Hz (0 = none)].
+ * Levels follow measured loudness (tools/audio/measure.sh): the busiest sounds (hits, defeats, shots) sit well
+ * under the rewards. The zap sample is very bright (most of its energy above 5 kHz), so it plays through a low-pass.
+ */
+const SAMPLE: Partial<Record<SfxName, [Smp, number, number, number, number]>> = {
+  place: ['build', 0.85, 1, 2, 0], upgrade: ['upgrade', 0.62, 1, 2, 0], final: ['upgrade', 0.7, 0.92, 2, 0], sell: ['sell', 0.66, 1, 2, 0],
+  wave_start: ['wave', 0.62, 1, 1, 6500], gate_hit: ['gate', 0.7, 1, 2, 0], poof: ['poof', 0.24, 1, 3, 5200], boss_arrive: ['boss', 0.72, 1, 1, 7000],
+  chest_lid: ['chest', 0.85, 1, 1, 0], chest_rare: ['reveal', 0.55, 1, 1, 0], chest_epic: ['reveal', 0.66, 0.96, 1, 0], chest_legend: ['reveal', 0.78, 0.9, 1, 0],
+  shot_arrow: ['arrow', 0.34, 1, 3, 0], shot_sling: ['arrow', 0.27, 1.18, 3, 0], shot_bolt: ['arrow', 0.34, 0.86, 3, 0], shot_axe: ['arrow', 0.32, 0.78, 3, 0], shot_fire: ['arrow', 0.3, 0.94, 3, 0],
+  shot_cannon: ['cannon', 0.36, 1, 2, 4200], drop: ['cannon', 0.32, 0.78, 2, 3600], shot_rocket: ['cannon', 0.3, 1.14, 2, 4800],
+  shot_laser: ['zap', 0.22, 1, 3, 3400], shot_pulse: ['zap', 0.26, 0.78, 3, 3000], shot_rail: ['zap', 0.32, 0.68, 3, 3200], zap: ['zap', 0.17, 1.25, 3, 3600],
+  hit_soft: ['hit', 0.16, 1, 3, 0], hit_hard: ['hit', 0.26, 0.84, 3, 0],
 };
-/** Synthesised layers kept on top of a sample (era material knocks, the motif, the chest fanfares). */
-const LAYER: Partial<Record<SfxName, SfxName>> = { place: 'knock', final: 'motif', chest_rare: 'chest_rare', chest_epic: 'chest_epic', chest_legend: 'chest_legend' };
+/** Synthesised layers kept on top of a sample: material knocks, tuned sparkles, the motif, the chest fanfares. */
+const LAYER: Partial<Record<SfxName, SfxName>> = {
+  place: 'l_place', upgrade: 'l_upgrade', final: 'l_final', sell: 'l_sell', chest_lid: 'l_lid',
+  chest_rare: 'chest_rare', chest_epic: 'chest_epic', chest_legend: 'chest_legend',
+};
 const MAT_RATE: Record<Mat, number> = { wood: 1, clay: 1.07, stone: 0.9, iron: 1.12, steel: 1.18, tech: 1.26 };
 const bank: Partial<Record<Smp, AudioBuffer>> = {};
 const smpVoices: Partial<Record<Smp, number>> = {};
@@ -951,10 +1114,17 @@ function playSample(name: SfxName, op: SfxOpts, dest: AudioNode, at: number): nu
   const k = sp[0];
   if ((smpVoices[k] || 0) >= sp[3]) return 0; // enough of this one already sounding
   const src = live.createBufferSource(); src.buffer = buf;
-  const rate = sp[2] * (op.material && (name === 'hit_soft' || name === 'hit_hard') ? MAT_RATE[op.material] : 1) * rnd(0.94, 1.06);
+  // combat sounds vary more in pitch and level, so a hundred arrows never sound like one sample on repeat
+  const wide = COMBAT.has(name);
+  const rate = sp[2] * (op.material && (name === 'hit_soft' || name === 'hit_hard') ? MAT_RATE[op.material] : 1) * (wide ? rnd(0.9, 1.1) : rnd(0.96, 1.04));
   src.playbackRate.value = rate;
-  const g = live.createGain(); g.gain.value = sp[1] * rnd(0.86, 1);
-  src.connect(g); g.connect(dest);
+  const g = live.createGain(); g.gain.value = sp[1] * (wide ? rnd(0.75, 1) : rnd(0.9, 1));
+  if (sp[4] > 0) {
+    const lp = live.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = sp[4]; lp.Q.value = 0.5;
+    src.connect(lp); lp.connect(g);
+    src.addEventListener('ended', () => { try { lp.disconnect(); } catch { /* gone */ } });
+  } else src.connect(g);
+  g.connect(dest);
   smpVoices[k] = (smpVoices[k] || 0) + 1;
   src.addEventListener('ended', () => { smpVoices[k] = Math.max(0, (smpVoices[k] || 1) - 1); try { g.disconnect(); } catch { /* gone */ } });
   src.start(at);
@@ -1023,6 +1193,20 @@ export const audio = {
     if (on) { bossOffAt = 0; if (!boss) { boss = true; note('boss on'); sync(); } }
     else if (boss && !bossOffAt) bossOffAt = performance.now() + 5000;
   },
+  /**
+   * Between waves (true) or a wave under way (false). The calm layer comes back 1.4 s after a wave is cleared (the
+   * chime rings first; a wave called straight away never dips); a wave start blends to the battle track at once.
+   * `now` skips the delay (entering a match).
+   */
+  calm(on: boolean, now = false): void {
+    if (on) {
+      if (calm) return;
+      if (now) { calm = true; calmAt = 0; note('calm on'); sync(); } else if (!calmAt) calmAt = performance.now() + 1400;
+    } else {
+      calmAt = 0;
+      if (calm) { calm = false; note('calm off (wave)'); sync(); }
+    }
+  },
   /** Victory or defeat sting: the loop fades out under it, and the theme returns after it. Falls back to a synthesised fanfare. */
   sting(c: 'victory' | 'defeat'): boolean { try { return playSting(c); } catch { return false; } },
   /** Old entry point, kept for callers: an era plays its battle track, 'menu' / 'chests' the theme. */
@@ -1031,29 +1215,29 @@ export const audio = {
   },
   stopMusic(): void { allowStream = false; sync(); },
   /** Lower the music for a moment (a chest reveal). */
-  duck(seconds: number): void {
-    if (!E) return;
-    try {
-      const t = E.ctx.currentTime, s = Math.max(0.1, seconds);
-      for (const g of [E.duckG.gain, E.duckS.gain]) {
-        g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
-        g.linearRampToValueAtTime(0.32, t + 0.08); g.setValueAtTime(0.32, t + s); g.linearRampToValueAtTime(1, t + s + 0.45);
-      }
-    } catch { /* ignore */ }
-  },
+  duck(seconds: number): void { duckMusic(0.32, seconds); },
   sfx(name: SfxName, opts?: SfxOpts): void {
     // the result stings are music: they play under the Music switch
     if ((name === 'win' || name === 'lose') && audio.sting(name === 'win' ? 'victory' : 'defeat')) { note('sfx ' + name + ' -> sting'); return; }
     if (!E || !live || muted || !sfxOn || sfxVol <= 0 || live.state !== 'running') return;
     try {
       const now = live.currentTime, op = opts ?? {};
-      const gap = GAP[name] ?? 0.03, last = lastPlay[name];
-      if (last !== undefined && now - last < gap) return;
+      const gap = (GAP[name] ?? 0.03) * (speed >= 2 && COMBAT.has(name) ? 1.4 : 1), last = lastPlay[name];
+      if (last !== undefined && now - last < gap) { stats.gap++; return; }
       voiceEnds = voiceEnds.filter(x => x > now);
-      const pri = PRIORITY.has(name);
-      if (voiceEnds.length >= (pri ? MAX_VOICES + 6 : MAX_VOICES)) return;
+      const pri = PRIORITY.has(name), combat = COMBAT.has(name);
+      if (voiceEnds.length >= (pri ? MAX_VOICES + 6 : MAX_VOICES)) { stats.voices++; if (logOn) note('sfx ' + name + ' [voice budget]'); return; }
+      if (combat && !pri) {
+        // the combat budget: a few sounding at once, and only so many started each second
+        combatEnds = combatEnds.filter(x => x > now); combatStarts = combatStarts.filter(x => x > now - 1);
+        if (combatEnds.length >= COMBAT_VOICES || combatStarts.length >= COMBAT_PER_SEC) { stats.combat++; if (logOn) note('sfx ' + name + ' [combat budget]'); return; }
+      }
+      // the same sound again and again within a moment gets quieter (down to about -7 dB), then recovers
+      const rp = rep[name], r = (rp ? rp.n * Math.exp(-(now - rp.t) / 0.7) : 0) + 1;
+      rep[name] = { n: r, t: now };
+      const tame = combat || name === 'coin' || name === 'combo' ? Math.max(0.45, 1 / (1 + 0.16 * (r - 1))) : 1;
       lastPlay[name] = now;
-      const out = live.createGain(); out.gain.value = Math.max(0, Math.min(1.5, op.vol ?? 1));
+      const out = live.createGain(); out.gain.value = Math.max(0, Math.min(1.5, (op.vol ?? 1) * tame));
       let tail: AudioNode = out;
       if (op.pan && typeof live.createStereoPanner === 'function') {
         const p = live.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, op.pan)); out.connect(p); tail = p;
@@ -1065,9 +1249,12 @@ export const audio = {
       if (smp === false) render(v, name, op);
       else if (LAYER[name]) render(v, LAYER[name]!, op);
       const end = Math.max(v.end, smp || 0);
-      if (logOn) note('sfx ' + name + (smp === false ? ' [synth]' : smp === 0 ? ' [voice limit]' : ' [sample]'));
+      if (smp === 0 && !LAYER[name]) stats.sample++; else stats.played++;
+      if (logOn) note('sfx ' + name + (smp === false ? ' [synth]' : smp === 0 ? ' [sample limit]' : ' [sample]') + (tame < 0.99 ? ' x' + tame.toFixed(2) : ''));
+      const dk = DUCK[name]; if (dk && musicOn) duckMusic(dk[0], dk[1]);
       if (end > now) {
-        voiceEnds.push(Math.min(end, now + 1.2));
+        voiceEnds.push(Math.min(end, now + (combat ? 0.6 : 1.2)));
+        if (combat) { combatEnds.push(Math.min(end, now + 0.6)); combatStarts.push(now); }
         setTimeout(() => { try { out.disconnect(); if (tail !== out) tail.disconnect(); } catch { /* gone */ } }, (end - now) * 1000 + 300);
       } else { out.disconnect(); if (tail !== out) tail.disconnect(); }
     } catch { /* never throw into game code */ }
@@ -1085,7 +1272,7 @@ export const audio = {
     try {
       if (live && live.state !== 'running') { const p = live.resume(); if (p && p.then) p.then(pump, () => { /* ignore */ }); } else pump();
       const list = pagePaused; pagePaused = [];
-      for (const d of list) if (d.busy) { const p = d.el.play(); if (p && p.catch) p.catch(() => { /* ignore */ }); if (d.g.gain.value < 0.01 && d === loop?.a) ramp(d, 1, 0.6); }
+      for (const d of list) if (d.busy) { const p = d.el.play(); if (p && p.catch) p.catch(() => { /* ignore */ }); if (d.g.gain.value < 0.01 && d === loop?.a) ramp(d, d.cue ? CUE_GAIN[d.cue] : 1, 0.6); }
       if (live) note('resumed');
       sync();
     } catch { /* ignore */ }
@@ -1094,10 +1281,11 @@ export const audio = {
 };
 
 /** Development aid: counters and the recent decisions (also printed with ?audiolog). */
-export function audioDebug(): { notes: number; voices: number; state: string; track: string | null; music: string | null; sting: string | null; screen: string; boss: boolean; samples: string[]; failed: string[]; log: string[] } {
+export function audioDebug(): { notes: number; voices: number; state: string; track: string | null; music: string | null; sting: string | null; screen: string; boss: boolean; calm: boolean; samples: string[]; failed: string[]; resume: Record<string, number>; stats: typeof stats; log: string[] } {
   return {
     notes: noteCount, voices: voiceEnds.length, state: live ? live.state : 'none', track: cur ? cur.id : null,
-    music: loop ? loop.cue : null, sting: sting ? sting.cue : null, screen: scr, boss, samples: Object.keys(bank), failed: [...failed.keys()], log: logBuf.slice(),
+    music: loop ? loop.cue : null, sting: sting ? sting.cue : null, screen: scr, boss, calm, samples: Object.keys(bank), failed: [...failed.keys()],
+    resume: Object.fromEntries(resumePos), stats: { ...stats }, log: logBuf.slice(),
   };
 }
 

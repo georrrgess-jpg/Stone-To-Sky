@@ -146,3 +146,100 @@ export class Particles {
     c.globalAlpha = 1;
   }
 }
+
+// ── cached tower dressing: light beams, halo rings and tier rims (baked once per colour and zoom) ──
+const beamCache = new Map<string, HTMLCanvasElement>();
+/** A soft vertical column of light (48 x 256): a white core in a coloured haze, fading out at the top and the foot. */
+export function beamSprite(col: string): HTMLCanvasElement {
+  let cv = beamCache.get(col);
+  if (cv) return cv;
+  cv = document.createElement('canvas'); cv.width = 48; cv.height = 256;
+  const g = cv.getContext('2d')!;
+  const h = g.createLinearGradient(0, 0, 48, 0);
+  h.addColorStop(0, 'rgba(255,255,255,0)'); h.addColorStop(0.22, col); h.addColorStop(0.42, '#ffffff'); h.addColorStop(0.58, '#ffffff'); h.addColorStop(0.78, col); h.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = h; g.fillRect(0, 0, 48, 256);
+  const v = g.createLinearGradient(0, 0, 0, 256);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(0.45, 'rgba(0,0,0,0.55)'); v.addColorStop(0.88, 'rgba(0,0,0,1)'); v.addColorStop(1, 'rgba(0,0,0,0.25)');
+  g.globalCompositeOperation = 'destination-in'; g.fillStyle = v; g.fillRect(0, 0, 48, 256);
+  beamCache.set(col, cv);
+  return cv;
+}
+const haloCache = new Map<string, HTMLCanvasElement>();
+/**
+ * A glowing elliptical ring (128 x 64, ring radii 56 x 24), baked once per colour. The top half of the canvas is the
+ * back of the ring and the bottom half its front, so a ring round a tower can be drawn in two passes around the sprite.
+ */
+export function haloSprite(col: string): HTMLCanvasElement {
+  let cv = haloCache.get(col);
+  if (cv) return cv;
+  cv = document.createElement('canvas'); cv.width = 128; cv.height = 64;
+  const g = cv.getContext('2d')!;
+  for (const [w, a] of [[11, 0.12], [7, 0.25], [4, 0.6]] as const) { g.globalAlpha = a; g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.ellipse(64, 32, 56, 24, 0, 0, TAU); g.stroke(); }
+  g.globalAlpha = 0.95; g.strokeStyle = '#ffffff'; g.lineWidth = 1.6; g.beginPath(); g.ellipse(64, 32, 56, 24, 0, 0, TAU); g.stroke();
+  haloCache.set(col, cv);
+  return cv;
+}
+/** Draw the back (top) or front (bottom) half of a halo ring centred at (x, y) with radii rx, ry. */
+export function drawHalo(c: Ctx, col: string, x: number, y: number, rx: number, ry: number, front: boolean) {
+  const cv = haloSprite(col), sx = rx / 56, sy = ry / 24;
+  if (front) c.drawImage(cv, 0, 32, 128, 32, x - 64 * sx, y, 128 * sx, 32 * sy);
+  else c.drawImage(cv, 0, 0, 128, 32, x - 64 * sx, y - 32 * sy, 128 * sx, 32 * sy);
+}
+
+const rimCache = new Map<string, HTMLCanvasElement>();
+/** Rim radii and the size of the baked rim canvas, in world units (the rim's centre is the canvas centre). */
+export const RIM = { rx: 50, ry: 18, w: 136, h: 64 } as const;
+/**
+ * The ring of metal and gems round a tower's base, one look per tier: a polished silver rim with three rivets and two
+ * trim-coloured studs after the first upgrade; a gold rim inside a branch-coloured band set with four gems after the
+ * final one. Baked once per tier, colours and zoom; the top half of the canvas is the back and the bottom half the front.
+ */
+export function rimSprite(tier: number, trim: string, branch: string, k: number): HTMLCanvasElement {
+  const kq = Math.max(0.25, Math.round(k * 10) / 10);
+  const key = tier + trim + branch + kq;
+  let cv = rimCache.get(key);
+  if (cv) return cv;
+  cv = document.createElement('canvas');
+  cv.width = Math.ceil(RIM.w * kq); cv.height = Math.ceil(RIM.h * kq);
+  const c = cv.getContext('2d')!;
+  c.setTransform(kq, 0, 0, kq, cv.width / 2, cv.height / 2);
+  const gold = tier >= 2, rx = RIM.rx, ry = RIM.ry;
+  const ell = (a: number, b: number, dy = 0) => { c.beginPath(); c.ellipse(0, dy, a, b, 0, 0, TAU); };
+  if (gold) { // the outer band in the branch colour, with a dark edge and a pale inner line
+    ell(rx + 8, ry + 4); c.strokeStyle = 'rgba(40,20,50,0.75)'; c.lineWidth = 6.5; c.stroke();
+    c.strokeStyle = branch; c.lineWidth = 4.2; c.stroke();
+    ell(rx + 8, ry + 3.4, -0.6); c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 1.1; c.stroke();
+  }
+  ell(rx, ry); c.strokeStyle = hexToRgba(trim, 0.32); c.lineWidth = 13; c.stroke(); // a soft trim-coloured halo
+  c.strokeStyle = 'rgba(40,20,50,0.85)'; c.lineWidth = 8; c.stroke();
+  c.strokeStyle = gold ? '#e2a92e' : '#aeb9c6'; c.lineWidth = 5.6; c.stroke();
+  ell(rx, ry - 0.6, -0.8); c.strokeStyle = gold ? '#fff0a8' : '#f4f8fc'; c.lineWidth = 1.8; c.stroke();
+  ell(rx, ry + 0.4, 1.6); c.strokeStyle = gold ? 'rgba(140,80,10,0.55)' : 'rgba(60,70,90,0.45)'; c.lineWidth = 1.2; c.stroke();
+  // studs on the front: rivets, and gems at the quarter points
+  for (let i = 0; i < 5; i++) {
+    const q = Math.PI * (0.1 + i * 0.2), x = Math.cos(q) * rx, y = Math.sin(q) * ry;
+    const gem = i % 2 === 1;
+    if (gem) gemAt(c, x, y, gold ? 3.6 : 3, gold ? branch : trim);
+    else { c.fillStyle = gold ? '#fff6c8' : '#ffffff'; c.beginPath(); c.arc(x, y, 1.8, 0, TAU); c.fill(); c.strokeStyle = 'rgba(40,20,50,0.6)'; c.lineWidth = 0.7; c.stroke(); }
+  }
+  if (gold) for (const q of [0, Math.PI, Math.PI * 1.5]) gemAt(c, Math.cos(q) * (rx + 8), Math.sin(q) * (ry + 4), 4.4, q === Math.PI * 1.5 ? '#ffd84a' : branch); // the front centre is left for the level pips
+  rimCache.set(key, cv);
+  if (rimCache.size > 80) rimCache.delete(rimCache.keys().next().value as string);
+  return cv;
+}
+/** A small faceted gem with a dark outline and a white glint. */
+export function gemAt(c: Ctx, x: number, y: number, r: number, col: string) {
+  c.beginPath(); c.moveTo(x, y - r * 1.15); c.lineTo(x + r, y); c.lineTo(x, y + r * 1.15); c.lineTo(x - r, y); c.closePath();
+  c.fillStyle = col; c.fill(); c.strokeStyle = 'rgba(40,20,50,0.9)'; c.lineWidth = 1.1; c.stroke();
+  c.fillStyle = 'rgba(255,255,255,0.75)'; c.beginPath(); c.moveTo(x, y - r * 0.85); c.lineTo(x + r * 0.45, y - r * 0.1); c.lineTo(x, y); c.closePath(); c.fill();
+}
+function hexToRgba(hex: string, a: number) {
+  if (hex[0] !== '#' || hex.length < 7) return hex;
+  return `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+}
+/** Draw the back (top) or front (bottom) half of a tier rim centred at (x, y). */
+export function drawRim(c: Ctx, cv: HTMLCanvasElement, x: number, y: number, front: boolean) {
+  const W = RIM.w, H = RIM.h, hh = cv.height / 2;
+  if (front) c.drawImage(cv, 0, hh, cv.width, hh, x - W / 2, y, W, H / 2);
+  else c.drawImage(cv, 0, 0, cv.width, hh, x - W / 2, y - H / 2, W, H / 2);
+}

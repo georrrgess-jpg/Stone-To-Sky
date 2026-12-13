@@ -147,12 +147,17 @@ tower test, a full three-map run, every era's valley and finale, and every menu 
 - **Inserted eras are bot-tuned.** The Renaissance reaches its difficulty target through gentle enemies rather than
   tower strength, and the lazy bot wins its finale (Carnival Night) plus rune_ford and vineyard_lane; Fireworks and
   the Mooring Mast look strong. 
-- **Phone framing**: at 1024×768 a few wide maps cut the gate edge or the leftmost spot slightly, and at 667×375
-  up to about a tenth of the far road ends can be off-screen.
-- **Nobody has listened to the audio.** The soundtrack (theme, three battle tracks, boss, victory, defeat) and 13
-  effects are AI-generated and were checked by measurement only (loudness, structure, silences). The tracks were
+- **Phone framing and spots**: build spots on all 55 maps were re-placed and audited against the real battle HUD at
+  artifact phone sizes (844×342, 740×292, 667×260) and tablet sizes. Eleven maps (copper_hill, high_water,
+  stone_road, barley_field, dragon_raid, castle_siege, port_office, rail_pass, pump_street, east_station, blackout)
+  keep spots part-way towards the old ones so existing balance holds; re-running `tools/balance.ts` and then the
+  placement optimiser would let them move fully. On High Water one spot is still half cropped at 4:3, and the lower
+  road has no spots because phones cover that ground with the wave buttons. A lazy build now wins Last Train.
+- **Nobody has listened to the audio.** The soundtrack (theme, three calm planning tracks, three battle tracks,
+  boss, victory, defeat) and 13 effects are AI-generated and were checked by measurement only (loudness, structure, silences). The tracks were
   prompted with a shared key and motif, but a shared melody is not guaranteed. Mix levels are set from file
-  loudness, not by ear; adjust `STREAM_K` and the sample levels in `src/audio.ts` after a listen. Not tested on iOS.
+  loudness, not by ear; adjust `STREAM_K` and the sample levels in `src/audio.ts` after a listen. The calm and battle
+  tracks are not tempo-matched, so the 2 s blend between them is not on the beat. Not tested on iOS.
 - **Weekly challenge** follows the device calendar and a fixed list of 12; there is no server.
 - **Narrow portrait phones** get a "turn your phone" prompt instead of a portrait layout.
 - **Real devices**: checked in headless Chromium only, not on physical phones, Safari or with screen readers.

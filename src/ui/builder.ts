@@ -10,7 +10,7 @@ import {
 import { BUILD_ANIM, paintBuilding } from '../render/buildings';
 import { eraIsNew } from '../meta/save';
 import { ERA_NAME, mapName, plotName, t } from '../strings';
-import { btn, clear, h, icon, scrollTabs, setSkin, showOnTab } from './dom';
+import { btn, clear, countTo, h, icon, scrollTabs, setSkin, showOnTab } from './dom';
 import type { HomeScreen } from './home';
 
 // ── icons (inline SVG, same frame as ui/dom icons) ───────────────────────────
@@ -90,6 +90,9 @@ export function openBuilder(home: HomeScreen, era?: EraId, fx?: { plot: PlotId; 
   setSkin(cur);
   const oldBody = home.host.querySelector('.page.builder .page-body') as HTMLElement | null;
   const keepScroll = oldBody ? oldBody.scrollTop : 0;
+  // the Harvest balance counts from what it showed before a claim or a build
+  const oldBal = home.host.querySelector('.page.builder .vb-bal b') as HTMLElement | null;
+  const prevBal = oldBal ? parseInt(oldBal.dataset.n || oldBal.textContent || '', 10) : undefined;
   const again = (f?: { plot: PlotId; lvl: number }) => openBuilder(home, cur, f);
   const v = s.valley;
 
@@ -166,9 +169,12 @@ export function openBuilder(home: HomeScreen, era?: EraId, fx?: { plot: PlotId; 
   });
 
   clear(home.host);
+  const bal = h('b', { 'data-n': String(prevBal ?? v.harvest) }, String(prevBal ?? v.harvest));
   const el = h('div', { class: 'page builder' + (oldBody ? ' again' : '') },
-    h('div', { class: 'page-head' }, btn(null, 'round small', () => home.close(), 'back', { 'aria-label': t('back') }), h('h2', null, t('vb.title')),
-      h('span', { class: 'pill pill-num vb-bal', title: t('harvest') }, harvestIcon(22), h('b', null, String(v.harvest)))),
+    h('i', { class: 'page-motes', 'aria-hidden': 'true' }),
+    h('div', { class: 'page-head' }, btn(null, 'round small', () => home.close(), 'back', { 'aria-label': t('back') }),
+      h('div', { class: 'page-title' }, h('h2', null, vbIcon('build', 20), t('vb.title')), h('small', { class: 'page-sub' }, t('pg.builder'))),
+      h('span', { class: 'pill pill-num vb-bal', title: t('harvest') }, harvestIcon(22), bal)),
     h('div', { class: 'page-body' },
       h('div', { class: 'vb-daily' }, basket, tasks),
       tabs, summary,
@@ -179,5 +185,6 @@ export function openBuilder(home: HomeScreen, era?: EraId, fx?: { plot: PlotId; 
   showOnTab(el);
   const body = el.querySelector('.page-body') as HTMLElement;
   if (keepScroll) body.scrollTop = keepScroll;
+  if (prevBal !== undefined && prevBal !== v.harvest) countTo(bal, v.harvest, 700, calm);
   if (fx) { const c = el.querySelector(`.vb-plot[data-plot="${fx.plot}"]`) as HTMLElement | null; if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); }
 }

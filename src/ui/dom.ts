@@ -78,6 +78,8 @@ const ICONS: Record<string, string> = {
   book: P('M3.5 5.5c2.8-1.4 5.6-1.4 8.5.5v14c-2.9-1.9-5.7-1.9-8.5-.5z', 'fill="currentColor"') + P('M20.5 5.5c-2.8-1.4-5.6-1.4-8.5.5v14c2.9-1.9 5.7-1.9 8.5-.5z', 'fill="currentColor" opacity=".7"'),
   heart: P('M12 20.5S3.5 15 3.5 9.2A4.3 4.3 0 0112 7.3a4.3 4.3 0 018.5 1.9C20.5 15 12 20.5 12 20.5z', 'fill="currentColor"'),
   map: P('M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5z', 'fill="currentColor" opacity=".35"') + P('M9 3.5v14.5M15 6v14.5M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5z', 'fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"'),
+  note: P('M9 17.5V5.5l10-2v12', 'fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"') + '<ellipse cx="6.6" cy="17.6" rx="3" ry="2.4" fill="currentColor"/><ellipse cx="16.6" cy="15.6" rx="3" ry="2.4" fill="currentColor"/>',
+  buzz: P('M8.5 3.5h7a1.5 1.5 0 011.5 1.5v14a1.5 1.5 0 01-1.5 1.5h-7A1.5 1.5 0 017 19V5a1.5 1.5 0 011.5-1.5z', 'fill="none" stroke="currentColor" stroke-width="2.2"') + P('M3.5 8.5v7M20.5 8.5v7', 'stroke="currentColor" stroke-width="2.2" stroke-linecap="round"'),
   skull: P('M12 3a7.5 7.5 0 00-7.5 7.5c0 2.6 1.3 4.4 3 5.5V19h9v-3c1.7-1.1 3-2.9 3-5.5A7.5 7.5 0 0012 3z', 'fill="currentColor"') + '<circle cx="9" cy="11" r="1.9" fill="var(--paper)"/><circle cx="15" cy="11" r="1.9" fill="var(--paper)"/>',
 };
 /** What a tower does, read from its data: a main role first, then lanes it also reaches (water, raised roads). */
@@ -153,6 +155,57 @@ export function showOnTab(root: HTMLElement) {
     const strip = tab.parentElement!, tr = tab.getBoundingClientRect(), sr = strip.getBoundingClientRect();
     if (tr.left < sr.left || tr.right > sr.right) strip.scrollLeft += tr.left - sr.left - (sr.width - tr.width) / 2;
   }
+}
+/** Things that answer a press with the shared feel: a squash (CSS :active), a soft ripple from the finger, a springy
+ *  release and a tiny haptic tick on touch. Rail cards are left out: they are dragged, and their own feedback is in battle. */
+const PRESS_FEEL = '.btn, .dock-b, .tab, .tile, .node, .era-card, .pill-era, .pill-harvest, .pill-goal, .chip.pickable, .seg-b, .proj, .switch, .pc-step';
+let pressRoot: HTMLElement | null = null;
+/** Install the press feel once on the interface root. `tick` gives the haptic (it checks the player's setting). */
+export function installPress(root: HTMLElement, tick: () => void, calm: () => boolean) {
+  if (pressRoot === root) return;
+  pressRoot = root;
+  let held: HTMLElement | null = null;
+  root.addEventListener('pointerdown', (ev) => {
+    const el = ev.target instanceof Element ? ev.target.closest<HTMLElement>(PRESS_FEEL) : null;
+    if (!el || (el as HTMLButtonElement).disabled || !root.contains(el)) return;
+    held = el;
+    if (ev.pointerType === 'touch') tick();
+    if (calm() || el.closest('.in-battle .rail')) return;
+    // one ripple per press, clipped to the control's own shape by a wrapper (badges on the control stay unclipped)
+    const r = el.getBoundingClientRect();
+    if (r.width < 24 || r.height < 18) return;
+    let box = el.querySelector<HTMLElement>(':scope > .rip-box');
+    if (!box) { box = h('u', { class: 'rip-box', 'aria-hidden': 'true' }); el.append(box); }
+    const d = Math.ceil(Math.hypot(r.width, r.height) * 2);
+    const dot = h('u', { class: 'rip', style: `left:${Math.round(ev.clientX - r.left - d / 2)}px;top:${Math.round(ev.clientY - r.top - d / 2)}px;width:${d}px;height:${d}px` });
+    box.append(dot);
+    setTimeout(() => dot.remove(), 620);
+  }, { passive: true });
+  const up = () => {
+    const el = held; held = null;
+    if (!el || calm()) return;
+    // the springy release: a short overshoot on the separate `scale` property, so it never fights the CSS :active
+    // squash (transform) or restarts an entrance animation the control is playing
+    // map markers are placed with a transform, which `scale` would multiply: they keep the plain squash
+    if (el.animate && !el.classList.contains('node')) el.animate([{ scale: '0.95' }, { scale: '1.06', offset: 0.45 }, { scale: '1' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  };
+  root.addEventListener('pointerup', up, { passive: true });
+  root.addEventListener('pointercancel', () => { held = null; }, { passive: true });
+}
+/** Count a number up (or down) to its new value over a short time; the element bumps when it lands. */
+export function countTo(el: HTMLElement, to: number, ms = 650, calm = false) {
+  const from = parseInt(el.dataset.n ?? el.textContent ?? '', 10);
+  el.dataset.n = String(to);
+  if (calm || !Number.isFinite(from) || from === to || typeof requestAnimationFrame === 'undefined') { setText(el, String(to)); return; }
+  const t0 = performance.now(), d = to - from, id = (el as HTMLElement & { _ct?: number })._ct = ((el as HTMLElement & { _ct?: number })._ct || 0) + 1;
+  const step = (now: number) => {
+    if ((el as HTMLElement & { _ct?: number })._ct !== id) return;
+    const k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+    setText(el, String(Math.round(from + d * e)));
+    if (k < 1) requestAnimationFrame(step);
+    else { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+  };
+  requestAnimationFrame(step);
 }
 /** A sideways tab strip: the chosen tab scrolls into view, and soft fades at the edges show when more tabs sit off screen. */
 export function scrollTabs(el: HTMLElement): HTMLElement {

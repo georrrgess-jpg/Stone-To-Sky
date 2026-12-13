@@ -8,6 +8,7 @@ import { ERA_ORDER, INSERTED_ERAS, TIERS, TIER_WEIGHT } from '../src/types';
 import { ENEMY, ERAS, ERA_ECON, ERA_HP, ERA_STEP, ITEM, ITEMS, MAP_ERA, itemsOfEra } from '../src/data/eras';
 import { MAPS, MAP_LIST, fullRiverCamp, grantAfter, savedSitesFit, validateMaps } from '../src/data/maps';
 import type { BuiltMap } from '../src/data/maps';
+import { HUD_SCREENS, hudHard, hudProblems, siteFaults, siteGapOk, viewFor } from '../src/data/maps';
 import { TOWER, TOWERS, statsOf } from '../src/data/towers';
 import { TESTS, WEEKLIES, testConfig, weeklyConfig, previewConfig } from '../src/data/challenges';
 import { Battle, mitigate, normalizeState, roleArmor, EARLY_AFTER, MAX_OPEN_WAVES } from '../src/sim/battle';
@@ -1866,6 +1867,26 @@ test('valley: three daily tasks per date, the same for everyone on that date; th
   const next = V.ensureDaily(s, '2026-03-03');
   eq([s.valley.daily.date, next.every((x) => x.n === 0 && !x.claimed)], ['2026-03-03', true], 'new day, new tasks');
   eq(V.builderNews(S.newSave(), day), 1, 'a new player sees the basket as news');
+});
+
+test('spots: 9 to 13 build spots per map (the lesson 7), on open ground, apart, and on screen clear of the HUD on every phone (the artifact phones included) in the view the game shows', () => {
+  const names = HUD_SCREENS.map((x) => x.name);
+  for (const n of ['844x342', '844x342i', '740x292', '667x260']) ok(names.includes(n), 'the audit covers the artifact phone ' + n);
+  const bad: string[] = [];
+  for (const m of MAP_LIST) {
+    const n = m.sites.length;
+    if (m.lesson ? n !== 7 : n < 9 || n > 13) bad.push(`${m.id}: ${n} spots`);
+    const all = [...m.sites, ...m.projectSites], gate: [number, number] = [m.gate.x, m.gate.y];
+    const views = HUD_SCREENS.map((x) => viewFor(m.cam, x, m.built, gate, all));
+    for (const st of all) {
+      const f = siteFaults(m.era, m.built, m.cam, gate, st.x, st.y, [], true, undefined, null);
+      const hp = hudProblems(views, st.x, st.y);
+      if (hudHard(hp)) f.push(hp.filter((p) => !p.screen.warn).map((p) => p.screen.name + ' ' + p.what).join(','));
+      if (f.length) bad.push(`${m.id} ${st.id} ${f.join('+')}`);
+    }
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) if (!siteGapOk(all[i], all[j])) bad.push(`${m.id} ${all[i].id}/${all[j].id} overlap`);
+  }
+  eq(bad, [], 'spot problems (tools/placement.ts has the full audit)');
 });
 
 // ── summary ──────────────────────────────────────────────────────────────────

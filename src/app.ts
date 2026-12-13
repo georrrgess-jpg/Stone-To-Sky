@@ -51,6 +51,9 @@ export class App {
   private musicPhase = '';
   private bossSeen = false;
   private musicCheckAt = 0;
+  /** defeats in quick succession: when the last one fell and how long the run is (a rising tone past the second) */
+  private killAt = -9;
+  private killRun = 0;
   private toastEl: HTMLElement | null = null;
   /** A one-time note for a player whose save came from before the Norse Age, Renaissance and Jazz Age were added. */
   news = '';
@@ -178,8 +181,10 @@ export class App {
     const s = this.makers.battle(this, b);
     this.battle = s;
     this.show(s);
-    this.musicPhase = 'battle'; this.bossSeen = false; this.musicCheckAt = 0; this.beamAt = {};
+    this.musicPhase = 'battle'; this.bossSeen = false; this.musicCheckAt = 0; this.beamAt = {}; this.killRun = 0;
     this.inBattle(true);
+    // a match opens on the calm between-wave layer (or straight into the battle track when resuming mid-wave)
+    audio.calm(b.st.phase !== 'wave', true);
     audio.screen('battle', MAP_ERA[cfg.mapId]);
   }
   /**
@@ -198,6 +203,8 @@ export class App {
     const phase = over ? 'over' : 'battle';
     if (phase !== this.musicPhase) { this.musicPhase = phase; this.inBattle(!over); if (!over) audio.screen('battle', b.map.era); }
     if (over) { audio.bossOn(false); return; }
+    // calm layer between waves, battle track while a wave runs (audio blends them over 2 s and resumes each in place)
+    audio.calm(st.phase === 'plan');
     let bossOut = false;
     for (const e of st.enemies) if (e.role === 'boss' && e.hp > 0) { bossOut = true; break; }
     if (bossOut && !this.bossSeen) this.sfx('boss_arrive');
@@ -250,7 +257,13 @@ export class App {
         }
         case 'hit': this.sfx('hit_soft', { pan, vol: 0.5 }); break;
         case 'burst': this.sfx(e.s === 'pot' ? 'burn' : 'hit_hard', { pan, vol: 0.7 }); break;
-        case 'kill': this.sfx('poof', { pan, vol: e.s === 'boss' ? 1 : 0.6 }); break;
+        case 'kill': {
+          this.sfx('poof', { pan, vol: e.s === 'boss' ? 1 : 0.6 });
+          // a run of defeats close together climbs the pentatonic scale, one soft step per defeat
+          this.killRun = now - this.killAt < 0.6 ? this.killRun + 1 : 0; this.killAt = now;
+          if (this.killRun >= 2) this.sfx('combo', { pitch: this.killRun - 2, pan: pan * 0.5, vol: 0.65 });
+          break;
+        }
         case 'leak': this.sfx('leak'); this.sfx('gate_hit'); this.buzz(40); break;
         case 'place': this.sfx('place', { material: e.s as SfxOpts['material'] }); break;
         case 'upgrade': this.sfx('upgrade'); break;
@@ -264,7 +277,7 @@ export class App {
         case 'tide': case 'detour': this.sfx('bell', { vol: 0.6 }); break;
         case 'project': this.sfx('project'); break;
         case 'wave_start': this.sfx('wave_start'); break;
-        case 'wave_clear': this.sfx('wave_clear'); if (e.a) setTimeout(() => this.sfx('coin', { vol: 0.6 }), 260); break;
+        case 'wave_clear': this.killRun = 0; this.sfx('wave_clear'); if (e.a) setTimeout(() => this.sfx('coin', { vol: 0.6 }), 260); break;
         case 'boost': case 'runner': this.sfx('coin', { pan, vol: 0.4 }); break;
         case 'early': this.sfx('coin'); break;
         case 'newRole': this.sfx('bell', { vol: 0.45 }); break;

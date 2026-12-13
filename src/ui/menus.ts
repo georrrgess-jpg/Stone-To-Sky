@@ -17,16 +17,26 @@ import { TIER_COLOR, chestSVG, playReveal, tierSymbol } from './chestart';
 import { altBoss, badgeIcons, btn, clear, foeName, h, icon, roleChip, roleTag, scrollTabs, setSkin, showOnTab, towerRoles } from './dom';
 import type { HomeScreen } from './home';
 
-function page(home: HomeScreen, title: string, cls: string, head: (Node | null)[], body: Node[]): HTMLElement {
+/** A menu page: back button, the title ribbon with one line saying what the page is for, then the scrolling body.
+ *  The page carries a soft drift of era-coloured motes behind its content (CSS only, off with reduced motion). */
+function page(home: HomeScreen, title: string, cls: string, head: (Node | null)[], body: Node[], sub?: string, ic?: string): HTMLElement {
   // re-rendering the same page (a tab tap) must not replay the page's slide-in
   const same = cls.split(' ')[0], again = !!home.host.querySelector(':scope > .page.' + same + ':not(.out)');
+  const keep = again ? (home.host.querySelector(':scope > .page .page-body') as HTMLElement | null)?.scrollTop || 0 : 0;
   clear(home.host);
   const el = h('div', { class: 'page ' + cls + (again ? ' again' : '') },
-    h('div', { class: 'page-head' }, btn(null, 'round small', () => home.close(), 'back', { 'aria-label': t('back') }), h('h2', null, title), ...head),
+    h('i', { class: 'page-motes', 'aria-hidden': 'true' }),
+    h('div', { class: 'page-head' }, btn(null, 'round small', () => home.close(), 'back', { 'aria-label': t('back') }),
+      h('div', { class: 'page-title' }, h('h2', null, ic ? icon(ic, 20) : null, title), sub ? h('small', { class: 'page-sub' }, sub) : null), ...head),
     h('div', { class: 'page-body' }, ...body));
   home.host.append(el);
   showOnTab(el);
+  if (keep) (el.querySelector('.page-body') as HTMLElement).scrollTop = keep;
   return el;
+}
+/** A one-time first-visit hint on a page, pointing at the control it explains. */
+function firstHint(home: HomeScreen, id: 'pg_towers' | 'pg_challenges' | 'pg_timeline', sel: string) {
+  setTimeout(() => { if (home.host.querySelector(sel)) home.tips.show({ id, anchor: () => home.host.querySelector(sel) }); }, 420);
 }
 function eraTabs(s: Save, cur: EraId, pick: (e: EraId) => void, note?: (e: EraId) => string): HTMLElement {
   return scrollTabs(h('div', { class: 'tabs era-tabs', role: 'tablist' }, ERA_ORDER.map((e) => h('button', { class: 'tab' + (e === cur ? ' on' : '') + (eraOpen(s, e) ? '' : ' dim'), type: 'button', role: 'tab', 'aria-selected': String(e === cur), 'data-era': e, onclick: () => pick(e) }, ERA_NAME[e],
@@ -57,7 +67,8 @@ export function openTowers(home: HomeScreen, era?: EraId) {
       d.kind !== 'support' && !hasBanner(s, id) ? h('small', { class: 'muted' }, t('tw.testNeedsBanner')) : null,
       acts);
   });
-  page(home, t('tw.title'), 'towers', [btn(t('nav.guide'), 'ghost head-b', () => openGuide(home, cur), 'book')], [eraTabs(s, cur, (x) => openTowers(home, x)), h('div', { class: 'tgrid' }, cards)]);
+  page(home, t('tw.title'), 'towers', [btn(t('nav.guide'), 'ghost head-b', () => openGuide(home, cur), 'book')], [eraTabs(s, cur, (x) => openTowers(home, x)), h('div', { class: 'tgrid' }, cards)], t('pg.towers'), 'towers');
+  firstHint(home, 'pg_towers', '.tcard:not(.locked) .btn.ghost');
 }
 
 // ── Chests ───────────────────────────────────────────────────────────────────
@@ -99,7 +110,7 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
   const pickSheet = (then: () => void) => {
     let chosen = c.pin && unowned(s, cur).some((i) => i.id === c.pin) ? c.pin : '';
     const grid = h('div', { class: 'pick-grid' });
-    const confirm = btn(t('choose'), 'primary big', () => { if (!chosen) return; const p = openChest(s, cur, liveRandom, chosen); if (p) { sheet.remove(); reveal(p, then); } }, 'check');
+    const confirm = btn(t('choose'), 'primary big', () => { if (!chosen) { app.sfx('invalid'); app.toast(t('pickAny')); return; } const p = openChest(s, cur, liveRandom, chosen); if (p) { sheet.remove(); reveal(p, then); } }, 'check');
     const prev = h('div', { class: 'pick-prev' });
     const paint = () => {
       clear(grid); clear(prev);
@@ -156,14 +167,15 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
   const left = h('div', { class: 'chest-left' }, chest,
     h('b', { class: 'chest-count' }, c.unopened ? t('ready', { n: c.unopened }) : t('ch.empty')),
     h('div', { class: 'col' },
-      btn(isPick(s, cur) && c.unopened ? t('yourPick') : t('openChest'), 'primary big' + (c.unopened || (c.pending && !c.pending.viewed) ? '' : ' poor'), () => openOne(again), 'chests', { id: 'open-chest' }),
+      btn(isPick(s, cur) && c.unopened ? t('yourPick') : t('openChest'), 'primary big' + (c.unopened || (c.pending && !c.pending.viewed) ? '' : ' poor'), () => { if (!c.unopened && !(c.pending && !c.pending.viewed)) { app.sfx('invalid'); app.toast(t('why.noChest') + (goal ? ' ' + goal : ''), 2600, true); return; } openOne(again); }, 'chests', { id: 'open-chest' }),
       c.unopened > 1 ? btn(t('openAll'), 'ghost', openAll, 'chests') : null,
       btn(t('seeOdds'), 'ghost', showOdds, 'eye')),
     hasBadge(s, cur) && c.owned.length + c.unopened < 12 ? h('div', { class: 'track', title: t('ch.replayTrack') }, [0, 1, 2].map((i) => { const w = icon('wave', 22); w.classList.add(i < c.replay ? 'on' : 'off'); return w; }), h('small', null, t('nextChestIn', { n: 3 - c.replay }))) : null,
     h('small', { class: 'muted' }, goal));
-  const grid = h('div', { class: 'coll' }, h('div', { class: 'coll-head' }, h('b', null, t('collection')), h('small', null, t('nOfTwelve', { n: c.owned.length }))),
+  const grid = h('div', { class: 'coll' }, h('div', { class: 'coll-head' }, h('b', null, t('collection')), h('span', { class: 'coll-meter', title: t('nOfTwelve', { n: c.owned.length }) }, h('span', { class: 'coll-bar' }, h('i', { style: `width:${Math.round((c.owned.length / 12) * 100)}%` })), h('small', null, t('nOfTwelve', { n: c.owned.length })))),
+    c.owned.length ? null : h('p', { class: 'empty-note' }, icon('info', 16), t('empty.coll')),
     h('div', { class: 'coll-grid' }, items.map((it) => { const own = c.owned.includes(it.id); return h('button', { class: 'tile t-' + it.tier + (own ? '' : ' missing') + (isEquipped(s, it.id) ? ' on' : '') + (c.pin === it.id ? ' pinned' : ''), type: 'button', onclick: () => detail(it.id) }, itemArt(it.id, 64, 56), h('small', null, itemName(cur, it.index)), c.pin === it.id ? icon('pin', 14) : null); })));
-  page(home, t('ch.title'), 'chests', [], [eraTabs(s, cur, (x) => openChests(home, x), (x) => (s.chests[x].unopened ? String(s.chests[x].unopened) : '')), h('div', { class: 'chest-cols' }, left, grid)]);
+  page(home, t('ch.title'), 'chests', [], [eraTabs(s, cur, (x) => openChests(home, x), (x) => (s.chests[x].unopened ? String(s.chests[x].unopened) : '')), h('div', { class: 'chest-cols' }, left, grid)], t('pg.chests'), 'chests');
   if (interrupted || autoOpen) setTimeout(() => openOne(again), 50);
 }
 
@@ -197,7 +209,7 @@ export function openGuide(home: HomeScreen, era?: EraId) {
   page(home, t('guide.title'), 'guide', [], [eraTabs(s, cur, (x) => openGuide(home, x)),
     h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('info', 14), t('guide.how')), h('div', { class: 'gd-how' }, how.map(([ic, k]) => h('div', { class: 'gd-step' }, icon(ic, 18), h('span', null, t(k)))))),
     h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('towers', 14), t('guide.towers') + ' · ' + ERA_NAME[cur]), h('div', { class: 'gd-grid' }, towers)),
-    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('skull', 14), t('guide.enemies') + ' · ' + ERA_NAME[cur]), h('div', { class: 'gd-grid' }, foes), h('small', { class: 'muted' }, t('guide.boat')))]);
+    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('skull', 14), t('guide.enemies') + ' · ' + ERA_NAME[cur]), h('div', { class: 'gd-grid' }, foes), h('small', { class: 'muted' }, t('guide.boat')))], t('pg.guide'), 'book');
 }
 
 // ── Challenges ───────────────────────────────────────────────────────────────
@@ -207,7 +219,8 @@ export function openChallenges(home: HomeScreen, tab?: string) {
   const app = home.app, s = app.save;
   if (tab) challengeTab = tab;
   const seed = () => (Date.now() & 0xffff) | 1;
-  const tabs = h('div', { class: 'tabs' }, [['tests', t('cl.tests')], ['runs', t('cl.runs')], ['weekly', t('weekly')]].map(([id, label]) => h('button', { class: 'tab' + (challengeTab === id ? ' on' : ''), type: 'button', onclick: () => openChallenges(home, id) }, label)));
+  const tabs = h('div', { class: 'tabs cl-tabs' }, [['tests', t('cl.tests'), 'towers'], ['runs', t('cl.runs'), 'flag'], ['weekly', t('weekly'), 'star']].map(([id, label, ic]) => h('button', { class: 'tab' + (challengeTab === id ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(challengeTab === id), onclick: () => openChallenges(home, id) }, icon(ic, 16), label)));
+  const intro = h('p', { class: 'page-intro' }, icon('info', 16), t(challengeTab === 'tests' ? 'pg.tests' : challengeTab === 'runs' ? 'pg.runs' : 'pg.weekly'));
   let body: Node;
   if (challengeTab === 'tests') {
     // playable tests get a full row; the locked ones of an age fold into one line with their towers in a small stack
@@ -225,6 +238,7 @@ export function openChallenges(home: HomeScreen, tab?: string) {
         h('small', { class: 'muted' }, icon('lock', 12), shut.every((id) => s.towers.includes(id)) ? t('cl.groupBanner') : t('cl.groupTower'))));
       return [h('h3', null, ERA_NAME[e]), ...rows];
     }));
+    if (!(body as HTMLElement).querySelector('.lrow.ready, .lrow.done')) (body as HTMLElement).prepend(h('p', { class: 'empty-note' }, icon('lock', 16), t('empty.tests')));
   } else if (challengeTab === 'runs') {
     if (!runsOpen(s)) body = h('p', { class: 'empty' }, icon('lock', 18), t('cl.runLocked'));
     else {
@@ -239,7 +253,7 @@ export function openChallenges(home: HomeScreen, tab?: string) {
         h('div', { class: 'tabs' }, eras.map((x) => h('button', { class: 'tab' + (x === era ? ' on' : ''), type: 'button', onclick: () => { home.setEra(x); openChallenges(home); } }, ERA_NAME[x]))),
         h('p', { class: 'muted' }, t('cl.runPick')),
         h('div', { class: 'chips' }, e.maps.slice(0, 4).map((m) => h('button', { class: 'chip pickable' + (runPick.includes(m) ? ' on' : '') + (cleared(s, m) ? '' : ' dim'), type: 'button', onclick: () => { if (!cleared(s, m)) return; runPick = runPick.includes(m) ? runPick.filter((x) => x !== m) : [...runPick, m].slice(-2); openChallenges(home); } }, h('b', null, mapName(m)))), h('span', { class: 'chip on' }, icon('flag', 14), h('b', null, mapName(e.maps[4])))),
-        h('div', { class: 'row' }, btn(t('cl.runStart'), 'primary big' + (runPick.length === 2 ? '' : ' poor'), () => { if (runPick.length === 2 && startRun(s, era, [runPick[0], runPick[1]])) { app.persist(); startLeg(); } }, 'play')),
+        h('div', { class: 'row' }, btn(t('cl.runStart'), 'primary big' + (runPick.length === 2 ? '' : ' poor'), () => { if (runPick.length !== 2) { app.sfx('invalid'); app.toast(t('why.pickTwo')); return; } if (startRun(s, era, [runPick[0], runPick[1]])) { app.persist(); startLeg(); } }, 'play')),
         h('p', null, rec && rec.best ? t('cl.best', { h: rec.best.health, s: rec.best.spent }) + ' · ' + rec.best.date : t('cl.noBest')),
         rec && rec.clean ? h('p', { class: 'muted' }, t('cl.noRetry') + ': ' + t('cl.best', { h: rec.clean.health, s: rec.clean.spent })) : null);
     }
@@ -261,21 +275,24 @@ export function openChallenges(home: HomeScreen, tab?: string) {
       h('h3', null, t('cl.stamps')), h('div', { class: 'stamps' }, WEEKLIES.map((w) => h('span', { class: 'stamp' + (s.weekly.stamps.includes(w.id) ? ' on' : '') }, s.weekly.stamps.includes(w.id) ? icon('check', 18) : null))), h('small', { class: 'muted' }, t('cl.stampSet', { n: n % 4 })),
       h('h3', null, t('cl.archive')), ...WEEKLIES.filter((w) => w.id !== feat.id).map((w) => row(w, false)));
   }
-  page(home, t('cl.title'), 'challenges', [], [tabs, body]);
+  page(home, t('cl.title'), 'challenges', [], [tabs, intro, body], t('pg.challenges'), 'challenges');
+  firstHint(home, 'pg_challenges', '.cl-tabs');
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 export function openSettings(home: HomeScreen) {
   const app = home.app, st = app.save.settings;
-  const toggle = (label: string, key: 'mute' | 'reduced' | 'contrast' | 'fast' | 'haptics', invert = false) => {
+  // every row: an icon badge, the option's name with one line on what it does, then its control
+  const lab = (ic: string, label: string | Node, desc: string) => h('span', { class: 'srow-lab' }, h('span', { class: 'srow-ic' }, icon(ic, 18)), h('span', { class: 'srow-txt' }, typeof label === 'string' ? h('b', null, label) : label, h('small', null, desc)));
+  const toggle = (label: string, key: 'mute' | 'reduced' | 'contrast' | 'fast' | 'haptics', ic: string, desc: string, invert = false) => {
     const on = () => (invert ? !st[key] : st[key]);
-    const b = h('button', { class: 'switch' + (on() ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(on()), onclick: () => { st[key] = !st[key]; app.applySettings(); app.persist(); b.classList.toggle('on', on()); b.setAttribute('aria-checked', String(on())); app.sfx('tap'); } }, h('i'));
-    return h('label', { class: 'srow' }, h('span', null, label), b);
+    const b = h('button', { class: 'switch' + (on() ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(on()), 'aria-label': label, onclick: () => { st[key] = !st[key]; app.applySettings(); app.persist(); b.classList.toggle('on', on()); b.setAttribute('aria-checked', String(on())); app.sfx('tap'); if (key === 'haptics' && st.haptics) app.buzz(20); } }, h('i'));
+    return h('label', { class: 'srow' }, lab(ic, label, desc), b);
   };
   // Music and Sounds: each has its own switch and volume slider
-  const audioRow = (label: string, volLabel: string, key: 'music' | 'sfx', onKey: 'musicOn' | 'sfxOn', id: string) => {
+  const audioRow = (label: string, volLabel: string, key: 'music' | 'sfx', onKey: 'musicOn' | 'sfxOn', id: string, ic: string, desc: string) => {
     const on = () => st[onKey] && !st.mute;
-    const range = h('input', { type: 'range', id, min: 0, max: 100, value: Math.round(st[key] * 100), 'aria-label': volLabel, style: 'width:min(170px, 30vw)' + (on() ? '' : ';opacity:.45'),
+    const range = h('input', { type: 'range', id, min: 0, max: 100, value: Math.round(st[key] * 100), 'aria-label': volLabel, style: 'width:min(170px, 26vw)' + (on() ? '' : ';opacity:.45'),
       oninput: (e: Event) => { st[key] = parseInt((e.target as HTMLInputElement).value, 10) / 100; app.applySettings(); },
       onchange: () => { app.persist(); if (key === 'sfx') app.sfx('coin'); } }) as HTMLInputElement;
     const sw = h('button', { class: 'switch' + (on() ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(on()), 'aria-label': label, 'data-audio': onKey,
@@ -286,16 +303,16 @@ export function openSettings(home: HomeScreen) {
         sw.classList.toggle('on', on()); sw.setAttribute('aria-checked', String(on())); range.style.opacity = on() ? '' : '.45';
         app.sfx('tap');
       } }, h('i'));
-    return h('div', { class: 'srow srow-audio' }, h('label', { for: id }, label), h('span', { style: 'display:flex;align-items:center;gap:12px' }, range, sw));
+    return h('div', { class: 'srow srow-audio' }, lab(ic, h('label', { for: id }, label), desc), h('span', { class: 'srow-ctl' }, range, sw));
   };
-  const erase = h('div', { class: 'srow' });
-  const ask = () => { clear(erase); erase.append(h('span', null, t('set.resetAsk')), h('div', { class: 'row' }, btn(t('set.resetYes'), 'ghost danger', () => { eraseSave(); app.save = newSave(); app.applySettings(); home.app.home(); }), btn(t('back'), 'ghost', idle))); };
-  const idle = () => { clear(erase); erase.append(h('span', null, t('set.reset')), btn(t('set.reset'), 'ghost danger', ask)); };
+  const erase = h('div', { class: 'srow srow-danger' });
+  const ask = () => { clear(erase); erase.append(lab('retry', t('set.reset'), t('set.resetAsk')), h('div', { class: 'row' }, btn(t('set.resetYes'), 'ghost danger', () => { eraseSave(); app.save = newSave(); app.applySettings(); home.app.home(); }), btn(t('back'), 'ghost', idle))); };
+  const idle = () => { clear(erase); erase.append(lab('retry', t('set.reset'), t('set.d.reset')), btn(t('set.reset'), 'ghost danger', ask)); };
   idle();
-  const tips = h('div', { class: 'srow' }, h('span', null, t('tip.reset')), btn(t('tip.reset'), 'ghost', () => { for (const k of Object.keys(app.save.seen)) if (k.startsWith('tip:')) delete app.save.seen[k]; app.persist(); app.toast(t('tip.resetDone')); }, 'info'));
+  const tips = h('div', { class: 'srow' }, lab('info', t('tip.reset'), t('set.d.tips')), btn(t('tip.reset'), 'ghost', () => { for (const k of Object.keys(app.save.seen)) if (k.startsWith('tip:')) delete app.save.seen[k]; app.persist(); app.toast(t('tip.resetDone')); }, 'info'));
   page(home, t('set.title'), 'settings', [], [h('div', { class: 'list narrow' },
-    audioRow(t('set.music'), t('set.musicVol'), 'music', 'musicOn', 'set-music'), audioRow(t('set.sounds'), t('set.soundVol'), 'sfx', 'sfxOn', 'set-sfx'), toggle(t('set.haptics'), 'haptics'),
-    toggle(t('set.reduced'), 'reduced'), toggle(t('set.contrast'), 'contrast'), toggle(t('set.speed'), 'fast'), tips, erase, h('p', { class: 'muted' }, t('set.credits')), h('p', { class: 'muted' }, t('line.speedKept')))]);
+    audioRow(t('set.music'), t('set.musicVol'), 'music', 'musicOn', 'set-music', 'note', t('set.d.music')), audioRow(t('set.sounds'), t('set.soundVol'), 'sfx', 'sfxOn', 'set-sfx', 'sound', t('set.d.sounds')), toggle(t('set.haptics'), 'haptics', 'buzz', t('set.d.haptics')),
+    toggle(t('set.reduced'), 'reduced', 'wave', t('set.d.reduced')), toggle(t('set.contrast'), 'contrast', 'map', t('set.d.contrast')), toggle(t('set.speed'), 'fast', 'speed', t('set.d.speed')), tips, erase, h('p', { class: 'muted' }, t('set.credits')), h('p', { class: 'muted' }, t('line.speedKept')))], t('pg.settings'), 'settings');
 }
 
 // ── Timeline ─────────────────────────────────────────────────────────────────
@@ -308,11 +325,13 @@ export function openTimeline(home: HomeScreen) {
     return h('button', { class: 'era-card' + (open ? '' : ' locked') + (e === home.era ? ' on' : '') + (fresh ? ' fresh' : ''), type: 'button', 'data-era': e, style: `--trim:${app.trim(e)};background-image:linear-gradient(180deg, rgba(40,20,50,0) 30%, rgba(40,20,50,0.88) 78%), url(assets/${bgPath(e)})`, onclick: () => { if (!open) { app.toast(t('tl.locked', { name: mapName(ERAS[ERA_ORDER[i - 1]].maps[4]) })); return; } home.setEra(e); home.close(); } },
       h('span', { class: 'era-year' }, er.year), open ? null : h('span', { class: 'era-lock' }, icon('lock', 22)), e === home.era ? h('span', { class: 'era-here' }, icon('pin', 12), t('tl.here')) : null, fresh ? h('span', { class: 'new-tag' }, t('tl.new')) : null,
       h('span', { class: 'era-info' }, h('b', null, ERA_NAME[e]), h('small', null, icon('star', 12), eraStars(s, e) + '/15' + (hasBadge(s, e) ? ' · ' + t('res.badge') : '')),
-        h('small', null, t('tl.landmark') + ': ' + ERA_LANDMARK[e][0] + (hasBadge(s, e) ? ' (' + ERA_LANDMARK[e][1 + (s.landmark[e] || 0)] + ')' : '')),
+        // the landmark standing in the valley once the badge is won; until then, what clearing the age builds
+        h('small', null, icon(hasBadge(s, e) ? 'check' : 'flag', 12), hasBadge(s, e) ? ERA_LANDMARK[e][1 + (s.landmark[e] || 0)] : t('tl.landmark') + ': ' + ERA_LANDMARK[e][0]),
         nextTower && open ? h('small', null, t('tl.next') + ': ' + towerName(nextTower)) : null));
   });
   const row = h('div', { class: 'era-row' }, cards);
-  page(home, t('tl.title'), 'timeline', [], [row]);
+  page(home, t('tl.title'), 'timeline', [], [row], t('pg.timeline'), 'timeline');
+  firstHint(home, 'pg_timeline', '.era-card.on');
   // eleven ages do not fit one screen: start the strip on the age being shown
   const on = row.querySelector<HTMLElement>('.era-card.on');
   if (on) { const r = on.getBoundingClientRect(), rr = row.getBoundingClientRect(); row.scrollLeft += r.left - rr.left - (rr.width - r.width) / 2; }

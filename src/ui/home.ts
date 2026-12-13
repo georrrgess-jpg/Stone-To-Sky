@@ -12,7 +12,7 @@ import { ValleyProp, ValleyView } from '../render/world';
 import { spriteEl } from '../render/assets';
 import { roleBadges } from '../sim/battle';
 import { ERA_DECISION, ERA_NAME, MAP_BUILDING, eraRoleName, mapName, projectName, t, towerName } from '../strings';
-import { badgeIcons, btn, clear, h, icon, altBoss, roleChip, stars, setSkin, foeName, towerRoles, roleTag } from './dom';
+import { badgeIcons, btn, clear, countTo, h, icon, altBoss, installPress, roleChip, stars, setSkin, foeName, towerRoles, roleTag } from './dom';
 import { openChallenges, openChests, openGuide, openSettings, openTimeline, openTowers } from './menus';
 import { eraPerkLines, harvestIcon, openBuilder, vbIcon } from './builder';
 import { PLOTS, PlotId, builderNews, dayKey, plotKey, plotLevel, withPerks } from '../meta/valley';
@@ -99,7 +99,7 @@ export class HomeScreen implements Screen {
   private paths: SVGSVGElement;
   private view!: ValleyView;
   private E: Record<string, HTMLElement> = {};
-  private tips: Tips;
+  tips: Tips;
   private offKey: () => void;
   /** plots built or upgraded since the valley was last shown: they play their build animation on return */
   private fresh = new Set<string>();
@@ -122,6 +122,7 @@ export class HomeScreen implements Screen {
       (this.host = h('div', { class: 'host hidden' })),
       (E.tipHost = h('div', { class: 'tip-host' })));
     this.tips = new Tips(app, E.tipHost);
+    installPress(app.ui, () => app.buzz(8), () => app.save.settings.reduced);
     const onKey = (e: KeyboardEvent) => this.key(e);
     window.addEventListener('keydown', onKey);
     this.offKey = () => window.removeEventListener('keydown', onKey);
@@ -168,7 +169,7 @@ export class HomeScreen implements Screen {
         const b = this.E.dock.querySelector('[data-tab="build"]');
         if (b) { b.querySelector('.badge')?.remove(); if (news) b.append(h('i', { class: 'badge' }, String(news))); }
       }
-      if (s.valley.harvest !== this.harvestN) { this.harvestN = s.valley.harvest; const v = this.E.harvest.querySelector('b'); if (v) v.textContent = String(s.valley.harvest); }
+      if (s.valley.harvest !== this.harvestN) { this.harvestN = s.valley.harvest; const v = this.E.harvest.querySelector('b'); if (v) countTo(v, s.valley.harvest, 650, s.settings.reduced); }
     }
   }
   private badgeN = -1;
@@ -185,23 +186,37 @@ export class HomeScreen implements Screen {
     nodes.forEach((n) => put(n, 0, 0));
     this.fitTitle();
     this.fitPlay();
-    // a marker the play card still covers (short screens) moves up and left until its name plate clears the card
+    // a marker the play card still covers (short screens) moves up and left until its name plate clears the card;
+    // then every marker is kept inside the free part of the screen: clear of the edges, the dock and the top controls
     const shift: [number, number][] = NODE.map(() => [0, 0]);
-    const P = this.E.play;
-    if (P && P.offsetWidth) {
+    const P = this.E.play, ui = this.el.getBoundingClientRect();
+    if (nodes.length && ui.width) {
       // measure the settled layout: jump the entrance animations (marker pop, card slide) to their end, then put them back
-      const live = [P, ...nodes].flatMap((e) => (e.getAnimations ? e.getAnimations() : [])).filter((x) => Number.isFinite(Number(x.effect?.getComputedTiming().endTime)));
+      const live = [P, ...nodes].flatMap((e) => (e && e.getAnimations ? e.getAnimations() : [])).filter((x) => Number.isFinite(Number(x.effect?.getComputedTiming().endTime)));
       const keep = live.map((x) => x.currentTime);
       live.forEach((x) => { x.currentTime = Number(x.effect!.getComputedTiming().endTime); });
-      const r = P.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
-      const boxes = nodes.map((n) => { const nm = n.querySelector('.node-name') as HTMLElement | null, a = n.getBoundingClientRect(), q = nm ? nm.getBoundingClientRect() : a; return { L: Math.min(a.left, q.left), R: Math.max(a.right, q.right), T: Math.min(a.top, q.top), B: Math.max(a.bottom, q.bottom) }; });
+      const chip = P.querySelector('.pc-step, .pill-goal') as HTMLElement | null;
+      const avoid = [P && P.offsetWidth ? P.getBoundingClientRect() : null, chip && chip.offsetWidth ? chip.getBoundingClientRect() : null].filter((x): x is DOMRect => !!x);
+      const boxes = nodes.map((n) => { const nm = n.querySelector('.node-name') as HTMLElement | null, fl = n.querySelector('.node-flag') as HTMLElement | null, a = n.getBoundingClientRect(), q = nm ? nm.getBoundingClientRect() : a, f = fl ? fl.getBoundingClientRect() : a; return { L: Math.min(a.left, q.left), R: Math.max(a.right, q.right), T: Math.min(a.top, q.top, f.top), B: Math.max(a.bottom, q.bottom) }; });
+      const d = this.E.dock.getBoundingClientRect(), side = d.height > d.width;
+      const tl = (this.el.querySelector('.hud-tl') as HTMLElement).getBoundingClientRect(), tr = (this.el.querySelector('.hud-tr') as HTMLElement).getBoundingClientRect();
       live.forEach((x, k) => { x.currentTime = keep[k]; });
+      const minX = (side && d.width ? d.right : ui.left) + 4, maxX = ui.right - 4, maxY = (!side && d.height ? d.top : ui.bottom) - 3;
       nodes.forEach((n, k) => {
         const i = +(n.style.getPropertyValue('--n') || 0), { L, R, T, B } = boxes[k];
-        if (R <= r.left || L >= r.right || B <= r.top || T >= r.bottom) return;
-        const dy = -Math.min(B - r.top + 6, Math.max(0, T - ui.top - 60));
-        const dx = P.classList.contains('pc-left') ? 0 : -Math.max(0, Math.min(R - r.left + 4, 40));
-        shift[i] = [dx, dy]; put(n, dx, dy);
+        let dx = 0, dy = 0;
+        for (const r of avoid) {
+          if (R + dx <= r.left || L + dx >= r.right || B + dy <= r.top || T + dy >= r.bottom) continue;
+          dy = Math.min(dy, -Math.min(B - r.top + 6, Math.max(0, T - ui.top - 60)));
+          dx = Math.min(dx, P.classList.contains('pc-left') ? 0 : -Math.max(0, Math.min(R - r.left + 4, 40)));
+        }
+        // inside the screen and clear of the dock
+        if (L + dx < minX) dx = minX - L;
+        if (R + dx > maxX) dx = maxX - R;
+        if (B + dy > maxY) dy = maxY - B;
+        // under the top pills and buttons, never behind them
+        for (const q of [tl, tr]) if (L + dx < q.right && R + dx > q.left && T + dy < q.bottom + 2 && B + dy > q.top) dy = Math.max(dy, q.bottom + 2 - T);
+        if (dx || dy) { shift[i] = [Math.round(dx), Math.round(dy)]; put(n, shift[i][0], shift[i][1]); }
       });
     }
     // the path: gentle curves between marker centres, redrawn only on layout changes
@@ -231,19 +246,22 @@ export class HomeScreen implements Screen {
     T.style.left = Math.round(x) + 'px';
   }
   /** The play card sits bottom right; if that covers a map marker, try the bottom left (past the dock). */
-  private fitPlay() {
+  private fitPlay(again = false) {
     const P = this.E.play;
     if (!P) return;
     P.classList.remove('pc-left'); P.style.left = '';
+    const step = P.querySelector('.pc-step, .pill-goal') as HTMLElement | null;
+    if (step && !again) step.style.display = '';
     const ui = this.el.getBoundingClientRect(), d = this.E.dock.getBoundingClientRect(), side = d.height > d.width;
     // with the dock along the bottom, sit just above it
     P.style.bottom = side || !d.height ? '' : Math.round(ui.bottom - d.top + 6) + 'px';
     const cover = () => {
-      const r = P.getBoundingClientRect();
+      const chip = P.querySelector('.pc-step, .pill-goal') as HTMLElement | null;
+      const rs = [P.getBoundingClientRect(), ...(chip && chip.offsetWidth ? [chip.getBoundingClientRect()] : [])];
       let a = 0;
       this.nodes.querySelectorAll('.node-dot, .node-name').forEach((e) => {
-        const q = e.getBoundingClientRect(), w = Math.min(r.right, q.right) - Math.max(r.left, q.left), hh = Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top);
-        if (w > 0 && hh > 0) a += w * hh;
+        const q = e.getBoundingClientRect();
+        for (const r of rs) { const w = Math.min(r.right, q.right) - Math.max(r.left, q.left), hh = Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top); if (w > 0 && hh > 0) a += w * hh; }
       });
       return a;
     };
@@ -252,6 +270,8 @@ export class HomeScreen implements Screen {
     P.classList.add('pc-left');
     P.style.left = Math.round((side ? d.right - ui.left : 0) + 12) + 'px';
     if (cover() >= a0) { P.classList.remove('pc-left'); P.style.left = ''; }
+    // still covering a marker: the small next-step chip above the card gives way (the dock badges say the same)
+    if (!again && step && step.offsetWidth && cover() > 0) { step.style.display = 'none'; this.fitPlay(true); }
   }
   render() {
     const app = this.app, s = app.save, era = this.era, e = ERAS[era], E = this.E;
@@ -290,9 +310,11 @@ export class HomeScreen implements Screen {
     // a new age waiting on the timeline: a dot on the era pill until it is opened
     if (ERA_ORDER.some((x) => x !== era && eraIsNew(s, x))) E.era.append(h('i', { class: 'badge dot', 'aria-label': t('tl.new') }));
     if (eraIsNew(s, era)) { markEraSeen(s, era); app.persist(); }
-    clear(E.stars); E.stars.append(icon('star', 18), h('b', null, eraStars(s, era) + '/15'));
-    if (hasBadge(s, era)) E.stars.append(icon('check', 14));
-    clear(E.harvest); E.harvest.append(harvestIcon(20), h('b', null, String(s.valley.harvest)));
+    // numbers carry a small caption so a new player knows what each counts
+    clear(E.stars); E.stars.append(icon('star', 18), h('span', { class: 'pill-txt' }, h('b', null, eraStars(s, era) + '/15'), h('small', null, t('stars'))));
+    // the era badge is a small crown, so a part count (14/15) is never shown next to a check mark
+    if (hasBadge(s, era)) E.stars.append(h('span', { class: 'pill-badge', title: t('res.badge') }, icon('crown', 13)));
+    clear(E.harvest); E.harvest.append(harvestIcon(20), h('span', { class: 'pill-txt' }, h('b', { 'data-n': String(s.valley.harvest) }, String(s.valley.harvest)), h('small', null, t('harvest'))));
     // dock: every tab badge is the same red count bubble
     clear(E.dock);
     const ready = chestsReady(s); this.badgeN = ready;
@@ -326,26 +348,37 @@ export class HomeScreen implements Screen {
     });
     // play card: what plays next, with the building it will add, then one big button
     clear(E.play);
-    const card = (map: string, sub: string) => {
+    const card = (map: string, sub: string, go?: () => void) => {
       const me = MAP_ERA[map], won = ERAS[me].maps.filter((m) => cleared(s, m)).length;
-      return h('div', { class: 'pc-card' },
+      // the whole card is a tap target for the same action as its Play button
+      return h('div', { class: 'pc-card', title: t('home.tapPlay'), onclick: go },
         h('span', { class: 'pc-art' }, spriteEl(BUILDING(me)[ERAS[me].maps.indexOf(map)], 58, 52)),
         h('span', { class: 'pc-info' }, h('small', null, (s.battle ? t('home.resume') : ERAS[me].maps.indexOf(map) === 4 ? t('home.finale') : t('home.next')) + ' · ' + ERA_NAME[me]), h('b', null, mapName(map)), h('span', null, icon('wave', 14), sub),
           h('span', { class: 'pc-prog', title: t('home.progress') }, h('span', { class: 'pc-bar' }, h('i', { style: `width:${won * 20}%` }), [1, 2, 3, 4].map((k) => h('b', { style: `left:${k * 20}%` }))), t('home.maps', { a: won, b: 5 }))));
     };
     if (s.battle) {
       const sb = s.battle as { cfg: { mapId: string }; st: { wave: number } };
-      if (MAPS[sb.cfg.mapId]) E.play.append(card(sb.cfg.mapId, t('wave') + ' ' + (sb.st.wave + 1)));
-      E.play.append(btn(t('resume'), 'primary big', () => { if (!app.resumeBattle()) this.render(); }, 'play', { id: 'play' }));
+      const go = () => { if (!app.resumeBattle()) this.render(); };
+      if (MAPS[sb.cfg.mapId]) E.play.append(card(sb.cfg.mapId, t('wave') + ' ' + (sb.st.wave + 1), go));
+      E.play.append(btn(t('resume'), 'primary big hero', go, 'play', { id: 'play' }));
     } else if (next) {
       const here = ERAS[era].maps.includes(next);
       const m = MAPS[next];
-      E.play.append(card(next, t('waves', { n: m.waves.length })),
-        btn(t('play'), 'primary big', () => { if (!here) { this.setEra(ERA_ORDER.find((x) => ERAS[x].maps.includes(next))!); } this.briefing(next); }, 'play', { id: 'play' }));
+      const go = () => { if (!here) { this.setEra(ERA_ORDER.find((x) => ERAS[x].maps.includes(next))!); } this.briefing(next); };
+      // a map in another age says which age it is in, even when the card's small header line is hidden
+      E.play.append(card(next, (here ? '' : ERA_NAME[MAP_ERA[next]] + ' · ') + t('waves', { n: m.waves.length }), go), btn(t('play'), 'primary big hero', go, 'play', { id: 'play' }));
     } else E.play.append(h('small', { class: 'pc-done' }, t('allCleared')), btn(t('nav.challenges'), 'primary big', () => this.open('challenges'), 'challenges', { id: 'play' }));
     if (s.goal && TOWER[s.goal]) E.play.prepend(h('button', { class: 'pill pill-goal', type: 'button', onclick: () => this.open('towers') }, icon('pin', 14), h('span', null, t('tryTower') + ': ' + towerName(s.goal))));
+    else {
+      // the next thing worth doing besides the battle: chests waiting, then something to build
+      const nb = builderNews(s, dayKey(Date.now()));
+      const step = ready ? { ic: 'chests', txt: ready > 1 ? t('step.chests', { n: ready }) : t('step.chest'), go: 'chests' } : nb && s.valley.harvest > 0 ? { ic: 'build', txt: t('step.build'), go: 'build' } : null;
+      if (step) E.play.prepend(h('button', { class: 'pill pc-step', type: 'button', onclick: () => this.open(step.go) }, step.ic === 'build' ? vbIcon('build', 14) : icon(step.ic, 14), h('span', null, step.txt), icon('back', 12)));
+    }
+    // the card waits for its final spot (measured again next frame) so it never jumps from one corner to the other
+    E.play.style.visibility = 'hidden';
     this.place();
-    requestAnimationFrame(() => { this.place(); this.homeTips(); }); // again once fonts and the card have their final size
+    requestAnimationFrame(() => { this.place(); E.play.style.visibility = ''; this.homeTips(); }); // again once fonts and the card have their final size
   }
   /** One-time tips on the valley: the first chest and the first Harvest worth spending. */
   private homeTips() {
@@ -422,7 +455,7 @@ export class HomeScreen implements Screen {
         h('section', { class: 'brief-col' },
           ruleKeys(m.rule, m.waves.length).map((k, i) => h('div', { class: 'brief-rule' }, icon('info', 18), h('span', null, i === 0 ? h('small', null, t('brief.rule')) : null, t(k)))),
           h('small', { class: 'label' }, icon('star', 14), t('brief.goals')),
-          h('div', { class: 'goals' }, goalRow(!!rec && rec.stars[0], t('res.starWin')), goalRow(!!rec && rec.stars[1], t('res.starFull')), goalRow(!!rec && rec.stars[2], t('star.' + m.challenge.type, { n: m.challenge.n || 0 }))),
+          h('div', { class: 'goals' }, goalRow(!!rec && rec.stars[0], t('res.starWin')), goalRow(!!rec && rec.stars[1], t('res.starFull')), goalRow(!!rec && rec.stars[2], t('star.' + m.challenge.type, { n: m.challenge.n || 0 }).replace(/\.$/, ''))),
           m.projects ? h('small', { class: 'label' }, icon('flag', 14), t('line.project')) : null,
           m.projects ? h('p', { class: 'brief-proj' }, m.projects.map((p, i) => projectName(p.id) + (rec && rec.projects.includes(i) ? ' ✓' : '')).join('  ·  ')) : null,
           both ? h('div', { class: 'seg' }, m.projects!.map((p, i) => h('button', { class: 'seg-b' + (rec.show === i ? ' on' : ''), type: 'button', onclick: (ev: Event) => { rec.show = i; app.persist(); (ev.currentTarget as HTMLElement).parentElement!.querySelectorAll('.seg-b').forEach((x, k) => x.classList.toggle('on', k === i)); } }, projectName(p.id)))) : null),
@@ -430,7 +463,9 @@ export class HomeScreen implements Screen {
           h('small', { class: 'label' }, icon('chests', 14), t('brief.rewards')),
           h('div', { class: 'brws' }, rewards),
           perks.length ? h('p', { class: 'brief-perks' }, vbIcon('build', 14), ' ' + perks.join(' · ')) : null)),
-      h('div', { class: 'row end' }, btn(firstClear ? t('play') : t('replay'), 'primary big', () => start(), 'play', { id: 'brief-play' })));
+      // short screens: the rewards ride in the footer beside Play (their column is hidden there), so they never need a scroll
+      h('div', { class: 'row end brief-foot' }, h('div', { class: 'brws brws-foot', 'aria-hidden': 'true' }, rewards.map((r) => r.cloneNode(true) as HTMLElement)),
+        btn(firstClear ? t('play') : t('replay'), 'primary big', () => start(), 'play', { id: 'brief-play' })));
     this.host.append(sheet);
     // a tap on the dim backdrop closes the briefing
     this.host.onclick = (ev) => { if (ev.target === this.host) this.close(); };

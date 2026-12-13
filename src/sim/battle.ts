@@ -1117,8 +1117,14 @@ export class Battle {
           break;
         }
         case 'patrol': {
-          const list = this.targets(t, range);
           const route = this.routes[t.rr];
+          // a ground crew stays on its own road: it only chases enemies it can actually reach from there
+          const reach = (s.radius || 30) + 8;
+          const list = s.fly ? this.targets(t, range) : this.targets(t, range).filter((e) => {
+            if (e.r === t.rr) return true;
+            const n = nearestOn(route, e.x, e.y);
+            return n.d <= reach && n.s >= t.s0 - reach && n.s <= t.s1 + reach;
+          });
           t.pats.forEach((p, i) => {
             const e = list.length ? list[Math.min(i, list.length - 1)] : null;
             const v = (s.speed || 80) * DT;

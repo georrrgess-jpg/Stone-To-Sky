@@ -12,8 +12,8 @@ import { EnemyLook, OUT, ROLE_SCALE, drawEnemySprite, drawFigure, drawPatrol, en
 import { Baked, FRAMES, FigCache, POSE_DAZED, POSE_IDLE, POSE_WALK, TINT_FIRE, TINT_FROST, TINT_HASTE, TINT_NONE, TINT_SHIELD, TINT_WHITE } from './figcache';
 import { BOSS_PLAIN_NAME, eraRoleName, t as txt, towerName } from '../strings';
 import { audio } from '../audio';
-import { CAP_LITE, CAP_NORMAL, PK, Particles, glowSprite, sparkle } from './fx';
-import { Ambient, onDeck, padSprite, paintRoads, roadStyleFor } from './scenery';
+import { CAP_LITE, CAP_NORMAL, PK, Particles, beamSprite, drawHalo, drawRim, glowSprite, rimSprite, sparkle } from './fx';
+import { Ambient, onDeck, padSprite, paintLandmark, paintLight, paintRoads, roadStyleFor } from './scenery';
 import { paintBuilding } from './buildings';
 
 type Ctx = CanvasRenderingContext2D;
@@ -45,16 +45,18 @@ const BIG_HIT = new Set(['ball', 'shell', 'boulder', 'rock', 'rocket', 'pot', 's
 const AIMS = new Set(['shot', 'line', 'beam']);
 const TURN_RATE = 7; // rad/s, smooth turret turning (TD brief 5.2)
 const ease = (u: number) => 1 - (1 - u) * (1 - u) * (1 - u);
+/** Seconds of a tower's build animation before the tower itself drops in (the plot is marked out and scaffolded first). */
+const BUILD_LEAD = 0.1;
 function bounce(u: number) { const n = 7.5625, d = 2.75; if (u < 1 / d) return n * u * u; if (u < 2 / d) return n * (u -= 1.5 / d) * u + 0.75; if (u < 2.5 / d) return n * (u -= 2.25 / d) * u + 0.9375; return n * (u -= 2.625 / d) * u + 0.984375; }
 function poly4(c: Ctx, ax: number, ay: number, bx: number, by: number, cx: number, cy: number) { c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(cx, cy); c.closePath(); }
 function angDiff(a: number, b: number) { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; }
 
 interface EVis { ph: number; lx: number; ly: number; face: number; fx: number; flipT: number; lean: number; la: number; born: number; trail: number; hpAt: number; lastHp: number; hitAt: number; lastHitT: number; seen: number; x: number; y: number; role: Role; variant: number; boat: boolean; look: EnemyLook | null; buff: number }
-interface TVis { def: string; lvl: number; branch: number; x: number; y: number; aim: number; face: number; flipT: number; built: number; lvlAt: number; seen: number; muzzle: number; dusted: boolean }
+interface TVis { def: string; lvl: number; branch: number; x: number; y: number; aim: number; face: number; flipT: number; built: number; lvlAt: number; seen: number; muzzle: number; dusted: boolean; shone: boolean }
 interface Corpse { role: Role; variant: number; boat: boolean; face: number; x: number; y: number; t0: number; frame: number; look: EnemyLook | null }
 /** Scratch pose of a painted enemy (reused every call). */
 interface Pose { dx: number; dy: number; rot: number; sx: number; sy: number; pop: number; fade: number; turn: number; sq: number; lift: number; flash: number }
-interface Ghost { key: string; x: number; y: number; t0: number; face: number; sold: boolean }
+interface Ghost { key: string; x: number; y: number; t0: number; face: number; sold: boolean; mat: string; puffed?: boolean }
 /** A coin thrown out of a sold tower: it bursts up in the world, then flies to the supplies counter on screen. */
 interface Flyer { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; hx: number; hy: number; home: number; spin: number }
 /** Money moved by a purchase or a sale, resolved against the battle on the next frame (the sim event carries no amount). */
@@ -141,7 +143,8 @@ export class World {
 
   resize(): boolean {
     const r = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // lite mode also renders fewer pixels: on a slow phone the fill rate at 2x density is most of the frame
+    const dpr = Math.min(window.devicePixelRatio || 1, this.lite ? LITE_DPR : 2);
     const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
     if (w === this.w && h === this.h && dpr === this.dpr) return false;
     this.w = w; this.h = h; this.dpr = dpr;
@@ -354,7 +357,7 @@ export class World {
   private onRemove(e: SimEvent, now: number, sold: boolean) {
     let best: TVis | null = null, bd = 6;
     for (const v of this.tvis.values()) { const d = Math.hypot(v.x - e.x!, v.y - e.y!); if (d < bd) { bd = d; best = v; } }
-    if (best) this.ghosts.push({ key: towerSprite(best.def, best.lvl, best.branch), x: best.x, y: best.y, t0: now, face: best.face, sold });
+    if (best) this.ghosts.push({ key: towerSprite(best.def, best.lvl, best.branch), x: best.x, y: best.y, t0: now, face: best.face, sold, mat: TOWER[best.def] ? TOWER[best.def].material : 'wood' });
     if (this.reducedNow) return;
     this.parts.dust(e.x!, e.y! + 6, 12, 28, 'rgba(214,190,150,0.9)', 60);
     this.parts.ring(e.x!, e.y! + 8, 20, 'rgba(245,236,214,0.85)', 80, 0.5);
@@ -406,12 +409,38 @@ export class World {
     const c = L.getContext('2d')!;
     const k = this.scale * this.dpr;
     c.setTransform(k, 0, 0, k, -this.vx * k, -this.vy * k);
-    // past the painting's edge (only ever under the card rail or top controls) stays a plain dark fill
-    c.fillStyle = '#2e2236'; c.fillRect(this.vx - 4, this.vy - 4, this.w / this.scale + 8, this.h / this.scale + 8);
+    // past the painting's edge (only ever under the card rail, its tray and a safe-area inset): the painting mirrored
+    // across the edge and dimmed, so that strip reads as more valley in shadow rather than an empty dark band
+    const vw = this.w / this.scale, vh = this.h / this.scale;
+    c.fillStyle = '#2e2236'; c.fillRect(this.vx - 4, this.vy - 4, vw + 8, vh + 8);
     const bg = image(bgPath(this.era));
-    if (loaded(bg)) c.drawImage(bg, 0, 0, WORLD_W, WORLD_H);
-    else { c.fillStyle = '#9dc35a'; c.fillRect(0, 0, WORLD_W, WORLD_H); }
+    if (loaded(bg)) {
+      c.drawImage(bg, 0, 0, WORLD_W, WORLD_H);
+      const R = this.vx + vw > WORLD_W + 0.5, B = this.vy + vh > WORLD_H + 0.5;
+      const mirror = (x: number, y: number, w: number, h: number, sx: number, sy: number) => {
+        c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+        c.translate(sx < 0 ? 2 * WORLD_W : 0, sy < 0 ? 2 * WORLD_H : 0); c.scale(sx, sy); c.drawImage(bg, 0, 0, WORLD_W, WORLD_H); c.restore();
+      };
+      const x1 = this.vx + vw + 4, y1 = this.vy + vh + 4;
+      if (R) mirror(WORLD_W, this.vy - 4, x1 - WORLD_W, Math.min(WORLD_H, y1) - this.vy + 4, -1, 1);
+      if (B) mirror(this.vx - 4, WORLD_H, Math.min(WORLD_W, x1) - this.vx + 4, y1 - WORLD_H, 1, -1);
+      if (R && B) mirror(WORLD_W, WORLD_H, x1 - WORLD_W, y1 - WORLD_H, -1, -1);
+      const shade = (x0: number, y0: number, x2: number, y2: number, rx: number, ry: number, rw: number, rh: number) => {
+        const g = c.createLinearGradient(x0, y0, x2, y2);
+        g.addColorStop(0, 'rgba(34,20,40,0.42)'); g.addColorStop(0.35, 'rgba(34,20,40,0.62)'); g.addColorStop(1, 'rgba(34,20,40,0.78)');
+        c.fillStyle = g; c.fillRect(rx, ry, rw, rh);
+      };
+      const reach = 140 / this.scale;
+      if (R) shade(WORLD_W, 0, WORLD_W + reach, 0, WORLD_W, this.vy - 4, x1 - WORLD_W, y1 - this.vy + 4);
+      if (B) shade(0, WORLD_H, 0, WORLD_H + reach, this.vx - 4, WORLD_H, Math.min(WORLD_W, x1) - this.vx + 4, y1 - WORLD_H);
+      // a soft shadow line where the painting ends
+      c.fillStyle = 'rgba(20,10,26,0.35)';
+      if (R) c.fillRect(WORLD_W, this.vy - 4, 2 / this.scale, vh + 8);
+      if (B) c.fillRect(this.vx - 4, WORLD_H, vw + 8, 2 / this.scale);
+    } else { c.fillStyle = '#9dc35a'; c.fillRect(0, 0, WORLD_W, WORLD_H); }
+    if (loaded(bg) && this.map) paintLandmark(c, this.era); // later eras build over the Stone Age standing stone
     if (this.map) { c.save(); c.beginPath(); c.rect(0, 0, WORLD_W, WORLD_H); c.clip(); paintRoads(c, this.map, roadStyleFor(this.era, ERAS[this.era].road), contrast); c.restore(); }
+    if (this.map && !contrast) paintLight(c, this.amb.night); // one soft light over painting and roads, baked here once
   }
 
   private begin(contrast: boolean, dt: number): Ctx {
@@ -479,6 +508,7 @@ export class World {
     this.amb.setup(m.era, m);
     this.bossAlt = m.rule === 'float' || m.rule === 'airship'; // keep in step with altBoss() in ui/dom.ts
     this.parts.cap = this.lite ? CAP_LITE : CAP_NORMAL;
+    if (this.lite && this.dpr > LITE_DPR) this.resize(); // lite just switched on: drop to the lighter pixel density once
     const fs = this.figK * 1.05;
     this.figs.reset(this.scale * this.dpr * fs, m.era);
     this.figs.budget = 18;
@@ -703,8 +733,13 @@ export class World {
     const R = s.radius || 60;
     const x = t.rx, y = t.ry;
     if (d.proj === 'tar') {
-      c.fillStyle = 'rgba(35,28,30,0.55)'; c.beginPath(); c.arc(x, y, R, 0, TAU); c.fill();
-      c.fillStyle = 'rgba(255,255,255,0.10)'; c.beginPath(); c.ellipse(x - R * 0.3, y - R * 0.3, R * 0.4, R * 0.18, -0.3, 0, TAU); c.fill();
+      // a glossy spill rather than a hole: soft toward its edge, an amber lip and highlights
+      const g = c.createRadialGradient(x, y, R * 0.15, x, y, R);
+      g.addColorStop(0, 'rgba(38,26,22,0.62)'); g.addColorStop(0.7, 'rgba(48,32,24,0.48)'); g.addColorStop(1, 'rgba(70,46,26,0.22)');
+      c.fillStyle = g; c.beginPath(); c.arc(x, y, R, 0, TAU); c.fill();
+      c.strokeStyle = 'rgba(176,116,52,0.45)'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, R - 2, 0, TAU); c.stroke();
+      c.fillStyle = 'rgba(255,240,215,0.22)'; c.beginPath(); c.ellipse(x - R * 0.3, y - R * 0.32, R * 0.38, R * 0.13, -0.3, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(255,240,215,0.16)'; c.beginPath(); c.ellipse(x + R * 0.28, y + R * 0.2, R * 0.16, R * 0.06, -0.3, 0, TAU); c.fill();
       if (!calm) for (let i = 0; i < 4; i++) { const u = (now * 0.6 + i * 0.25) % 1; const bx = x + Math.cos(i * 2.3) * R * 0.55, by = y + Math.sin(i * 1.9) * R * 0.45; c.strokeStyle = `rgba(90,80,80,${1 - u})`; c.lineWidth = 1.4; c.beginPath(); c.arc(bx, by, 2 + u * 4, 0, TAU); c.stroke(); }
     } else if (d.proj === 'net') {
       c.fillStyle = 'rgba(190,170,110,0.32)'; c.beginPath(); c.arc(x, y, R, 0, TAU); c.fill();
@@ -766,7 +801,10 @@ export class World {
     if (t) { if (onRoad) { cx = t.rx; cy = t.ry; } else R = b.rangeOf(t); }
     else if (!onRoad) R = b.rangeOf({ def, lvl, branch, x, y } as unknown as Tower);
     R = Math.min(R, 900);
-    c.fillStyle = col === '#ffffff' ? 'rgba(255,255,255,0.10)' : 'rgba(255,120,100,0.10)'; c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.fill();
+    // a soft disc that brightens toward its rim, so the edge of the reach reads at a glance on any ground
+    const ok = col === '#ffffff', rg = c.createRadialGradient(cx, cy, R * 0.15, cx, cy, R);
+    rg.addColorStop(0, ok ? 'rgba(255,250,225,0.04)' : 'rgba(255,120,100,0.05)'); rg.addColorStop(0.78, ok ? 'rgba(255,248,215,0.12)' : 'rgba(255,120,100,0.12)'); rg.addColorStop(1, ok ? 'rgba(255,244,200,0.26)' : 'rgba(255,120,100,0.26)');
+    c.fillStyle = rg; c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.fill();
     c.strokeStyle = 'rgba(40,20,50,0.35)'; c.lineWidth = 4.5; c.stroke();
     c.strokeStyle = col; c.lineWidth = 2.5; c.setLineDash([9, 7]); c.lineDashOffset = this.reducedNow ? 0 : -now * 12; c.stroke(); c.setLineDash([]); c.lineDashOffset = 0;
     if (!t && !this.reducedNow) { // placing: a ring pulses out from the spot to the edge of the reach
@@ -824,9 +862,9 @@ export class World {
     let tv = this.tvis.get(t.id);
     const placedAt = this.placed.get(t.id);
     if (!tv) {
-      tv = { def: t.def, lvl: t.lvl, branch: t.branch, x: t.x, y: t.y, aim: t.aim || Math.PI / 2, face: Math.cos(t.aim || 0) < 0 ? -1 : 1, flipT: -9, built: placedAt !== undefined && now - placedAt < 1 ? placedAt : -9, lvlAt: -9, seen: 0, muzzle: -9, dusted: false };
+      tv = { def: t.def, lvl: t.lvl, branch: t.branch, x: t.x, y: t.y, aim: t.aim || Math.PI / 2, face: Math.cos(t.aim || 0) < 0 ? -1 : 1, flipT: -9, built: placedAt !== undefined && now - placedAt < 1 ? placedAt : -9, lvlAt: -9, seen: 0, muzzle: -9, dusted: false, shone: false };
       this.tvis.set(t.id, tv);
-    } else if (placedAt !== undefined && placedAt > tv.built && (tv.x !== t.x || tv.y !== t.y)) { tv.built = placedAt; tv.dusted = false; } // moved
+    } else if (placedAt !== undefined && placedAt > tv.built && (tv.x !== t.x || tv.y !== t.y)) { tv.built = placedAt; tv.dusted = false; tv.shone = false; } // moved
     if (placedAt !== undefined && now - placedAt > 2) this.placed.delete(t.id);
     if (t.lvl !== tv.lvl || t.branch !== tv.branch) { if (t.lvl >= tv.lvl) tv.lvlAt = now; tv.lvl = t.lvl; tv.branch = t.branch; }
     tv.def = t.def; tv.x = t.x; tv.y = t.y; tv.seen = this.frameNo;
@@ -881,17 +919,23 @@ export class World {
     const box = this.spriteBox(key);
     const trim = ERA_COLOR[d.era].trim;
     // animation terms
-    // build: the tower drops in, squashes on touch-down and settles; dust ring, chips and a shine
-    const bu = (now - tv.built) / 0.62;
-    const drop = bu < 1 && !calm ? -(1 - bounce(Math.max(0, bu))) * 84 : 0;
-    if (bu >= 0.36 && bu < 1 && !tv.dusted && !calm) {
+    // build (about 0.9 s, visual only): a construction ring sweeps round the plot while scaffold poles shoot up; the
+    // tower drops in on a light streak, squashes on touch-down and settles as the scaffold falls away; a shine crosses it
+    const T = calm ? 9 : now - tv.built;
+    const bu = (T - BUILD_LEAD) / 0.5;
+    const drop = T < 0.62 ? (bu < 0 ? -110 : -(1 - bounce(bu)) * 96) : 0;
+    if (bu >= 0.36 && T < 0.62 && !tv.dusted) {
       tv.dusted = true;
-      const P = this.parts;
-      P.dust(t.x, t.y + 10, this.lite ? 6 : 12, 34, 'rgba(214,190,150,0.95)', 70);
-      P.chips(t.x, t.y + 8, this.lite ? 4 : 9, d.material, 90);
-      P.ring(t.x, t.y + 10, 26, 'rgba(255,246,220,0.9)', 110, 0.5);
-      if (!this.lite) P.stars(t.x, t.y, 50, 6, '#fff6c8', 40, 50);
+      const P = this.parts, lite = this.lite;
+      P.dust(t.x, t.y + 10, lite ? 6 : 14, 34, 'rgba(214,190,150,0.95)', 80);
+      P.chips(t.x, t.y + 8, lite ? 4 : 9, d.material, 90);
+      P.ring(t.x, t.y + 10, 26, 'rgba(255,246,220,0.9)', 120, 0.5);
+      if (!lite) { P.ring(t.x, t.y + 10, 18, hexA(trim, 0.85), 70, 0.6); P.glow(t.x, t.y + 6, 10, 44, 'rgba(255,240,200,0.8)', 0.3); P.stars(t.x, t.y, 50, 6, '#fff6c8', 40, 50); }
       this.kick(1.2, 0.14);
+    }
+    if (T >= 0.8 && T < 1.2 && !tv.shone) { // finished: a little crown of sparkles at the top
+      tv.shone = true;
+      if (!this.lite) { this.parts.stars(t.x, t.y, box.h * 0.8, 5, '#fffbe0', 26, 30); this.parts.glow(t.x, t.y, box.h * 0.75, 22, hexA(trim, 0.8), 0.35); }
     }
     const land = (bu - 0.36) / 0.4;
     const squash = land > 0 && land < 1 && !calm ? Math.sin(land * Math.PI) * (1 - land) : 0;
@@ -913,23 +957,33 @@ export class World {
     const fl = (now - tv.flipT) / 0.18;
     const faceX = AIMS.has(d.kind) ? (fl < 1 && !calm ? tv.face * Math.max(0.15, Math.abs(Math.cos(fl * Math.PI / 2 + Math.PI / 2)) ) * (fl < 0.5 ? -1 : 1) : tv.face) : 1;
     const recoilX = kick && !calm ? -Math.cos(tv.aim) * kick * 3 : 0;
-    // ground: era plinth, contact shadow, upgrade rings and aura
-    if (d.kind !== 'zone') { const k = this.scale * this.dpr, spr = padSprite(d.era, k * 1.3), pw = spr.width / k, ph = spr.height / k; c.drawImage(spr, t.x - pw / 2, t.y + 10 - ph / 2, pw, ph); }
-    const fallK = 1 + drop / 120;
-    c.fillStyle = 'rgba(30,20,40,0.30)'; c.beginPath(); c.ellipse(t.x, t.y + 8, 42 * lvlS * fallK, 14 * lvlS * fallK, 0, 0, TAU); c.fill();
-    if (t.lvl >= 2) {
-      const col = BRANCH[Math.max(0, t.branch)];
-      const g = c.createRadialGradient(t.x, t.y - 30, 6, t.x, t.y - 30, 82);
-      const a = calm ? 0.34 : 0.3 + 0.1 * Math.sin(now * 2.4 + t.id);
-      g.addColorStop(0, hexA(col, a)); g.addColorStop(1, hexA(col, 0));
-      c.fillStyle = g; c.fillRect(t.x - 84, t.y - 114, 168, 156);
-      if (!calm && !this.lite && this.frameNo % 9 === t.id % 9) this.parts.add(PK.Ember, t.x + (this.parts.rnd() - 0.5) * 70, t.y + 4 + (this.parts.rnd() - 0.5) * 16, { vz: 26 + this.parts.rnd() * 14, life: 1.1, size: 2, col, drag: 0.3 });
+    const k = this.scale * this.dpr, building = T < 1.3;
+    const brCol = BRANCH[Math.max(0, t.branch)], tierCol = t.lvl >= 2 ? brCol : '#ffe08a';
+    // ground: era plinth, contact shadow, tier rim, aura
+    if (d.kind !== 'zone') {
+      // each tier stands on a wider, taller plinth: a stepped dais (stone, then gilded for a final) under the era plot
+      if (t.lvl >= 1) this.dais(c, t.x, t.y + 10, t.lvl >= 2, brCol, trim);
+      const pk = 1 + 0.1 * Math.min(2, t.lvl), spr = padSprite(d.era, k * 1.3), pw = spr.width / k * pk, ph = spr.height / k * pk;
+      c.drawImage(spr, t.x - pw / 2, t.y + 10 - ph / 2 - (t.lvl >= 1 ? 3 + t.lvl : 0), pw, ph);
     }
+    if (building) this.buildDecal(c, t.x, t.y, T, trim);
+    const fallK = 1 + drop / 160;
+    c.fillStyle = 'rgba(30,20,40,0.30)'; c.beginPath(); c.ellipse(t.x, t.y + 8, 42 * lvlS * fallK, 14 * lvlS * fallK, 0, 0, TAU); c.fill();
+    if (t.lvl >= 2) { // final: a breathing glow in the branch colour behind the tower, and embers drifting up from the base
+      const a = calm ? 0.42 : 0.36 + 0.12 * Math.sin(now * 2.4 + t.id);
+      c.globalAlpha = a; c.drawImage(glowSprite(brCol), t.x - 92, t.y - 118, 184, 168); c.globalAlpha = 1;
+      if (!calm && !this.lite && this.frameNo % 9 === t.id % 9) this.parts.add(PK.Ember, t.x + (this.parts.rnd() - 0.5) * 70, t.y + 4 + (this.parts.rnd() - 0.5) * 16, { vz: 26 + this.parts.rnd() * 14, life: 1.1, size: 2, col: brCol, drag: 0.3 });
+    }
+    const up = now - tv.lvlAt, upOn = !calm && up >= 0 && up < 1.3 && t.lvl >= 1;
+    if (upOn) this.upBeam(c, t.x, t.y, up, t.lvl >= 2, tierCol, false);
     this.towerRings(c, t, trim, now, calm, false);
+    if (upOn) this.climbRings(c, t.x, t.y, up, box.h * lvlS, tierCol, false);
+    if (building) this.scaffold(c, t.x, t.y, T, d.material, false);
     if (selected || hover || (v.linkFor && d.kind !== 'support' && this.linkable(b, v, t))) {
       const col = selected ? '#ffffff' : v.linkFor ? '#ffd65a' : 'rgba(255,255,255,0.75)';
       c.strokeStyle = col; c.lineWidth = 3.5; c.beginPath(); c.ellipse(t.x, t.y + 7, 50 + (calm ? 0 : Math.sin(now * 5) * 2), 19, 0, 0, TAU); c.stroke();
     }
+    if (T < BUILD_LEAD) { this.scaffold(c, t.x, t.y, T, d.material, true); return; } // the tower has not dropped in yet
     // sprite (with outline glow when selected or hovered)
     c.save();
     c.translate(t.x + recoilX, t.y + 22 + drop);
@@ -937,20 +991,37 @@ export class World {
     if (bu < 1 && !calm) c.globalAlpha = Math.min(1, 0.3 + bu * 2);
     if (selected || hover) {
       const o = this.outline(key, box.w, box.h);
-      if (o) { const k = this.scale * this.dpr; c.globalAlpha = selected ? 0.95 : 0.6; c.drawImage(o, -box.w / 2 - 4 / k, -box.h - 4 / k, o.width / k, o.height / k); c.globalAlpha = 1; }
+      if (o) { c.globalAlpha = selected ? 0.95 : 0.6; c.drawImage(o, -box.w / 2 - 4 / k, -box.h - 4 / k, o.width / k, o.height / k); c.globalAlpha = 1; }
+    }
+    if (bu >= 0 && bu < 0.36 && !calm) { // falling: a pale streak trails above the tower
+      const wcv = this.white(key, box.w, box.h);
+      if (wcv) { c.globalAlpha = 0.3 * (1 - bu / 0.36); c.drawImage(wcv, -box.w * 0.32, -box.h * 1.75, box.w * 0.64, box.h * 1.1); c.globalAlpha = Math.min(1, 0.3 + bu * 2); }
     }
     const ok = drawSprite(c, key, 0, 0, 122, 132);
     if (!ok) { c.fillStyle = '#8a6a4a'; c.beginPath(); c.roundRect(-30, -92, 60, 86, 8); c.fill(); }
-    if (flash > 0.02 && ok) { const wcv = this.white(key, box.w, box.h); if (wcv) { c.globalAlpha = flash; c.drawImage(wcv, -box.w / 2, -box.h, box.w, box.h); c.globalAlpha = 1; } }
+    if (flash > 0.02 && ok) { // added light, so the tower glows brighter instead of washing out pale
+      const wcv = this.white(key, box.w, box.h);
+      if (wcv) { c.globalCompositeOperation = 'lighter'; c.globalAlpha = flash * 0.55; c.drawImage(wcv, -box.w / 2, -box.h, box.w, box.h); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; }
+    }
+    if (ok && !calm && ((T > 0.5 && T < 0.92) || (up > 0.25 && up < 0.75 && t.lvl >= 1))) { // a shine sweeps across the new or upgraded tower
+      const q = T < 0.92 ? (T - 0.5) / 0.42 : (up - 0.25) / 0.5, wcv = this.white(key, box.w, box.h);
+      if (wcv) {
+        const bx = -box.w * 0.9 + q * box.w * 1.8, bw = box.w * 0.16;
+        c.save(); c.beginPath(); c.moveTo(bx - bw, 0); c.lineTo(bx + bw, 0); c.lineTo(bx + bw + box.h * 0.45, -box.h); c.lineTo(bx - bw + box.h * 0.45, -box.h); c.closePath(); c.clip();
+        c.globalAlpha = 0.7 * Math.sin(q * Math.PI); c.drawImage(wcv, -box.w / 2, -box.h, box.w, box.h); c.restore();
+      }
+    }
     if (t.dim) { c.globalAlpha = 0.45; c.fillStyle = '#140e28'; c.beginPath(); c.ellipse(0, -box.h * 0.45, box.w * 0.45, box.h * 0.5, 0, 0, TAU); c.fill(); c.globalAlpha = 1; }
     c.restore();
     c.globalAlpha = 1;
     this.towerRings(c, t, trim, now, calm, true);
+    if (upOn) { this.climbRings(c, t.x, t.y, up, box.h * lvlS, tierCol, true); this.upBeam(c, t.x, t.y, up, t.lvl >= 2, tierCol, true); }
+    if (building) this.scaffold(c, t.x, t.y, T, d.material, true);
     const top = t.y + 22 + drop - box.h * sy;
     // level 1: era banner and a golden finial; level 2: branch emblem
     if (t.lvl >= 1) this.bunting(c, t.x, t.y + 22 + drop - box.h * sy * 0.42, box.w * 0.4 * lvlS, trim, now, t.id, calm);
     if (t.lvl >= 2) this.emblem(c, t.x, top - 10, BRANCH[Math.max(0, t.branch)], t.branch, now, calm);
-    else if (t.lvl >= 1) { c.fillStyle = '#f6d36a'; c.strokeStyle = OUT; c.lineWidth = 1.6; star(c, t.x, top - 6, 5.5, 2.4); c.fill(); c.stroke(); }
+    else if (t.lvl >= 1) { c.fillStyle = '#f6d36a'; c.strokeStyle = OUT; c.lineWidth = 2; star(c, t.x, top - 8, 8, 3.4); c.fill(); c.stroke(); c.fillStyle = 'rgba(255,252,225,0.85)'; c.beginPath(); c.arc(t.x - 1.5, top - 9.5, 1.8, 0, TAU); c.fill(); }
     // pennant in the player's trim colour
     if (d.kind !== 'zone') { const pk = Math.max(1, Math.min(1.7, 0.7 / this.scale)); this.pennant(c, t, v.trim, t.x + box.w * 0.36 * lvlS, t.y - 70 * lvlS + drop, now, calm, pk); }
     // idle life: smoke from kilns and engines, a glow on tech towers
@@ -1013,27 +1084,108 @@ export class World {
     this.whites.set(ck, cv);
     return cv;
   }
-  /** Upgrade rings round the base: the back half is drawn before the sprite and the front half after it. */
+  /**
+   * The tier rim round the base (baked, see fx.rimSprite): the back half is drawn before the sprite, the front half after
+   * it. A final tower also has three motes of light circling it; a glint runs along the front of any upgraded rim now and
+   * then.
+   */
   private towerRings(c: Ctx, t: Tower, trim: string, now: number, calm: boolean, front: boolean) {
-    const a0 = front ? 0 : Math.PI, a1 = front ? Math.PI : TAU;
-    if (t.lvl >= 1) {
-      // a metal rim round the base that stays: polished silver after the first upgrade, gold after the final one
-      const glow = calm ? 0.6 : 0.5 + 0.25 * Math.sin(now * 3 + t.id), gold = t.lvl >= 2;
-      c.lineCap = 'butt';
-      c.strokeStyle = hexA(trim, glow * 0.5); c.lineWidth = 12; c.beginPath(); c.ellipse(t.x, t.y + 9, 50, 18, 0, a0, a1); c.stroke();
-      c.strokeStyle = OUT; c.lineWidth = 8; c.stroke();
-      c.strokeStyle = gold ? '#e8b23a' : '#b9c3cf'; c.lineWidth = 5.6; c.stroke();
-      c.strokeStyle = gold ? '#fff0a8' : '#f4f8fc'; c.lineWidth = 1.8; c.beginPath(); c.ellipse(t.x, t.y + 8, 50, 17.4, 0, a0, a1); c.stroke();
-      if (front) for (let i = 0; i < 3; i++) { // rivets on the front of the rim
-        const q = Math.PI * (0.25 + i * 0.25), rx = t.x + Math.cos(q) * 50, ry = t.y + 9 + Math.sin(q) * 18;
-        c.fillStyle = gold ? '#fff6c8' : '#ffffff'; c.beginPath(); c.arc(rx, ry, 1.8, 0, TAU); c.fill();
+    if (t.lvl < 1) return;
+    const k = this.scale * this.dpr, br = BRANCH[Math.max(0, t.branch)];
+    drawRim(c, rimSprite(t.lvl >= 2 ? 2 : 1, trim, br, k), t.x, t.y + 9, front);
+    if (calm) return;
+    if (t.lvl >= 2 && !this.lite) for (let i = 0; i < 3; i++) {
+      const a = now * 1.1 + (i * TAU) / 3 + t.id, sn = Math.sin(a);
+      if ((sn >= 0) !== front) continue;
+      const x = t.x + Math.cos(a) * 60, y = t.y + 9 + sn * 23 - 6 - Math.sin(now * 3 + i) * 3;
+      c.drawImage(glowSprite(br), x - 8, y - 8, 16, 16);
+      c.fillStyle = '#ffffff'; c.beginPath(); c.arc(x, y, 1.6, 0, TAU); c.fill();
+    }
+    const g = (now * 0.27 + t.id * 0.37) % 1;
+    if (front && g < 0.22) { // a glint runs along the front of the rim
+      const q = g / 0.22, a = Math.PI * (0.05 + q * 0.9), x = t.x + Math.cos(a) * 50, y = t.y + 9 + Math.sin(a) * 18, r = 5.5 * Math.sin(q * Math.PI);
+      c.fillStyle = 'rgba(255,255,240,0.95)'; sparkle(c, x, y, r, q * 2); c.fill();
+    }
+  }
+  /** The stepped dais under an upgraded tower: a stone step for level 1, a gilded one edged in the branch colour for a final. */
+  private dais(c: Ctx, x: number, y: number, fin: boolean, br: string, trim: string) {
+    const rx = fin ? 50 : 45, ry = fin ? 19 : 17, h = fin ? 9 : 6;
+    c.fillStyle = 'rgba(30,20,40,0.32)'; c.beginPath(); c.ellipse(x, y + h + 2, rx + 3, ry + 2, 0, 0, TAU); c.fill();
+    c.fillStyle = fin ? '#9a7430' : '#7d7262'; c.beginPath(); c.ellipse(x, y + h, rx, ry, 0, 0, Math.PI); c.lineTo(x - rx, y); c.ellipse(x, y, rx, ry, 0, Math.PI, 0, true); c.closePath(); c.fill();
+    c.strokeStyle = OUT; c.lineWidth = 1.6; c.stroke();
+    c.fillStyle = fin ? '#e9cf86' : '#cbbfa6'; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, TAU); c.fill();
+    c.strokeStyle = fin ? br : trim; c.lineWidth = fin ? 3 : 2; c.beginPath(); c.ellipse(x, y, rx - 3, ry - 1.5, 0, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(255,250,230,0.6)'; c.lineWidth = 1.2; c.beginPath(); c.ellipse(x, y, rx, ry, 0, Math.PI * 1.1, Math.PI * 1.9); c.stroke();
+  }
+  /** Build: a ring in the era trim sweeps round the plot with ticks popping in behind it, then fades. */
+  private buildDecal(c: Ctx, x: number, y: number, T: number, trim: string) {
+    const td = T - 0.28; // after touch-down a ring of trodden earth stays round the base for a moment
+    if (td > 0 && td < 1) { c.fillStyle = `rgba(74,52,30,${(0.26 * (1 - td)).toFixed(3)})`; c.beginPath(); c.ellipse(x, y + 10, 50 + td * 6, 19 + td * 2, 0, 0, TAU); c.fill(); }
+    const a = T < 0.55 ? 1 : Math.max(0, 1 - (T - 0.55) / 0.35);
+    if (a <= 0) return;
+    const s = ease(Math.min(1, T / 0.24)), a0 = -Math.PI / 2, a1 = a0 + s * TAU, cy = y + 9;
+    c.globalAlpha = a * 0.22; c.fillStyle = trim; c.beginPath(); c.ellipse(x, cy, 46 * s, 17 * s, 0, 0, TAU); c.fill();
+    c.globalAlpha = a; c.lineCap = 'round';
+    c.beginPath(); c.ellipse(x, cy, 47, 17.5, 0, a0, a1);
+    c.strokeStyle = 'rgba(40,20,50,0.55)'; c.lineWidth = 5.5; c.stroke();
+    c.strokeStyle = trim; c.lineWidth = 3.4; c.stroke();
+    c.strokeStyle = '#fffbe6'; c.lineWidth = 1.2; c.stroke();
+    for (let i = 0; i < 8; i++) { // ticks round the ring, each popping out as the sweep passes it
+      const ai = a0 + (i / 8) * TAU, q = (s * TAU - (i / 8) * TAU) / 0.9;
+      if (q <= 0) continue;
+      const L = 7 * Math.min(1, q), ca = Math.cos(ai), sa = Math.sin(ai);
+      c.strokeStyle = '#fffbe6'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(x + ca * 51, cy + sa * 19); c.lineTo(x + ca * (51 + L), cy + sa * (19 + L * 0.38)); c.stroke();
+    }
+    c.globalAlpha = 1;
+  }
+  /** Build: four scaffold poles shoot up round the plot, hold while the tower lands, then topple outward and fade. */
+  private scaffold(c: Ctx, x: number, y: number, T: number, mat: string, front: boolean) {
+    if (T > 0.62) return;
+    const rise = ease(Math.min(1, T / 0.2)), q = Math.max(0, (T - 0.34) / 0.28), fall = q * q;
+    const H = 88 * rise, a = 1 - q;
+    const col = mat === 'wood' || mat === 'clay' ? '#a8763e' : mat === 'stone' ? '#b8ad98' : mat === 'tech' ? '#9fe4ee' : '#7d848e';
+    const pts = front ? [[-34, 13], [34, 13]] : [[-28, -4], [28, -4]];
+    c.globalAlpha = a; c.lineCap = 'round';
+    const tops: [number, number][] = [];
+    for (const [px, py] of pts) {
+      const sgn = px < 0 ? -1 : 1, ang = sgn * fall * 1.1, bx = x + px, by = y + py;
+      const tx = bx + Math.sin(ang) * H, ty = by - Math.cos(ang) * H;
+      tops.push([tx, ty]);
+      c.strokeStyle = OUT; c.lineWidth = 4.4; c.beginPath(); c.moveTo(bx, by); c.lineTo(tx, ty); c.stroke();
+      c.strokeStyle = col; c.lineWidth = 2.4; c.stroke();
+    }
+    if (q < 0.4 && H > 20) { // two cross bars between the pair
+      for (const f of [0.42, 0.82]) {
+        const [b0, b1] = pts, l = [x + b0[0] + (tops[0][0] - x - b0[0]) * f, y + b0[1] + (tops[0][1] - y - b0[1]) * f], r = [x + b1[0] + (tops[1][0] - x - b1[0]) * f, y + b1[1] + (tops[1][1] - y - b1[1]) * f];
+        c.strokeStyle = OUT; c.lineWidth = 3.6; c.beginPath(); c.moveTo(l[0], l[1]); c.lineTo(r[0], r[1]); c.stroke();
+        c.strokeStyle = col; c.lineWidth = 1.8; c.stroke();
       }
+      if (mat === 'tech') for (const [tx, ty] of tops) c.drawImage(glowSprite('rgb(126,232,242)'), tx - 7, ty - 7, 14, 14);
     }
-    if (t.lvl >= 2) {
-      c.strokeStyle = BRANCH[Math.max(0, t.branch)]; c.lineWidth = 3.4; c.setLineDash([10, 6]); c.lineDashOffset = calm ? 0 : -now * 14;
-      c.beginPath(); c.ellipse(t.x, t.y + 9, 57, 21, 0, a0, a1); c.stroke(); c.setLineDash([]); c.lineDashOffset = 0;
+    c.globalAlpha = 1;
+  }
+  /** Upgrade: three halo rings climb the tower, the back half of each behind the sprite and the front half before it. */
+  private climbRings(c: Ctx, x: number, y: number, up: number, h: number, col: string, front: boolean) {
+    for (let i = 0; i < 3; i++) {
+      const q = (up - i * 0.12) / 0.62;
+      if (q <= 0 || q >= 1) continue;
+      const e = ease(q), r = 54 - e * 22;
+      c.globalAlpha = Math.sin(q * Math.PI) * 0.95;
+      drawHalo(c, col, x, y + 9 - e * h * 0.95, r, r * 0.38, front);
     }
-    c.lineCap = 'round';
+    c.globalAlpha = 1;
+  }
+  /** Upgrade: a column of light through the tower (taller and brighter for a final); the front pass is a faint narrow core. */
+  private upBeam(c: Ctx, x: number, y: number, up: number, fin: boolean, col: string, front: boolean) {
+    const D = fin ? 1.25 : 0.9, u = up / D;
+    if (u >= 1) return;
+    const env = Math.sin(Math.min(1, u * 5) * Math.PI * 0.5) * (1 - u * u);
+    const w = (fin ? 74 : 50) * (0.6 + 0.4 * Math.min(1, u * 4)), h = (fin ? 380 : 250) * (0.55 + 0.45 * ease(Math.min(1, u * 3)));
+    c.globalAlpha = env * (front ? 0.35 : 0.9);
+    const ww = front ? w * 0.45 : w;
+    c.drawImage(beamSprite(col), x - ww / 2, y + 16 - h, ww, h);
+    c.globalAlpha = 1;
   }
   private linkable(b: Battle, v: BattleView, t: Tower) { const s = b.tower(v.linkFor); return !!s && Math.hypot(t.x - s.x, t.y - s.y) <= b.rangeOf(s); }
   /** Level 1 trim: a garland of small flags in the era colour draped across the sprite. */
@@ -1075,24 +1227,39 @@ export class World {
     if (t.def === 'sunmirror' && Math.sin(now * 1.3 + t.id) > 0.92) { c.fillStyle = 'rgba(255,252,230,0.9)'; star(c, t.x - 6, top + 30, 6, 1.8, now); c.fill(); }
     if (mat === 'tech') { const a = 0.35 + 0.25 * Math.sin(now * 3 + t.id); c.fillStyle = `rgba(110,230,245,${a})`; c.beginPath(); c.arc(t.x, top + 16, 4 + Math.sin(now * 3 + t.id) * 1.2, 0, TAU); c.fill(); }
   }
-  /** A removed tower: a sold one pops and flashes, then sinks and shrinks into the dust; an undone one just sinks away. */
+  /**
+   * A removed tower: a sold one pops and flashes, then splits down the middle and its two halves topple outward into a
+   * puff of dust (the coins fly to the counter separately); an undone one just sinks away.
+   */
   private ghostDraw(c: Ctx, g: Ghost, now: number) {
     const u = (now - g.t0) / 0.6; if (u >= 1) return;
-    c.save(); c.beginPath(); c.rect(g.x - 90, g.y - 200, 180, 222); c.clip();
     if (g.sold && !this.reducedNow) {
       const p = Math.min(1, u / 0.14), q = Math.max(0, (u - 0.14) / 0.86), e = ease(q);
-      const sc = (1 + Math.sin(p * Math.PI) * 0.08) * (1 - e * 0.5);
-      c.globalAlpha = 1 - q * q;
-      c.translate(g.x, g.y + 22 + e * 46); c.rotate(Math.sin(q * 26) * 0.05 * (1 - q)); c.scale(g.face * sc * (1 + e * 0.12), sc * (1 - e * 0.25));
-      drawSprite(c, g.key, 0, 0, 122, 132);
-      const bx = this.spriteBox(g.key), wcv = this.white(g.key, bx.w, bx.h);
-      if (wcv) { c.globalAlpha = Math.max(0, 0.85 - u * 2.2); c.drawImage(wcv, -bx.w / 2, -bx.h, bx.w, bx.h); }
+      if (q > 0.3 && !g.puffed) {
+        g.puffed = true;
+        this.parts.dust(g.x, g.y + 8, this.lite ? 5 : 10, 30, 'rgba(214,190,150,0.9)', 70);
+        if (!this.lite) this.parts.chips(g.x, g.y - 20, 6, g.mat, 80);
+      }
+      const bx = this.spriteBox(g.key), wcv = this.white(g.key, bx.w, bx.h), sc = 1 + Math.sin(p * Math.PI) * 0.1;
+      for (const side of [-1, 1]) {
+        c.save();
+        c.translate(g.x + side * (2 + e * 16), g.y + 22 + e * 24);
+        c.rotate(side * e * e * 0.55);
+        c.scale(g.face * sc * (1 - e * 0.2), sc * (1 - e * 0.3));
+        c.beginPath(); c.rect(side < 0 ? -bx.w : 0, -bx.h - 12, bx.w, bx.h + 24); c.clip();
+        c.globalAlpha = 1 - q * q * q;
+        drawSprite(c, g.key, 0, 0, 122, 132);
+        if (wcv) { c.globalAlpha = Math.max(0, 0.85 - u * 2.4); c.drawImage(wcv, -bx.w / 2, -bx.h, bx.w, bx.h); }
+        c.restore();
+      }
     } else {
+      c.save(); c.beginPath(); c.rect(g.x - 90, g.y - 200, 180, 222); c.clip();
       c.globalAlpha = 1 - u;
       c.translate(g.x, g.y + 22 + ease(u) * 60); c.scale(g.face * (1 - u * 0.1), 1 - u * 0.2);
       drawSprite(c, g.key, 0, 0, 122, 132);
+      c.restore();
     }
-    c.restore(); c.globalAlpha = 1;
+    c.globalAlpha = 1;
   }
   /** The tower being placed, hovering over its spot with its name and price above it. */
   private placeGhost(c: Ctx, b: Battle, def: string, site: { id: string; x: number; y: number }, now: number) {
@@ -1407,10 +1574,18 @@ export class World {
       c.fillStyle = '#c2372f'; c.beginPath(); c.roundRect(x0 + 3, py + 3, gw + 10, 10, 5); c.fill();
       c.fillStyle = '#fff3dc'; c.fillText(tag, x0 + 8 + gw / 2, py + 8.5);
       c.font = '900 12px Nunito, sans-serif'; c.fillStyle = '#ffd36a'; c.fillText(name, x0 + gw + 19 + tw / 2, py + 8.5);
-      // the bar itself, in screen pixels
+      // the bar itself, in screen pixels, on a dark plate with a gold rim; a crowned disc caps its left end
+      c.fillStyle = 'rgba(28,12,34,0.9)'; c.beginPath(); c.roundRect(cx - bw / 2 - 5, y - 4, bw + 10, bh2 + 8, (bh2 + 8) / 2); c.fill();
+      c.strokeStyle = 'rgba(255,214,106,0.85)'; c.lineWidth = 1.2; c.stroke();
       const s0 = this.scale; this.scale = 1;
-      this.healthBar(c, cx, y, bw, bh2, bh.f, bh.trail);
+      this.healthBar(c, cx + 6, y, bw - 12, bh2, bh.f, bh.trail);
       this.scale = s0;
+      c.fillStyle = 'rgba(30,12,30,0.5)'; for (let i = 1; i < 4; i++) c.fillRect(cx + 6 - (bw - 12) / 2 + ((bw - 12) * i) / 4 - 0.5, y + 1.5, 1, bh2 - 3);
+      const dx = cx - bw / 2 - 2, dy = y + bh2 / 2, pulse = calm ? 0 : Math.max(0, Math.sin(now * 4)) * 0.08;
+      c.save(); c.translate(dx, dy); c.scale(1 + pulse, 1 + pulse);
+      c.fillStyle = '#c2372f'; c.strokeStyle = '#ffd36a'; c.lineWidth = 1.5; c.beginPath(); c.arc(0, 0, 9, 0, TAU); c.fill(); c.stroke();
+      c.fillStyle = '#ffd36a'; c.strokeStyle = 'rgba(40,10,20,0.9)'; c.lineWidth = 1; c.beginPath(); c.moveTo(-5.5, 3.5); c.lineTo(-5.5, -3); c.lineTo(-2.7, 0); c.lineTo(0, -4.5); c.lineTo(2.7, 0); c.lineTo(5.5, -3); c.lineTo(5.5, 3.5); c.closePath(); c.fill(); c.stroke();
+      c.restore();
       c.globalAlpha = 1;
     }
     // arrival banner: a ribbon with the boss's name, popping in and fading after two seconds
@@ -1713,23 +1888,39 @@ export class World {
     if (this.gateHealth < 0) this.gateHealth = st.health;
     this.gateHealth += (st.health - this.gateHealth) * 0.15;
     const hit = now - this.gateHit;
-    const shk = hit < 0.45 && !calm ? Math.sin(hit * 50) * 3 * (1 - hit / 0.45) : 0;
-    const w = 76;
-    const x = Math.min(g.x - 20, this.vx + (this.w - this.pad.r) / this.scale - w / 2 - 8) + shk, y = Math.max(g.y - 96, this.vy + this.pad.t / this.scale + 20);
+    // drawn at a steady size on screen (about 64 x 22 px on a phone, a little larger on big screens)
+    const k = Math.max(0.9, Math.min(2.4, 0.86 / this.scale));
+    const shk = hit < 0.45 && !calm ? Math.sin(hit * 50) * 3 * k * (1 - hit / 0.45) : 0;
+    const w = 66 * k, hh = 22 * k;
+    const x = Math.min(g.x - 20, this.vx + (this.w - this.pad.r) / this.scale - w / 2 - 8 / this.scale) + shk;
+    const y = Math.max(g.y - 84 - hh / 2, this.vy + this.pad.t / this.scale + hh / 2 + 6 / this.scale);
     const f = Math.max(0, Math.min(1, st.health / Math.max(1, st.healthMax))), fs = Math.max(0, Math.min(1, this.gateHealth / Math.max(1, st.healthMax)));
-    const red = hit < 0.6;
-    c.fillStyle = red ? '#7a1f2a' : '#4a2242'; c.strokeStyle = '#fff3c4'; c.lineWidth = 2;
-    c.beginPath(); c.roundRect(x - w / 2, y - 13, w, 26, 13); c.fill(); c.stroke();
-    // little gate icon
-    c.fillStyle = '#e0483c'; c.strokeStyle = OUT; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x - w / 2 + 8, y + 7); c.lineTo(x - w / 2 + 8, y - 3); c.arc(x - w / 2 + 14, y - 3, 6, Math.PI, 0); c.lineTo(x - w / 2 + 20, y + 7); c.closePath(); c.fill(); c.stroke();
-    c.fillStyle = '#fff3c4'; c.fillRect(x - w / 2 + 13.2, y - 2, 1.6, 9);
-    // bar
-    const bx = x - w / 2 + 25, bw = w - 31;
-    c.fillStyle = 'rgba(0,0,0,0.35)'; c.beginPath(); c.roundRect(bx, y - 4, bw, 8, 4); c.fill();
-    if (fs > f) { c.fillStyle = '#fff1c4'; c.beginPath(); c.roundRect(bx, y - 4, bw * fs, 8, 4); c.fill(); }
-    c.fillStyle = f > 0.5 ? '#7ed957' : f > 0.25 ? '#f6c12e' : '#f0643c'; c.beginPath(); c.roundRect(bx, y - 4, Math.max(3, bw * f), 8, 4); c.fill();
-    c.font = '900 11px Nunito, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3; c.strokeStyle = 'rgba(40,20,50,0.9)';
-    c.strokeText(String(st.health), bx + bw / 2, y + 0.5); c.fillStyle = '#ffffff'; c.fillText(String(st.health), bx + bw / 2, y + 0.5);
+    const red = hit < 0.6, low = f <= 0.25;
+    const x0 = x - w / 2, y0 = y - hh / 2;
+    // low gate: a red ring breathes out from the chip
+    if (low && !calm) { const q = (now * 1.1) % 1; c.strokeStyle = `rgba(240,90,60,${0.75 * (1 - q)})`; c.lineWidth = 2.5 * k; c.beginPath(); c.roundRect(x0 - q * 7 * k, y0 - q * 5 * k, w + q * 14 * k, hh + q * 10 * k, hh / 2 + q * 5 * k); c.stroke(); }
+    // plate: dark plum (red when just hit) with a gold rim and a soft drop shadow
+    c.fillStyle = 'rgba(20,10,26,0.35)'; c.beginPath(); c.roundRect(x0, y0 + 2 * k, w, hh, hh / 2); c.fill();
+    c.fillStyle = red ? '#8a2230' : '#3e1a38'; c.beginPath(); c.roundRect(x0, y0, w, hh, hh / 2); c.fill();
+    c.strokeStyle = red ? '#ffd0b8' : '#f2c46a'; c.lineWidth = 1.6 * k; c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.12)'; c.beginPath(); c.roundRect(x0 + 2 * k, y0 + 1.5 * k, w - 4 * k, hh * 0.42, hh * 0.3); c.fill();
+    // gate badge on the left: a round enamel disc with a little arched door, beating when the gate is low
+    const bxc = x0 + hh / 2, bs = (low && !calm ? 1 + 0.12 * Math.max(0, Math.sin(now * 7)) : 1) * (red && !calm ? 1.12 : 1);
+    c.save(); c.translate(bxc, y); c.scale(bs * k, bs * k);
+    c.fillStyle = low ? '#ffb2a2' : '#f3e2bf'; c.strokeStyle = '#2a1226'; c.lineWidth = 1.4; c.beginPath(); c.arc(0, 0, 9.5, 0, TAU); c.fill(); c.stroke();
+    c.fillStyle = '#d8432e'; c.beginPath(); c.moveTo(-5, 6); c.lineTo(-5, -1); c.arc(0, -1, 5, Math.PI, 0); c.lineTo(5, 6); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = '#2a1226'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, -5.5); c.lineTo(0, 6); c.moveTo(-5, 1.5); c.lineTo(5, 1.5); c.stroke();
+    c.restore();
+    // bar: a pale trail drains behind the colour; ticks split it into quarters
+    const bx = x0 + hh + 2 * k, bw = w - hh - 7 * k, by = y - 3.5 * k, bh = 7 * k;
+    c.fillStyle = 'rgba(0,0,0,0.45)'; c.beginPath(); c.roundRect(bx, by, bw, bh, bh / 2); c.fill();
+    if (fs > f) { c.fillStyle = '#fff1c4'; c.beginPath(); c.roundRect(bx, by, bw * fs, bh, bh / 2); c.fill(); }
+    c.fillStyle = hpColour(f); c.beginPath(); c.roundRect(bx, by, Math.max(bh, bw * f), bh, bh / 2); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.4)'; c.fillRect(bx + bh / 2, by + bh * 0.18, Math.max(0, bw * f - bh), bh * 0.28);
+    c.fillStyle = 'rgba(30,12,30,0.55)'; for (let i = 1; i < 4; i++) c.fillRect(bx + (bw * i) / 4 - 0.5 * k, by + 1 * k, 1 * k, bh - 2 * k);
+    // the number, outlined so it reads over the bar
+    c.font = `900 ${(10.5 * k).toFixed(1)}px Nunito, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = 3 * k; c.strokeStyle = 'rgba(30,12,30,0.95)';
+    c.strokeText(String(st.health), bx + bw / 2, y + 0.5 * k); c.fillStyle = '#ffffff'; c.fillText(String(st.health), bx + bw / 2, y + 0.5 * k);
     c.textBaseline = 'alphabetic';
   }
 
@@ -1753,18 +1944,12 @@ export class World {
         case 'burst': { const r = (f.a || 50) * (0.4 + 0.6 * ease(u)); const col = f.s === 'rocket' ? ['255,90,90', '255,211,106', '126,224,255', '181,138,217'][Math.floor(f.x + f.y) & 3] : f.s === 'horn' ? '255,214,90' : f.s === 'water' ? '150,205,250' : f.s === 'pot' ? '255,150,50' : f.s === 'pulse' ? '90,220,240' : f.s === 'press' ? '235,235,235' : f.s === 'ball' || f.s === 'shell' ? '255,190,90' : '230,205,160'; c.strokeStyle = `rgba(${col},${inv})`; c.lineWidth = 5 * inv + 1; c.beginPath(); c.arc(f.x, f.y, r, 0, TAU); c.stroke(); if (u < 0.3 && (f.s === 'ball' || f.s === 'shell' || f.s === 'pot')) { c.fillStyle = `rgba(255,236,170,${1 - u / 0.3})`; c.beginPath(); c.arc(f.x, f.y - 6, (f.a || 50) * 0.35, 0, TAU); c.fill(); } break; }
         case 'gatehit': { c.strokeStyle = `rgba(230,60,50,${inv})`; c.lineWidth = 5; c.beginPath(); c.arc(f.x, f.y - 20, 12 + u * 40, 0, TAU); c.stroke(); this.floater(f, '-' + (f.n || 1), f.y - 40, u, reduced, '#ff8a78', 'rgba(60,8,18,0.95)'); break; }
         case 'place': { // the landing shock ring arrives when the dropped tower touches down
-          const q = Math.max(0, (f.t - 0.2) / (f.dur - 0.2)); if (q <= 0) break;
+          const q = Math.max(0, (f.t - 0.28) / (f.dur - 0.28)); if (q <= 0) break;
           c.strokeStyle = `rgba(245,236,214,${1 - q})`; c.lineWidth = 4 * (1 - q) + 1; c.beginPath(); c.ellipse(f.x, f.y + 8, 30 + ease(q) * 46, 12 + ease(q) * 18, 0, 0, TAU); c.stroke(); break;
         }
         case 'sell': case 'undo': c.strokeStyle = `rgba(245,236,214,${inv})`; c.lineWidth = 4; c.beginPath(); c.ellipse(f.x, f.y + 6, 30 + u * 34, 12 + u * 14, 0, 0, TAU); c.stroke(); break;
         case 'upgrade': case 'final': case 'boost': {
           const col = f.c || (f.type === 'final' ? '#ffc85a' : '#ffe25a');
-          if (!reduced && f.type !== 'boost') { // a column of light rising through the tower
-            const pw = (f.type === 'final' ? 70 : 54) * Math.sin(Math.min(1, u * 1.6) * Math.PI * 0.5) * (1 - u * 0.6), ph = 240 * (0.6 + 0.4 * ease(Math.min(1, u * 2)));
-            c.globalAlpha = inv * 0.75; c.drawImage(glowSprite(col), f.x - pw, f.y + 10 - ph, pw * 2, ph);
-            c.globalAlpha = inv * 0.9; c.drawImage(glowSprite('#ffffff'), f.x - pw * 0.3, f.y + 4 - ph * 0.9, pw * 0.6, ph * 0.9);
-            c.globalAlpha = 1;
-          }
           c.strokeStyle = hexA(col, inv); c.lineWidth = 4 * inv + 1; c.beginPath(); c.ellipse(f.x, f.y + 6, 30 + u * 40, 11 + u * 15, 0, 0, TAU); c.stroke();
           if (!reduced && f.type !== 'boost') { // rising light rays
             for (let i = 0; i < (f.type === 'final' ? 7 : 4); i++) { const ox = (i - (f.type === 'final' ? 3 : 1.5)) * 13, h = 40 + ((i * 37) % 30); c.strokeStyle = hexA(col, inv * 0.7); c.lineWidth = 4; c.beginPath(); c.moveTo(f.x + ox, f.y - 10 - u * 30); c.lineTo(f.x + ox, f.y - 10 - u * 30 - h * inv); c.stroke(); }
@@ -1794,9 +1979,18 @@ export class World {
           const a = u < 0.65 ? 1 : 1 - (u - 0.65) / 0.35;
           c.globalAlpha = a; c.font = `900 ${(15 * k).toFixed(1)}px Nunito, sans-serif`; c.textAlign = 'left'; c.textBaseline = 'middle';
           const tw = c.measureText(f.s!).width, r = 6.5 * k, x0 = f.x - (tw + r * 2 + 3 * k) / 2;
-          c.fillStyle = '#9a6a16'; c.beginPath(); c.arc(x0 + r, y + 1, r, 0, TAU); c.fill();
-          c.fillStyle = '#f6c12e'; c.beginPath(); c.arc(x0 + r, y, r * 0.9, 0, TAU); c.fill();
-          c.fillStyle = '#fff3b0'; c.fillRect(x0 + r - 0.8 * k, y - r * 0.5, 1.6 * k, r);
+          if (gain) { // a coin for rewards
+            c.fillStyle = '#9a6a16'; c.beginPath(); c.arc(x0 + r, y + 1, r, 0, TAU); c.fill();
+            c.fillStyle = '#f6c12e'; c.beginPath(); c.arc(x0 + r, y, r * 0.9, 0, TAU); c.fill();
+            c.fillStyle = '#fff3b0'; c.fillRect(x0 + r - 0.8 * k, y - r * 0.5, 1.6 * k, r);
+          } else { // spending: the supplies crate, as on the HUD and the rail
+            const h = r * 0.95;
+            c.fillStyle = '#5a3412'; c.fillRect(x0 - 0.5 * k, y - h - 0.5 * k + 1, r * 2 + k, h * 2 + k);
+            c.fillStyle = '#c98a3e'; c.fillRect(x0 + 0.6 * k, y - h + 0.6 * k, r * 2 - 1.2 * k, h * 2 - 1.2 * k);
+            c.strokeStyle = '#7a4a1c'; c.lineWidth = 1.3 * k; c.beginPath();
+            c.moveTo(x0 + 0.6 * k, y); c.lineTo(x0 + r * 2 - 0.6 * k, y);
+            c.moveTo(x0 + 1.2 * k, y - h + 1.2 * k); c.lineTo(x0 + r * 2 - 1.2 * k, y + h - 1.2 * k); c.stroke();
+          }
           c.lineWidth = 4.5 * k; c.lineJoin = 'round'; c.strokeStyle = gain ? 'rgba(74,44,10,0.95)' : 'rgba(60,26,50,0.92)'; c.strokeText(f.s!, x0 + r * 2 + 3 * k, y + 0.5);
           c.fillStyle = gain ? '#ffd84a' : '#fff1dc'; c.fillText(f.s!, x0 + r * 2 + 3 * k, y + 0.5);
           c.textBaseline = 'alphabetic'; c.globalAlpha = 1;
@@ -1809,6 +2003,8 @@ export class World {
   }
 }
 
+/** Pixel density cap in lite mode (full mode caps at 2). */
+const LITE_DPR = 1.4;
 function planningOrIdle(phase: string) { return phase === 'plan'; }
 const hexCache = new Map<string, string>();
 /** '#rrggbb' + alpha → rgba() string. */

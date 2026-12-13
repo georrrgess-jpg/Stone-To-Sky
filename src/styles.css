@@ -151,7 +151,7 @@ button.pill { min-height: var(--tap); }
 .newrole { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; padding: 8px 12px 8px 8px; border-radius: var(--r-m); background: var(--paper-bg); box-shadow: inset 0 0 0 2px var(--gold-2), var(--shadow); animation: slideIn .35s var(--ease-back); }
 .newrole.out { animation: slideOut .35s forwards; }
 .newrole { pointer-events: auto; cursor: pointer; } .newrole.under { visibility: hidden; }
-.side-r { position: absolute; top: calc(var(--st) + var(--u) + 54px); right: 8px; display: flex; flex-direction: column; align-items: flex-end; max-width: min(300px, 42vw); }
+.side-r { position: absolute; top: calc(var(--st) + var(--u) + 54px); right: calc(var(--sr) + 8px); display: flex; flex-direction: column; align-items: flex-end; max-width: min(300px, 42vw); }
 @keyframes slideIn { from { transform: translateX(-30px); opacity: 0; } }
 @keyframes slideOut { to { transform: translateX(-30px); opacity: 0; } }
 .side-r .newrole { animation-name: slideInR; } .side-r .newrole.out { animation-name: slideOutR; }
@@ -211,6 +211,8 @@ button.pill { min-height: var(--tap); }
 @keyframes fadeIn { from { opacity: 0; } }
 /* a sheet opened over a page (Your Pick, chest summary) sits above the dock so no tile hides under it */
 .host:has(> .overlay) { z-index: 28; }
+/* notched phones: centred sheets and the map briefing stay inside the safe area */
+#ui .overlay, #ui .host.brief { padding-left: calc(var(--sl) + var(--u) * 1.5); padding-right: calc(var(--sr) + var(--u) * 1.5); }
 .overlay.low { align-items: flex-end; justify-content: center; pointer-events: none !important; } .overlay.low .sheet { pointer-events: auto; }
 .sheet { background: var(--paper-bg); border-radius: 22px; box-shadow: inset 0 1px 0 #fff, 0 0 0 3px var(--ink), 0 6px 0 3px rgba(43, 26, 51, .55), 0 18px 40px rgba(20, 10, 30, .5); padding: calc(var(--u) * 1.8); max-width: min(680px, 94vw); max-height: 96%; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: calc(var(--u) * 1.1); animation: sheetIn .26s var(--ease-back); }
 @keyframes sheetIn { from { transform: translateY(16px) scale(.96); opacity: 0; } }
@@ -364,6 +366,8 @@ button.pill { min-height: var(--tap); }
 /* Tall windows: keep a 4:3 stage centred instead of cropping the valley. */
 @media (max-aspect-ratio: 4/3) { #app { inset: auto 0; top: 50%; height: 75vw; transform: translateY(-50%); } }
 @media (max-aspect-ratio: 4/3) { :root { --u: clamp(5px, 1.04vw, 10px); } }
+/* phones held upright: the rotate prompt covers the whole screen (the 4:3 band's transform would trap it in a strip) */
+@media (orientation: portrait) and (max-width: 620px) { #app { inset: 0; height: auto; transform: none; } }
 
 /* ── opening sequence (ui/intro.ts) ───────────────────────────────────────── */
 .intro { position: absolute; inset: 0; z-index: 50; pointer-events: auto !important; background: var(--night); overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: opacity .7s ease, transform .7s var(--ease-out); }
@@ -514,7 +518,7 @@ button.pill { min-height: var(--tap); }
 }
 @media (max-height: 290px) and (min-aspect-ratio: 3/2) {
   .dock-b { width: 44px; min-height: 36px; } .dock-b > span:not(.ic) { display: none; } .dock { padding: 3px; }
-  .pc-card, .pc-done { display: none; } .playcard { padding: 3px; bottom: 3px; right: 6px; } #ui .rail .card .spr { zoom: .45; } .rail .card { width: 50px; } .rail { gap: 3px; } .playcard .btn.big { min-height: 40px; min-width: 96px; font-size: 1.15em; }
+  .pc-card, .pc-done { display: none; } .playcard { padding: 3px; bottom: calc(var(--sb) + 3px); right: calc(var(--sr) + 6px); } #ui .rail .card .spr { zoom: .45; } .rail .card { width: 50px; } .rail { gap: 3px; } .playcard .btn.big { min-height: 40px; min-width: 96px; font-size: 1.15em; }
   .node-name { font-size: .62em; padding: 0 5px; }
 }
 @media (max-height: 340px) and (min-aspect-ratio: 3/2) {
@@ -1059,3 +1063,504 @@ html, body { overscroll-behavior: none; }
   .panel .btn.final .spr { zoom: .8; }
   .panel .btn.upbig .up-plain { display: none; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   MENU REFRESH: press feel, page headers and motion, hero play card, a dock that always fits.
+   Everything animates transform or opacity only; reduced motion shows the end state.
+   ══════════════════════════════════════════════════════════════════════════════ */
+/* press feel (ui/dom.ts installPress): a soft ripple from the finger, clipped to the control's own shape */
+.rip-box { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; text-decoration: none; }
+.node > .rip-box { border-radius: 50%; inset: auto; top: 0; left: 50%; width: 46px; height: 46px; transform: translateX(-50%); }
+.rip { position: absolute; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, rgba(255, 255, 255, .6), rgba(255, 255, 255, .22) 38%, rgba(255, 255, 255, 0) 68%); transform: scale(0); animation: ripOut .6s var(--ease-out) forwards; }
+.btn.ghost .rip, .btn.round .rip, .tab:not(.on) .rip, .tile .rip, .dock-b:not(.on) .rip, .chip .rip, .seg-b .rip, .pill .rip { background: radial-gradient(circle, color-mix(in srgb, var(--acc) 34%, transparent), color-mix(in srgb, var(--acc) 12%, transparent) 40%, transparent 68%); }
+@keyframes ripOut { 0% { transform: scale(0); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+.seg-b, .proj { position: relative; }
+/* primary buttons: a deeper press, a brighter face on hover, a focus ring that reads on every material */
+.btn.primary:active { filter: brightness(.96) saturate(1.08); }
+.btn:focus-visible, .dock-b:focus-visible, .tab:focus-visible, .tile:focus-visible, .era-card:focus-visible { outline: 3px solid var(--acc); outline-offset: 3px; }
+/* the hero Play button: a ring pings out from it now and then, the icon nudges forward */
+.btn.hero { isolation: isolate; }
+.btn.hero::before { content: ''; position: absolute; inset: -4px; border-radius: inherit; border: 3px solid color-mix(in srgb, var(--cta-1) 80%, #fff); pointer-events: none; opacity: 0; animation: heroPing 2.6s 1.2s var(--ease-out) infinite; }
+@keyframes heroPing { 0% { opacity: .9; transform: scale(1); } 55%, 100% { opacity: 0; transform: scale(1.22, 1.45); } }
+.btn.hero > .ic { animation: heroNudge 2.6s 1.2s ease-in-out infinite; }
+@keyframes heroNudge { 0%, 60%, 100% { transform: none; } 70% { transform: translateX(3px) scale(1.12); } 80% { transform: translateX(-1px); } }
+.btn.primary.big { letter-spacing: .03em; }
+.btn.primary.big > span { text-shadow: 0 1px 0 rgba(255, 255, 255, .55), 0 -1px 0 rgba(0, 0, 0, .08); }
+/* numbers that count up land with a small bump */
+.pill b.bump, .vb-bal b.bump { display: inline-block; animation: numBump .34s var(--ease-back); }
+
+/* ── home: play card as a hero, the next-step chip, dock polish ── */
+.pc-card { cursor: pointer; border-radius: 14px; transition: transform .3s var(--ease-back), background-color .15s; }
+.pc-card:active { transform: scale(.97); transition-duration: .07s; }
+@media (hover: hover) and (pointer: fine) { .pc-card:hover { background: color-mix(in srgb, var(--acc) 9%, transparent); } }
+.pc-art { position: relative; }
+.pc-art::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .55) 50%, transparent 65%) no-repeat; background-size: 260% 100%; background-position: 170% 0; animation: btnShine 6s 2.2s ease-in-out infinite; }
+.playcard .pc-step { position: absolute; right: 10px; bottom: calc(100% + 6px); min-height: 32px; padding: 0 10px 0 12px; gap: 6px; font-size: max(11px, .82em); font-weight: 900; color: #3a2106;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 55%), linear-gradient(180deg, var(--cta-1), var(--cta-2)); box-shadow: 0 0 0 1.5px var(--cta-edge), 0 2px 0 1.5px var(--cta-edge), 0 6px 12px rgba(var(--sh), .3); animation: stepIn .5s .6s var(--ease-back) backwards; }
+.playcard .pc-step > .ic:first-child { background: none; box-shadow: none; padding: 0; margin: 0; color: #3a2106; }
+.playcard .pc-step > .ic:last-child { transform: rotate(180deg); opacity: .7; animation: stepArrow 1.4s ease-in-out infinite; }
+@keyframes stepIn { from { opacity: 0; transform: translateY(8px) scale(.85); } }
+@keyframes stepArrow { 50% { transform: rotate(180deg) translateX(-3px); } }
+.playcard.pc-left .pc-step { right: auto; left: 10px; }
+.dock-b.on .ic { animation: dockPop .45s var(--ease-back); }
+@keyframes dockPop { 0% { transform: scale(.7) rotate(-8deg); } 60% { transform: scale(1.22) rotate(3deg); } 100% { transform: scale(1.1); } }
+.dock-b > span:not(.ic) { font-weight: 900; letter-spacing: .01em; }
+.dock-b .badge { animation: badgeIn .4s var(--ease-back) backwards; }
+@keyframes badgeIn { from { transform: scale(0); } }
+/* the dock always fits: buttons share the height it has and shrink to a compact size before anything is cut */
+.dock { max-height: calc(100% - var(--st) - var(--sb) - 12px); }
+.dock-b { flex: 0 1 auto; }
+@media (max-height: 400px) and (min-aspect-ratio: 3/2) {
+  .dock { max-height: calc(100% - var(--st) - var(--sb) - 58px); }
+  .dock-b { flex: 0 1 40px; min-height: 28px; }
+}
+@media (max-height: 340px) and (min-aspect-ratio: 3/2) { .dock-b { flex-basis: 42px; } .playcard .pc-step { display: none; } }
+@media (max-height: 290px) and (min-aspect-ratio: 3/2) { .dock-b { flex-basis: 36px; } }
+@media (max-height: 260px) and (min-aspect-ratio: 3/2) { .dock { top: calc(var(--st) + 50px); max-height: calc(100% - var(--st) - var(--sb) - 53px); gap: 1px; } .dock-b .ic svg { width: 17px; height: 17px; } }
+/* bigger hero on roomy screens */
+@media (min-height: 600px) { .playcard { padding: 8px 8px 8px 10px; gap: 12px; } .pc-info b { font-size: 1.5em; } .playcard .btn.big.primary { min-height: 60px; min-width: 6em; } }
+
+/* ── menu pages: a clear header (title ribbon and what the page is for), entrance motion, ambient motes ── */
+.page-head { position: relative; z-index: 1; gap: 12px; }
+.page-title { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
+.page-title h2 { display: inline-flex; align-items: center; gap: .32em; flex: none; white-space: nowrap; }
+.page-title h2 > .ic { filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .3)); margin-left: -.15em; }
+.page-sub { min-width: 0; flex: 1 1 auto; color: var(--ink-2); font-size: max(10.5px, .84em); font-weight: 800; line-height: 1.22; text-wrap: balance; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-height: 420px) { .page-sub { -webkit-line-clamp: 1; display: block; white-space: nowrap; text-overflow: ellipsis; } }
+.page-body { position: relative; z-index: 1; }
+.page:not(.again) .page-title h2 { animation: ribbonIn .5s .04s var(--ease-back) backwards; }
+.page:not(.again) .page-sub { animation: subIn .45s .16s var(--ease-out) backwards; }
+@keyframes ribbonIn { from { opacity: 0; transform: translateX(-16px) scale(.88); } }
+@keyframes subIn { from { opacity: 0; transform: translateX(-6px); } }
+.page:not(.again) .tabs > .tab { animation: rise .32s var(--ease-out) backwards; }
+.page:not(.again) .tabs > .tab:nth-child(2) { animation-delay: .03s; } .page:not(.again) .tabs > .tab:nth-child(3) { animation-delay: .06s; } .page:not(.again) .tabs > .tab:nth-child(4) { animation-delay: .09s; }
+.page:not(.again) .tabs > .tab:nth-child(5) { animation-delay: .12s; } .page:not(.again) .tabs > .tab:nth-child(n+6) { animation-delay: .15s; }
+.page.again .tabs > .tab.on { animation: tabPop .32s var(--ease-back); }
+@keyframes tabPop { 0% { transform: scale(.9); } 60% { transform: scale(1.06); } 100% { transform: none; } }
+.page .tcard, .page .gd-card, .page .vb-plot, .page .lrow:not(.locked-group) { transition: transform .3s var(--ease-back), box-shadow .2s; }
+@media (hover: hover) and (pointer: fine) { .page .tcard:hover, .page .gd-card:hover, .page .vb-plot:hover { transform: translateY(-2px); } }
+/* a slow drift of motes in the age's colours behind the page content (one composited layer) */
+.page-motes { position: absolute; left: 0; right: 0; top: 0; height: 200%; z-index: 0; pointer-events: none; opacity: .5;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--gold) 70%, transparent) 0 1.6px, transparent 2.4px), radial-gradient(circle, color-mix(in srgb, var(--acc) 60%, transparent) 0 1.2px, transparent 2px), radial-gradient(circle, rgba(255, 255, 255, .7) 0 1px, transparent 1.8px);
+  background-size: 190px 230px, 260px 170px, 120px 150px; background-position: 20px 40px, 110px 10px, 60px 90px; animation: motes 46s linear infinite; }
+@keyframes motes { from { transform: translateY(0); } to { transform: translateY(-50%); } }
+:root[data-era="future"] .page-motes, :root[data-era="jazz"] .page-motes, :root[data-era="norse"] .page-motes, :root[data-era="steam"] .page-motes { opacity: .75; }
+.reduced .page-motes, .in-battle .page-motes { display: none; }
+@media (prefers-reduced-motion: reduce) { .page-motes { display: none; } }
+/* one line of help at the top of a tab, and empty states that say how to fill them */
+.page-intro, .empty-note { display: flex; gap: 8px; align-items: flex-start; padding: 7px 12px; border-radius: 12px; font-size: max(10.5px, .84em); line-height: 1.3; color: var(--ink); background: color-mix(in srgb, var(--acc) 11%, var(--card)); box-shadow: inset 3px 0 0 var(--acc), inset 0 0 0 1px var(--line); }
+.page-intro > .ic, .empty-note > .ic { flex: none; color: var(--acc-txt); margin-top: 1px; }
+.empty-note { background: color-mix(in srgb, var(--paper-2) 55%, var(--card)); box-shadow: inset 0 0 0 1.5px var(--line); border: 1.5px dashed color-mix(in srgb, var(--ink) 22%, transparent); }
+.coll .empty-note { margin-bottom: 8px; }
+.page:not(.again) .page-intro, .page.again .page-intro { animation: subIn .35s .1s var(--ease-out) backwards; }
+.cl-tabs .tab { display: inline-flex; align-items: center; gap: 6px; }
+.cl-tabs .tab > .ic { opacity: .85; }
+/* chest collection: a filling meter beside the count */
+.coll-meter { display: inline-flex; align-items: center; gap: 8px; }
+.coll-bar { position: relative; width: clamp(56px, 10vw, 110px); height: 8px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 14%, transparent); box-shadow: inset 0 1px 1px rgba(0, 0, 0, .2); }
+.coll-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: linear-gradient(180deg, rgba(255, 255, 255, .45), rgba(255, 255, 255, 0) 60%), linear-gradient(90deg, var(--gold-2), var(--gold)); animation: barGrow .8s .25s var(--ease-out) backwards; }
+.chest-left::before { animation: chestGlow 3s ease-in-out infinite; }
+@keyframes chestGlow { 50% { opacity: .55; transform: translateX(-50%) scale(.92); } }
+/* towers page: unlocked cards carry their role colour along the top, locked ones step back */
+.tcard { position: relative; overflow: hidden; }
+.tcard:not(.locked)::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg, var(--acc), color-mix(in srgb, var(--acc) 30%, var(--gold))); }
+.tcard.locked { background: color-mix(in srgb, var(--paper-2) 50%, var(--card)); }
+.tcard.locked .tcard-top h3 { opacity: .75; }
+/* timeline cards: the age on screen shines now and then, others lift on hover */
+.era-card { overflow: hidden; }
+.era-card.on::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; background: linear-gradient(110deg, transparent 38%, rgba(255, 255, 255, .35) 50%, transparent 62%) no-repeat; background-size: 260% 100%; background-position: 170% 0; animation: btnShine 5.5s 1s ease-in-out infinite; }
+@media (hover: hover) and (pointer: fine) { .era-card:not(.locked):hover { transform: translateY(-3px); } }
+.era-card .era-lock { padding: 8px; border-radius: 50%; background: rgba(20, 10, 26, .55); box-shadow: 0 0 0 2px rgba(255, 255, 255, .35); }
+/* settings rows: an icon-free but clearer layout with the label in display type */
+.page.settings .srow > span:first-child, .page.settings .srow > label { font-weight: 900; }
+/* sheets over the valley (briefing, picks): a richer entrance */
+.host.brief > .sheet { animation: briefIn .38s var(--ease-back); }
+@keyframes briefIn { from { opacity: 0; transform: translateY(18px) scale(.94); } }
+.brief-sheet .brief-col { animation: rise .34s var(--ease-out) backwards; }
+.brief-sheet .brief-col:nth-child(2) { animation-delay: .06s; } .brief-sheet .brief-col:nth-child(3) { animation-delay: .12s; }
+.reduced .btn.hero::before, .reduced .pc-art::after, .reduced .era-card.on::after { display: none; }
+@media (prefers-reduced-motion: reduce) { .btn.hero::before, .pc-art::after, .era-card.on::after, .rip { display: none; } }
+.reduced .rip { display: none; }
+/* settings: icon badge, name and one line on what the option does, then the control */
+.srow-lab { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
+.srow-ic { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; color: var(--acc-ink); background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 55%), var(--acc); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .2), 0 0 0 1.5px var(--acc-2); }
+.srow-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.srow-txt b, .srow-txt label { font-weight: 900; }
+.srow-txt small { color: var(--ink-2); font-size: max(10px, .76em); line-height: 1.2; }
+.srow-ctl { display: flex; align-items: center; gap: 12px; flex: none; }
+.srow-danger .srow-ic { background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 55%), var(--red); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .2), 0 0 0 1.5px color-mix(in srgb, var(--red) 70%, #000); color: #fff; }
+.srow > .btn { flex: none; }
+@media (max-height: 420px) {
+  .srow { min-height: 44px; padding: 3px 12px; } .srow-ic { width: 28px; height: 28px; } .srow-ic .ic, .srow-ic svg { width: 15px !important; height: 15px !important; }
+  .srow-txt small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-intro, .empty-note { padding: 4px 10px; }
+}
+@media (max-width: 600px) { .srow-txt small { display: none; } }
+/* the "Next up" flag stands clear above the glowing medallion */
+.node-flag { z-index: 3; bottom: calc(100% + 9px); font-weight: 900; white-space: nowrap; }
+.node.done .node-flag, .node:not(.next) .node-flag { bottom: calc(100% + 4px); }
+/* 341-400 px tall: labelled dock items get a little more room and a smaller icon so labels never touch the next icon */
+@media (max-height: 400px) and (min-height: 341px) and (min-aspect-ratio: 3/2) { .dock-b { flex-basis: 46px; gap: 2px; } .dock-b .ic svg { width: 21px; height: 21px; } }
+/* behind a chest reveal or a sheet nothing on the page needs to move: pause it (saves frames on phones) */
+.page-motes { will-change: transform; }
+#ui:has(> .reveal-host) .page *, #ui:has(> .reveal-host) .page::before, .host:has(> .overlay) .page * { animation-play-state: paused !important; }
+#ui:has(> .reveal-host) .page-motes, .host:has(> .overlay) .page-motes { display: none; }
+/* very short screens: the briefing's Play footer is slimmer so more of the briefing shows above it */
+@media (max-height: 300px) {
+  .brief-sheet { gap: 4px; }
+  .brief-sheet > .row:last-child { padding-top: 4px; padding-bottom: 5px; }
+  .brief-sheet > .row:last-child .btn.big { min-height: 40px; font-size: 1.15em; }
+  .brief-sheet .brief-decide { display: none; }
+  .brief-sheet .sheet-head b { font-size: 1.3em; }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   BATTLE REFRESH: round track, gate meter, wave call, rail tray and compact rail, the upgrade card, results.
+   Transforms and opacity only for anything that loops; reduced motion shows the end state.
+   ══════════════════════════════════════════════════════════════════════════════ */
+/* a tray behind the card rail runs to the screen edge, so the strip beside the cards (and the notch side) reads as HUD */
+.rail-tray { position: absolute; right: 0; top: 0; bottom: 0; pointer-events: none !important;
+  background: linear-gradient(90deg, rgba(var(--sh), 0), rgba(var(--sh), .34) 14px, rgba(var(--sh), .52)), var(--pat);
+  box-shadow: inset 1.5px 0 0 color-mix(in srgb, var(--frame-hi) 30%, transparent); }
+.rail-tray.bottom { right: 0; bottom: 0; background: linear-gradient(180deg, rgba(var(--sh), 0), rgba(var(--sh), .34) 14px, rgba(var(--sh), .55)), var(--pat); box-shadow: inset 0 1.5px 0 color-mix(in srgb, var(--frame-hi) 30%, transparent); }
+/* short side rails: every card in view, sized from the room there is (ui/battle.ts fitRail) */
+#ui .rail.fit { gap: 3px; }
+#ui .rail.fit .card { padding: 2px 2px 2px; }
+#ui .rail.fit .card .spr { zoom: var(--cz, .5) !important; }
+#ui .rail.fit .card-name { display: block; font-size: 8.5px; line-height: 10px; }
+#ui .rail.noname .card-name { display: none !important; }
+#ui .rail.fit .card-cost { font-size: 9px; line-height: 12px; margin-top: -3px; position: relative; z-index: 1; }
+
+/* round track under the map name: a pip per wave, crowned boss waves, the running wave glows */
+.pill-map { padding-bottom: .5em; }
+.pill-map .wave-line { display: flex; gap: 6px; align-items: center; }
+.wave-pips { display: flex; gap: 2px; align-self: stretch; margin-top: 3px; min-width: 64px; }
+.wave-pips.many { gap: 1px; }
+.wave-pips i { position: relative; flex: 1 1 0; min-width: 3px; max-width: 13px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 15%, transparent); box-shadow: inset 0 1px 1px rgba(0, 0, 0, .14); transition: background-color .3s, box-shadow .3s; }
+.wave-pips i.boss { height: 7px; margin-top: -1px; background: color-mix(in srgb, var(--red) 28%, transparent); }
+.wave-pips i.done { background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 55%, #fff), var(--acc)); box-shadow: 0 0 0 .5px var(--acc-2); }
+.wave-pips i.boss.done { background: linear-gradient(180deg, #ff8a70, var(--red)); box-shadow: 0 0 0 .5px #8a2a1c; }
+.wave-pips i.next { background: transparent; box-shadow: inset 0 0 0 1.5px var(--acc); }
+.wave-pips i.boss.next { box-shadow: inset 0 0 0 1.5px var(--red); }
+.wave-pips i.run { background: linear-gradient(180deg, #fff1b0, var(--gold)); box-shadow: 0 0 0 1px var(--gold-2), 0 0 6px rgba(246, 185, 59, .8); animation: pipRun 1.1s ease-in-out infinite; }
+.wave-pips i.boss.run { background: linear-gradient(180deg, #ffb09c, var(--red)); box-shadow: 0 0 0 1px #8a2a1c, 0 0 7px rgba(216, 67, 46, .85); }
+@keyframes pipRun { 50% { transform: scaleY(1.45); opacity: .8; } }
+
+/* gate meter: the health bar along the bottom of the gate pill, a pale trail drains after a hit, red and beating when low */
+.pill-gate { overflow: visible; }
+.gate-bar { position: absolute; left: 16px; right: 13px; bottom: 3px; height: 4px; border-radius: 2px; overflow: hidden; background: rgba(0, 0, 0, .2); box-shadow: inset 0 1px 1px rgba(0, 0, 0, .2); pointer-events: none; }
+.gate-bar i { position: absolute; inset: 0; border-radius: 2px; transform-origin: 0 50%; transform: scaleX(var(--f, 1)); }
+.gate-bar .gb-trail { background: #fff1c4; transition: transform .55s .4s var(--ease-out); }
+.gate-bar .gb-fill { background: linear-gradient(180deg, #a6ec7c, #4f9e3c); transition: transform .25s var(--ease-out); }
+.pill-gate.mid .gb-fill { background: linear-gradient(180deg, #ffe07a, #e0a21e); }
+.pill-gate.crit .gb-fill { background: linear-gradient(180deg, #ff9a7a, #c2321f); }
+.pill-gate.crit > .ic:first-child { animation: beat 1s ease-in-out infinite; background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 55%), #ffb2a2; }
+.pill-gate.low { animation: none; box-shadow: var(--lift), 0 0 0 3px rgba(216, 67, 46, .55); }
+.pill-gate.low::after { content: ''; position: absolute; inset: -3px; border-radius: inherit; pointer-events: none; box-shadow: 0 0 0 3px rgba(216, 67, 46, .6); animation: lowRing 1.2s ease-out infinite; }
+@keyframes beat { 0%, 40%, 100% { transform: scale(1); } 15% { transform: scale(1.22); } 28% { transform: scale(1.06); } }
+@keyframes lowRing { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.18, 1.4); } }
+.pill-gate.hit { animation: gateHit2 .55s var(--ease-out); }
+@keyframes gateHit2 { 0% { transform: scale(1.14) rotate(-2deg); filter: brightness(1.25) saturate(1.4); } 30% { transform: scale(.97) rotate(1deg); } 100% { transform: none; filter: none; } }
+.pill-gate.hit > .ic:first-child { background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 55%), #ff7a5e; }
+/* supplies: the crate hops when the number changes */
+.pill-sup.bump > .ic:first-child { animation: crateHop .4s var(--ease-back); }
+@keyframes crateHop { 40% { transform: translateY(-3px) rotate(-8deg) scale(1.12); } }
+.float-n { z-index: 3; }
+
+/* start wave: which wave it sends on a medal; a ring pings out once towers are down; Call Early carries its bonus */
+.btn.start-b { gap: .5em; }
+.sw-n { display: inline-flex; align-items: center; justify-content: center; min-width: 1.75em; height: 1.75em; padding: 0 .3em; margin-right: -.35em; border-radius: 999px; font: 900 .6em/1 var(--body); letter-spacing: 0; color: #fff3c4; text-shadow: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, 0) 55%), rgba(58, 26, 52, .9); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .35), 0 1px 0 rgba(0, 0, 0, .25); }
+.sw-n.boss { background: linear-gradient(180deg, rgba(255, 255, 255, .25), rgba(255, 255, 255, 0) 55%), #c2372f; }
+.btn.start-b.go { isolation: isolate; }
+.btn.start-b.go::before { content: ''; position: absolute; inset: -4px; border-radius: inherit; border: 3px solid color-mix(in srgb, var(--cta-1) 80%, #fff); pointer-events: none; opacity: 0; animation: heroPing 2.4s .8s var(--ease-out) infinite; }
+.btn.early-b { isolation: isolate; }
+.btn.early-b .bonus { color: var(--cta-ink); font-weight: 900; }
+/* coming next: an accent edge and a crisp label */
+.forecast { box-shadow: var(--lift), inset 3px 0 0 var(--acc); }
+.fc-label { color: var(--acc-txt); }
+.fc b { font-weight: 900; }
+.fc-art .role-chip { filter: drop-shadow(0 1px 0 rgba(var(--sh), .25)); }
+
+/* wave call: a ribbon drops in at the start of each wave (red for a boss wave, gold for the last) */
+.wave-call { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); z-index: 8; pointer-events: none !important; white-space: nowrap; }
+@media (min-aspect-ratio: 3/2) { .wave-call { left: calc(50% - var(--u) * 4); } }
+.wc-ribbon { display: inline-flex; align-items: center; gap: .45em; padding: .26em 1.7em .34em; font-family: var(--display); font-size: 1.55em; letter-spacing: .02em; color: var(--acc-ink); text-shadow: 0 2px 0 rgba(0, 0, 0, .28);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .25), rgba(255, 255, 255, 0) 55%), var(--acc); clip-path: polygon(0 0, 100% 0, calc(100% - .6em) 50%, 100% 100%, 0 100%, .6em 50%);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .22), inset 0 2px 0 rgba(255, 255, 255, .25); animation: callIn .5s var(--ease-back); filter: drop-shadow(0 4px 6px rgba(var(--sh), .4)); }
+.wc-ribbon b { font-weight: 400; }
+.wc-ribbon small { font: 900 max(10px, .5em)/1.4 var(--body); text-transform: uppercase; letter-spacing: .08em; padding: 1px 8px; border-radius: 999px; background: rgba(0, 0, 0, .24); text-shadow: none; }
+.wc-ribbon .ic { filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .3)); }
+.wave-call.boss .wc-ribbon { color: #fff; background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 55%), linear-gradient(180deg, #ef6a52, #b52a1a); }
+.wave-call.last .wc-ribbon { color: #3a2106; text-shadow: 0 1px 0 rgba(255, 255, 255, .5); background: linear-gradient(180deg, #fff1b0, #f6c23c 55%, #e3951c); }
+.wave-call.out .wc-ribbon { animation: callOut .38s var(--ease-out) forwards; }
+.wave-call.still .wc-ribbon { animation: none; }
+@keyframes callIn { 0% { opacity: 0; transform: translateY(-16px) scale(.6); } 60% { opacity: 1; transform: translateY(2px) scale(1.06); } 100% { transform: none; } }
+@keyframes callOut { to { opacity: 0; transform: translateY(-10px) scale(.92); } }
+@media (max-height: 420px) { .wave-call { top: 21%; } .wc-ribbon { font-size: 1.2em; } }
+
+/* tower panel: the tower on a medallion, a tier track (I, II, III), an upgrade card with before/after numbers */
+.panel-head { grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px; }
+.panel-title { min-width: 0; }
+.panel-medal { position: relative; display: flex; align-items: flex-end; justify-content: center; width: 54px; height: 54px; border-radius: 50%; isolation: isolate;
+  background: radial-gradient(circle at 50% 36%, var(--card-hi), var(--paper-2) 74%); box-shadow: inset 0 0 0 2px var(--frame), inset 0 -8px 12px -8px rgba(var(--sh), .4), 0 2px 0 rgba(var(--sh), .22); }
+.panel-medal .spr { margin-bottom: 5px; }
+.panel.br-a .panel-medal { box-shadow: inset 0 0 0 2.5px var(--teal), inset 0 -8px 12px -8px rgba(var(--sh), .4), 0 0 10px rgba(31, 154, 163, .45); }
+.panel.br-b .panel-medal { box-shadow: inset 0 0 0 2.5px var(--gold-2), inset 0 -8px 12px -8px rgba(var(--sh), .4), 0 0 10px rgba(246, 185, 59, .55); }
+.medal-crown { position: absolute; top: -8px; left: 50%; transform: translateX(-50%) rotate(-8deg); filter: drop-shadow(0 1px 0 rgba(var(--sh), .5)); z-index: 2; }
+.panel-medal.burst::before { content: ''; position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; z-index: -1; pointer-events: none;
+  background: repeating-conic-gradient(rgba(255, 214, 90, .75) 0 9deg, transparent 9deg 26deg); -webkit-mask: radial-gradient(circle, #000 25%, transparent 68%); mask: radial-gradient(circle, #000 25%, transparent 68%); animation: medalRays .9s var(--ease-out) forwards; }
+.panel-medal.burst .spr { animation: medalHop .6s var(--ease-back); }
+@keyframes medalRays { 0% { opacity: 0; transform: scale(.3) rotate(0); } 30% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15) rotate(40deg); } }
+@keyframes medalHop { 0% { transform: scale(.7); } 55% { transform: scale(1.18) translateY(-3px); } 100% { transform: none; } }
+.tier-track { position: relative; display: flex; align-items: center; gap: 7px; padding: 2px 3px; isolation: isolate; }
+.tier-track::before { content: ''; position: absolute; left: 9px; right: 9px; top: 50%; height: 2px; margin-top: -1px; z-index: -1; background: color-mix(in srgb, var(--ink) 18%, transparent); border-radius: 1px; }
+.panel .tier-track i, .tier-track i { display: flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 3px; transform: rotate(45deg); background: var(--paper-2); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 26%, transparent); }
+.tier-track i em { transform: rotate(-45deg); font: 900 7px/1 var(--body); font-style: normal; color: var(--ink-2); letter-spacing: -.02em; }
+.tier-track i.on { background: linear-gradient(135deg, #fff3b8, var(--gold) 50%, var(--gold-2)); box-shadow: 0 0 0 1.5px var(--gold-3), inset 0 1px 0 rgba(255, 255, 255, .7); }
+.tier-track i.on em { color: #5a3006; }
+.tier-track i.nx.can { box-shadow: inset 0 0 0 1.5px var(--acc), 0 0 0 2px color-mix(in srgb, var(--acc) 35%, transparent); animation: tierCan 1.6s ease-in-out infinite; }
+.tier-track i.got { animation: pipPop .6s var(--ease-back); }
+@keyframes tierCan { 50% { box-shadow: inset 0 0 0 1.5px var(--acc), 0 0 0 4px color-mix(in srgb, var(--acc) 12%, transparent), 0 0 8px var(--acc); } }
+.panel-head-r { gap: 4px; }
+/* the upgrade card: what you get (Level 2), the price on a dark coin tab, then each number before and after */
+.btn.upbig { gap: 5px 8px; padding: 8px 10px 9px 8px; align-items: center; }
+.btn.upbig > .ic:first-child { box-sizing: content-box; padding: 5px; border-radius: 50%; background: rgba(255, 255, 255, .6); box-shadow: inset 0 0 0 1.5px var(--cta-edge), 0 1px 0 rgba(255, 255, 255, .6); }
+.btn.upbig .cb-label { display: flex; flex-direction: column; line-height: 1; }
+.up-to { font: 900 max(9px, .48em)/1.2 var(--body); letter-spacing: .08em; text-transform: uppercase; opacity: .78; text-shadow: none; }
+.btn.upbig .card-cost, .btn.primary.wide .card-cost { padding: 3px 10px 3px 7px; border-radius: 999px; color: #fff3c4; text-shadow: none; font-size: 1em;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 55%), rgba(58, 26, 52, .9); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .28), 0 1px 0 rgba(0, 0, 0, .2); }
+.btn.primary.poor .card-cost { background: #9a3a2a; }
+.btn.upbig .deltas { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 3px; }
+.btn.upbig .dl { justify-content: flex-end; border-radius: 8px; padding: 2px 7px; background: rgba(255, 255, 255, .58); box-shadow: inset 0 0 0 1px rgba(165, 95, 16, .25); }
+.btn.upbig .dl small { margin-right: auto; }
+.dl-ar { align-self: center; width: 0; height: 0; border: 3.5px solid transparent; border-left: 5px solid currentColor; border-right: 0; opacity: .5; }
+.dl b { font-weight: 900; }
+.panel.lvlup .btn.upbig, .panel.lvlup .btn.final { animation: rise .35s var(--ease-out); }
+/* finals: two cards side by side, each with its art on a branch-coloured halo and the price as a footer band */
+.finals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.btn.final { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; justify-items: stretch; align-content: start; text-align: center; padding: 5px 5px 0; gap: 3px; overflow: hidden; min-height: 0; border-radius: var(--r-m); }
+.final-art { display: flex; justify-content: center; align-items: flex-end; border-radius: 10px; padding-top: 3px; background: radial-gradient(ellipse 60% 55% at 50% 78%, rgba(31, 154, 163, .38), transparent 72%); }
+.btn.final.fb .final-art { background: radial-gradient(ellipse 60% 55% at 50% 78%, rgba(246, 185, 59, .5), transparent 72%); }
+.btn.final .final-text { align-items: center; min-width: 0; }
+.btn.final .final-text b { font-family: var(--display); font-weight: 400; font-size: 1.05em; }
+.btn.final .final-text small { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.btn.final .deltas { justify-content: center; margin-top: 2px; }
+.btn.final .dl { padding: 1px 6px; }
+.btn.final > .card-cost { justify-content: center; margin: 3px -5px 0; padding: 3px 0 4px; border-radius: 0; color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .3); background: linear-gradient(180deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0) 60%), var(--teal); }
+.btn.final.fb > .card-cost { background: linear-gradient(180deg, rgba(255, 255, 255, .25), rgba(255, 255, 255, 0) 60%), var(--gold-2); }
+.btn.final.poor > .card-cost { background: #9a3a2a; }
+.btn.final > .card-cost .ic { filter: brightness(1.4); }
+@media (hover: hover) and (pointer: fine) { .btn.final:hover:not(:active) .final-art .spr { transform: translateY(-2px) scale(1.05); } }
+.final-art .spr { transition: transform .3s var(--ease-back); }
+.btn.final:active .final-art .spr { transform: scale(.94); }
+@media (max-height: 420px) {
+  .panel-medal { width: 44px; height: 44px; } .panel-medal .spr { zoom: .82; margin-bottom: 3px; }
+  .btn.final .final-text small { display: none; }
+  .final-art .spr { zoom: .78; }
+  .btn.upbig .deltas { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+}
+@media (max-height: 320px) { .panel-medal { width: 38px; height: 38px; } .tier-track { gap: 5px; } .panel .tier-track i { width: 11px; height: 11px; } .tier-track i em { display: none; } }
+/* sell: the refund on the button, in the same coin language */
+.sell-b > span:not(.ic) { font-weight: 900; }
+
+/* results: light rays and a burst of confetti behind the win sheet; the loss sheet lands with a thud */
+.overlay.win, .overlay.lose { overflow: hidden; }
+.overlay.win .sheet, .overlay.lose .sheet { position: relative; z-index: 1; }
+.win-rays { position: absolute; left: 50%; top: 40%; width: 160vmax; height: 160vmax; margin: -80vmax 0 0 -80vmax; pointer-events: none; z-index: 0;
+  background: repeating-conic-gradient(rgba(255, 226, 140, .2) 0 8deg, transparent 8deg 22deg); -webkit-mask: radial-gradient(circle, #000 0, rgba(0, 0, 0, .6) 22%, transparent 52%); mask: radial-gradient(circle, #000 0, rgba(0, 0, 0, .6) 22%, transparent 52%);
+  animation: fadeIn .9s, spin 60s linear infinite; }
+.confetti { position: absolute; left: 50%; top: 16%; width: 0; height: 0; z-index: 2; pointer-events: none; }
+.confetti i { position: absolute; left: 0; top: 0; width: calc(7px * var(--s)); height: calc(11px * var(--s)); border-radius: 2px; background: var(--c); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .15); opacity: 0; animation: confetti 2.1s var(--d) cubic-bezier(.25, .7, .45, 1) forwards; }
+.confetti i:nth-child(3n) { border-radius: 50%; width: calc(8px * var(--s)); height: calc(8px * var(--s)); }
+@keyframes confetti { 0% { opacity: 1; transform: translate(0, 0) rotate(0) scale(.4); } 22% { opacity: 1; transform: translate(calc(var(--x) * 4.6px), calc(-60px - var(--s) * 30px)) rotate(var(--r)) scale(1); } 100% { opacity: 0; transform: translate(calc(var(--x) * 7px), 78vh) rotate(calc(var(--r) + 520deg)) scale(.9); } }
+.overlay.lose { background: radial-gradient(ellipse at 50% 45%, rgba(60, 14, 20, .45), rgba(30, 8, 14, .78)); }
+.overlay.lose .sheet { animation: sheetIn .26s var(--ease-back), loseThud .45s .26s var(--ease-out); }
+@keyframes loseThud { 20% { transform: translateY(3px); } 45% { transform: translateY(-2px); } 70% { transform: translateY(1px); } }
+.overlay.lose .loss-who .role-chip { filter: drop-shadow(0 3px 0 rgba(var(--sh), .3)); animation: pop .4s .3s var(--ease-back) backwards; }
+.reduced .confetti, .reduced .win-rays, .reduced .btn.start-b.go::before, .reduced .pill-gate.low::after { display: none; }
+.reduced .wave-pips i.run, .reduced .tier-track i.nx.can, .reduced .pill-gate.crit > .ic:first-child { animation: none; }
+@media (prefers-reduced-motion: reduce) { .confetti, .win-rays, .btn.start-b.go::before, .pill-gate.low::after { display: none; } }
+/* panel head: the generic ".panel-head span" rule must not flatten the medal, the tier track or the level line */
+.panel-head .panel-medal { display: flex; font-size: inherit; line-height: normal; }
+.panel-head .medal-crown { display: block; }
+.panel-head .lvl-line { display: inline-flex; align-items: center; gap: 5px; }
+.panel-head .tier-track { display: inline-flex; font-size: inherit; color: inherit; }
+.panel-head .tier-track i em { display: block; font-size: 7px; }
+/* short screens: a slim panel (small medal, no description, finals as compact side-by-side rows with the price below) */
+@media (max-height: 420px) {
+  .panel { padding-top: 11px; }
+  .panel-head { gap: 7px; margin-bottom: 2px; }
+  .panel-head .panel-medal { width: 40px; height: 40px; }
+  .panel-head .panel-medal .spr { zoom: .74; margin-bottom: 3px; }
+  .panel-head-r .btn.round.small { width: 36px; height: 36px; min-width: 36px; }
+  .btn.final { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto; text-align: left; align-items: center; padding: 3px 4px 0 3px; gap: 1px 4px; }
+  .btn.final .final-art { grid-row: 1; padding-top: 1px; }
+  .btn.final .final-art .spr { zoom: .68; }
+  .btn.final .final-text { align-items: flex-start; }
+  .btn.final .final-text b { font-size: .95em; line-height: 1.05; }
+  .btn.final .deltas { justify-content: flex-start; margin-top: 1px; gap: 2px 3px; }
+  .btn.final .dl { font-size: .68em; padding: 0 5px; }
+  .btn.final > .card-cost { grid-column: 1 / -1; margin: 2px -4px 0 -3px; padding: 1px 0 2px; font-size: .85em; }
+  .btn.upbig { padding: 5px 8px 6px 6px; }
+  .btn.upbig .dl { padding: 1px 6px; }
+}
+@media (max-height: 340px) { .panel .panel-body > .panel-note { display: none; } .btn.final .dl:nth-child(n+3) { display: none; } .btn.upbig .dl:nth-child(n+3) { display: none; } }
+.wave-pips i:not(.done):not(.run):not(.next) { background: color-mix(in srgb, var(--ink) 26%, transparent); box-shadow: inset 0 1px 1px rgba(0, 0, 0, .2), 0 1px 0 color-mix(in srgb, var(--frame-hi) 60%, transparent); }
+.wave-pips i.boss:not(.done):not(.run):not(.next) { background: color-mix(in srgb, var(--red) 45%, transparent); }
+.wave-call.band { top: calc(var(--st) + var(--u) + 2px); }
+.wave-call.band .wc-ribbon { font-size: 1.15em; padding: .22em 1.4em .3em; }
+/* the wave medal is a corner badge, so Start Wave keeps its width (tools/placement.ts models the button row's size) */
+.btn.start-b .sw-n { position: absolute; top: -7px; right: -5px; margin: 0; min-width: 20px; height: 20px; font-size: 11px; z-index: 2; box-shadow: 0 0 0 2px var(--cta-edge), inset 0 1px 0 rgba(255, 255, 255, .3), 0 2px 3px rgba(var(--sh), .35); }
+/* pause: where the battle stands, as three framed chips above the actions */
+.pause-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ps-chip { display: flex; align-items: center; gap: 7px; padding: 5px 10px 5px 7px; border-radius: 12px; background: linear-gradient(180deg, rgba(255, 255, 255, calc(var(--sheen) * .6)), rgba(255, 255, 255, 0) 60%), var(--card); box-shadow: inset 0 0 0 1.5px var(--line), 0 2px 0 rgba(var(--sh), .14); min-width: 0; }
+.ps-chip > .ic { box-sizing: content-box; padding: 4px; border-radius: 50%; background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0) 55%), var(--paper-3); box-shadow: 0 0 0 1.5px var(--frame); color: var(--gold); }
+.ps-chip > span { display: flex; flex-direction: column; line-height: 1.05; min-width: 0; }
+.ps-chip small { font-size: max(9px, .62em); font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.ps-chip b { font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ps-chip.bad { background: var(--bad-bg); }
+.overlay.pause .sheet { width: min(420px, 94vw); }
+@media (max-height: 340px) { .ps-chip { padding: 3px 8px 3px 5px; } .ps-chip > .ic { padding: 2px; } .overlay.pause .sheet > .col { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .overlay.pause .sheet > .col > .btn.primary, .overlay.pause .sheet > .col > .row, .overlay.pause .sheet > .col > small { grid-column: 1 / -1; } .overlay.pause .sheet > .col > .btn { min-height: 40px; } }
+@media (max-height: 340px) { .overlay.pause .sheet > .col { grid-auto-flow: row dense; } .overlay.pause .sheet > .col > small { display: none; } .overlay.pause .sheet { gap: 6px; } }
+.overlay.pause .row.two > .btn { flex: 1 1 0; min-width: 0; }
+.overlay.pause .row.two > .btn > span { overflow: hidden; text-overflow: ellipsis; }
+/* the upgrade card is always the gold call-to-action: its numbers use the CTA ink, whatever the age's material */
+.btn.upbig .dl { color: var(--cta-ink); background: rgba(255, 255, 255, .62); }
+.btn.upbig .dl small, .btn.upbig .dl em { color: color-mix(in srgb, var(--cta-ink) 68%, transparent); }
+.btn.upbig .dl em { text-decoration-color: color-mix(in srgb, var(--cta-ink) 40%, transparent); }
+.btn.upbig .dl.up b { color: #23702a; } .btn.upbig .dl.down b { color: #b5321f; }
+.btn.upbig .up-plain { color: var(--cta-ink); }
+@media (max-height: 380px) { .panel .panel-body > .panel-note:has(+ .peeks), .panel .peeks { display: none; } }
+
+/* ── review pass 3: labels everywhere on phones, one popup at a time, clearer result sheets ───────────────── */
+/* home dock under 340 px tall: every item keeps a tiny label, and each count badge sits inside its own button */
+@media (max-height: 340px) and (min-aspect-ratio: 3/2) {
+  .dock-b { width: 58px; gap: 1px; padding-top: 1px; }
+  .dock-b > span:not(.ic), .dock-b.on > span:not(.ic) { display: block; max-width: 100%; overflow: hidden; font-size: 8.5px; line-height: 1.05; letter-spacing: -.02em; white-space: nowrap; }
+  .dock-b .ic svg { width: 19px; height: 19px; }
+  .dock-b .badge { top: 1px; right: 3px; min-width: 15px; height: 15px; padding: 0 3px; font-size: 9.5px; line-height: 15px; }
+}
+@media (max-height: 260px) and (min-aspect-ratio: 3/2) { .dock-b { width: 54px; } .dock-b > span:not(.ic), .dock-b.on > span:not(.ic) { font-size: 8px; } .dock-b .ic svg { width: 16px; height: 16px; } }
+/* unselected dock icons use the full ink colour so they read in the dark ages too */
+.dock-b:not(.on) { color: color-mix(in srgb, var(--ink) 82%, var(--ink-2)); }
+/* era badge on the stars pill: a small crown, not a check mark beside a part count */
+.pill-badge { display: inline-flex; margin-left: 2px; filter: drop-shadow(0 1px 0 rgba(var(--sh), .35)); }
+
+/* tower panel: stat chips keep a short name on phones (DMG 12 ▸ 16), and the long name where there is room */
+.dl .dl-s { display: none; }
+@media (max-height: 420px) { .dl .dl-l { display: none; } .dl .dl-s { display: inline; letter-spacing: .03em; } }
+.btn.final .final-text > small { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.btn.final .dl small { display: inline; overflow: visible; -webkit-line-clamp: unset; }
+@media (max-height: 420px) {
+  .btn.final .final-text > small { display: none; }
+  .btn.final .dl { font-size: max(10.5px, .7em); padding: 1px 6px; }
+  .btn.final .dl small { font-size: max(9.5px, .85em); }
+  .btn.final .final-text b { font-size: max(12px, .95em); }
+  /* the chosen target mode keeps its name beside the icon */
+  .panel-pin .seg.prio .seg-b.on > span:not(.ic) { display: inline; font-size: 10.5px; font-weight: 900; margin-left: 2px; }
+  .panel-pin .seg.prio .seg-b.on { padding: 0 8px 0 6px; }
+}
+@media (max-height: 340px) { .btn.final .dl:nth-child(n+3) { display: none; } .btn.final .deltas { flex-direction: column; align-items: flex-start; gap: 2px; } }
+/* Switch: what it does, under the label */
+.btn.switch-b .cb-label { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; }
+.btn.switch-b .up-to { font-size: max(9.5px, .72em); font-weight: 800; opacity: .82; text-transform: none; letter-spacing: 0; }
+
+/* new-enemy card on short screens: compact, so it does not cover the field for its six seconds */
+@media (max-height: 360px) {
+  .side-l, .side-r { max-width: min(250px, 36vw); }
+  .newrole { padding: 5px 9px 5px 5px; gap: 6px; }
+  .newrole .nr-art .role-chip, .newrole .nr-art > * { zoom: .78; }
+  .newrole .nr-text p { font-size: 10.5px; line-height: 1.2; }
+  .newrole .nr-badges .tag { font-size: 10px; padding: 0 5px; }
+}
+
+/* defeat: a hint and three stat chips above one clear primary */
+.loss-top { display: flex; align-items: center; gap: 10px; justify-content: center; }
+.loss-tip { display: flex; align-items: flex-start; gap: 6px; max-width: 320px; padding: 6px 10px; border-radius: 12px; background: color-mix(in srgb, var(--card) 85%, transparent); box-shadow: inset 0 0 0 1.5px var(--line); font-size: max(11px, .86em); font-weight: 700; line-height: 1.25; text-align: left; }
+.loss-tip > .ic { flex: none; margin-top: 1px; color: var(--acc); }
+.loss-acts > .row.two { display: flex; gap: 6px; }
+.loss-acts > .row.two > .btn { flex: 1 1 0; min-width: 0; }
+.loss-acts > .row.two > .btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-height: 420px) {
+  .overlay.lose .sheet > .col.loss-acts { display: flex; flex-direction: column; gap: 6px; }
+  .overlay.lose .loss-who { display: flex; } .overlay.lose .loss-who .role-chip { zoom: .7; }
+  .loss-top { gap: 6px; } .loss-tip { padding: 4px 8px; }
+  .loss-stats .ps-chip { padding: 2px 8px 2px 5px; } .loss-stats .ps-chip > .ic { padding: 2px; }
+  .loss-acts > .row.two > .btn { min-height: 40px; padding-inline: 8px; }
+  .loss-acts > .btn.primary { min-height: 46px; }
+}
+
+/* victory on short screens: rewards as a row of chips beside each other, so they show without scrolling */
+@media (max-height: 420px) {
+  .overlay.win .rewards { display: flex; flex-wrap: wrap; gap: 5px; }
+  .overlay.win .reward { flex: 1 1 140px; padding: 3px 8px; gap: 6px; min-width: 0; }
+  .overlay.win .reward .spr { zoom: .7; }
+  .overlay.win .reward b { font-size: .92em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .overlay.win .reward small { font-size: max(9px, .62em); }
+  .overlay.win .star-row .ic svg { width: 26px; height: 26px; }
+}
+
+/* pause: Restart and Back to Valley share a row; long setting names wrap instead of being cut */
+@media (max-height: 340px) {
+  .overlay.pause .sheet > .col { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .overlay.pause .sheet > .col > .btn { flex: 1 1 28%; min-width: 0; padding-inline: 6px; }
+  .overlay.pause .sheet > .col > .btn.primary, .overlay.pause .sheet > .col > .row { flex-basis: 100%; }
+  .overlay.pause .sheet > .col > .btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .overlay.pause .sheet > .col > .btn.primary { min-height: 42px; }
+  .overlay.pause .sheet-title { margin-bottom: -2px; }
+}
+.overlay.pause .row.two > .btn > span { white-space: normal; line-height: 1.1; text-align: center; }
+
+/* Towers page: the two final upgrades stack on narrow cards so their text gets a full line */
+.tcard .finals { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+
+/* Valley Builder on short wide screens: daily rewards in a left column, the age tabs and buildings on the right */
+@media (max-height: 420px) and (min-aspect-ratio: 3/2) and (min-width: 560px) {
+  .builder .page-body { display: grid; grid-template-columns: minmax(180px, 30%) minmax(0, 1fr); grid-auto-rows: min-content; align-content: start; column-gap: 10px; row-gap: 8px; }
+  .builder .page-body > * { grid-column: 2; min-width: 0; }
+  .builder .page-body > .vb-daily { grid-column: 1; grid-row: 1 / span 5; grid-template-columns: 1fr; align-self: start; gap: 8px; }
+  .builder .vb-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  .builder .vb-task { min-height: 36px; }
+}
+/* page subtitles on short screens: two small lines rather than one line cut with an ellipsis */
+@media (max-height: 420px) { .page-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; font-size: max(10px, .74em); line-height: 1.15; } }
+
+/* scrolling tab rows: a small arrow cue beside the fade */
+.tabs { position: relative; }
+.tabs.fade-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), rgba(0, 0, 0, .15)); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), rgba(0, 0, 0, .15)); }
+
+/* the map name pill: the wave pips a little taller so progress reads at a glance */
+.wave-pips i { height: 6px; min-width: 4px; }
+@media (max-height: 300px) { .wave-pips { min-width: 56px; } }
+/* a rail with only one or two cards (the lesson) starts at the top instead of floating mid-height */
+.rail:not(:has(> :nth-child(3))) > :first-child { margin-top: 0; }
+/* briefing under 340 px tall: rewards move into the footer beside Play as small chips */
+.brws-foot { display: none; }
+@media (max-height: 340px) {
+  .brief-grid > .brief-col:nth-child(3) { display: none; }
+  .brief-foot { justify-content: space-between; gap: 8px; }
+  .brws-foot { display: flex; flex-direction: row; gap: 4px; min-width: 0; flex: 1 1 auto; overflow: hidden; align-items: center; }
+  .brws-foot .brw { grid-template-columns: 24px minmax(0, 1fr); gap: 4px; padding: 2px 8px 2px 3px; min-width: 0; flex: 0 1 auto; max-width: 170px; }
+  .brws-foot .brw .spr { zoom: .7; } .brws-foot .brw .ic svg { width: 20px; height: 20px; }
+  .brws-foot .brw b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .8em; }
+  .brws-foot .brw small { font-size: max(8.5px, .6em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-height: 340px) and (max-width: 640px) { .brws-foot .brw small { display: none; } .brws-foot .brw { padding-right: 6px; } }
+/* chest odds on short screens: one line per tier (symbol, name, the items, chance) so all four tiers fit above Close */
+@media (max-height: 360px) {
+  .odds-row { grid-template-columns: auto auto minmax(0, 1fr) auto; padding: 3px 10px; gap: 0 8px; }
+  .odds-row small { grid-column: 3; grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  .odds-row .num { grid-column: 4; grid-row: 1; font-size: 1em; }
+  .odds-row .ic svg { width: 20px; height: 20px; }
+}
+@media (max-height: 340px) {
+  .overlay.win .star-row .ic svg { width: 22px; height: 22px; }
+  .overlay.win .star-cell small { margin-top: 1px; padding: 0 6px 1px; }
+  .overlay.win .reward { padding: 2px 6px; flex-basis: 128px; }
+  .overlay.win .reward .spr { zoom: .58; } .overlay.win .reward > .ic svg { width: 18px; height: 18px; }
+  .overlay.win .reward b { line-height: 1.1; }
+}
+/* roomy screens: the age cards grow to use the page height, and chest finds get bigger tiles */
+@media (min-height: 600px) { .era-card { min-height: clamp(280px, 58vh, 460px); max-height: 460px; width: clamp(200px, 26vw, 280px); } }
+@media (min-height: 600px) and (min-width: 900px) { .page .coll-grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; } .page .coll-grid .spr { zoom: 1.2; } }
