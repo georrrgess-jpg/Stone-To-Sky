@@ -1564,3 +1564,4 @@ html, body { overscroll-behavior: none; }
 /* roomy screens: the age cards grow to use the page height, and chest finds get bigger tiles */
 @media (min-height: 600px) { .era-card { min-height: clamp(280px, 58vh, 460px); max-height: 460px; width: clamp(200px, 26vw, 280px); } }
 @media (min-height: 600px) and (min-width: 900px) { .page .coll-grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; } .page .coll-grid .spr { zoom: 1.2; } }
+@media (max-height: 250px) { .btn.final .dl:nth-child(n+2) { display: none; } }
