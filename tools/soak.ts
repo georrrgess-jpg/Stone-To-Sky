@@ -426,14 +426,20 @@ export interface SoakResult {
   problems: string[]; seconds: number; steps: number; battles: number; frames: number;
   actions: Record<string, number>; done: Record<string, number>; replays: number; resumes: number;
   maxStepEvents: number; maxFrameEvents: number; outcomes: Record<string, number>;
+  /** battles started per map id */
+  maps: Record<string, number>;
 }
-function pickBattle(r: () => number): { map: BuiltMap; cfg: BattleConfig } {
+function pickBattle(r: () => number, eras?: EraId[]): { map: BuiltMap; cfg: BattleConfig } {
   const k = r(), seed = Math.floor(r() * 1e6);
-  if (k < 0.1) { const t = pick(r, TESTS); const cfg = testConfig(t.tower, seed); return { map: MAPS[cfg.mapId], cfg }; }
-  if (k < 0.18) { const w = pick(r, WEEKLIES); const cfg = weeklyConfig(w.id, seed); return { map: MAPS[cfg.mapId], cfg }; }
-  if (k < 0.22) { const cfg = previewConfig(pick(r, TOWERS).id, seed); return { map: MAPS[cfg.mapId], cfg }; }
-  if (k < 0.27) { return { map: fullRiverCamp(), cfg: { mapId: 'river_camp', mode: r() < 0.5 ? 'run' : 'replay', seed, roster: eraRoster('stone'), boons: r() < 0.5 ? ['gate', 'supply', 'move', 'link', 'swap'].filter(() => r() < 0.5) : undefined } }; }
-  const m = pick(r, MAP_LIST);
+  if (eras) {
+    // only these eras: their tower tests, previews of their towers, and their story / replay maps
+    if (k < 0.15) { const t = pick(r, TESTS.filter((x) => eras.includes(x.era))); const cfg = testConfig(t.tower, seed); return { map: MAPS[cfg.mapId], cfg }; }
+    if (k < 0.2) { const cfg = previewConfig(pick(r, TOWERS.filter((d) => eras.includes(d.era))).id, seed); return { map: MAPS[cfg.mapId], cfg }; }
+  } else if (k < 0.1) { const t = pick(r, TESTS); const cfg = testConfig(t.tower, seed); return { map: MAPS[cfg.mapId], cfg }; }
+  if (!eras && k < 0.18) { const w = pick(r, WEEKLIES); const cfg = weeklyConfig(w.id, seed); return { map: MAPS[cfg.mapId], cfg }; }
+  if (!eras && k < 0.22) { const cfg = previewConfig(pick(r, TOWERS).id, seed); return { map: MAPS[cfg.mapId], cfg }; }
+  if (!eras && k < 0.27) { return { map: fullRiverCamp(), cfg: { mapId: 'river_camp', mode: r() < 0.5 ? 'run' : 'replay', seed, roster: eraRoster('stone'), boons: r() < 0.5 ? ['gate', 'supply', 'move', 'link', 'swap'].filter(() => r() < 0.5) : undefined } }; }
+  const m = pick(r, eras ? MAP_LIST.filter((x) => eras.includes(x.era)) : MAP_LIST);
   const cfg: BattleConfig = { mapId: m.id, mode: r() < 0.7 ? 'story' : 'replay', seed, roster: r() < 0.5 ? S.arrivalRoster(m.id) : eraRoster(m.era), hpMul: m.hpMul * pick(r, [0.4, 0.8, 1, 1, 1.4]) };
   if (r() < 0.4) cfg.perks = { start: pick(r, [0, 0.05, 0.08]), grant: pick(r, [0, 0.03, 0.05]), dmg: pick(r, [0, 0.04, 0.06]), health: pick(r, [0, 1, 3]), sells: pick(r, [0, 1, 3]) };
   return { map: m, cfg };
@@ -445,18 +451,19 @@ function pickBattle(r: () => number): { map: BuiltMap; cfg: BattleConfig } {
  * after each action). Each battle's action log is then replayed one step at a time at 1x with no saves: the final
  * state must match exactly, so speed, frame timing and save-and-resume never change a battle.
  */
-export function soak(seed: number, seconds: number): SoakResult {
+/** `eras` limits the random battles to those eras (story, replay, their tower tests and previews). */
+export function soak(seed: number, seconds: number, eras?: EraId[]): SoakResult {
   const r = rng(seed);
-  const res: SoakResult = { problems: [], seconds: 0, steps: 0, battles: 0, frames: 0, actions: {}, done: {}, replays: 0, resumes: 0, maxStepEvents: 0, maxFrameEvents: 0, outcomes: {} };
+  const res: SoakResult = { problems: [], seconds: 0, steps: 0, battles: 0, frames: 0, actions: {}, done: {}, replays: 0, resumes: 0, maxStepEvents: 0, maxFrameEvents: 0, outcomes: {}, maps: {} };
   const problems = res.problems;
   while (res.seconds < seconds && problems.length < 40) {
-    const { map, cfg } = pickBattle(r);
+    const { map, cfg } = pickBattle(r, eras);
     let b = new Battle(map, cfg);
     const w = watch(b, problems);
     const log: Act[] = [];
     let steps = 0, speed: number = pick(r, SPEEDS), acc = 0, planFrames = 0, battleSteps = 0;
     const budget = Math.min(seconds - res.seconds, 60 + r() * 180) / DT;
-    res.battles++;
+    res.battles++; res.maps[cfg.mapId] = (res.maps[cfg.mapId] || 0) + 1;
     const say = (m: string) => { if (problems.length < 60) problems.push(`soak ${cfg.mapId} ${cfg.mode} seed ${cfg.seed} w${b.st.wave} ${b.st.phase}: ${m}`); };
     const act = (a: Omit<Act, 'at'>) => {
       const full = { ...a, at: steps } as Act;

@@ -1,4 +1,4 @@
-// All 32 combat towers (64 final upgrades) and 8 support buildings.
+// All 44 combat towers (88 final upgrades) and 11 support buildings.
 import type { EraId, FinalDef, Lane, Mod, ProofKey, TStats, TowerDef, TowerKind } from '../types';
 
 type Mat = TowerDef['material'];
@@ -7,8 +7,8 @@ const ALL: Lane[] = ['land', 'water', 'elev'];
 const LW: Lane[] = ['land', 'water'];
 
 const ERA_COSTS: Record<EraId, { up: number; fin: number }> = {
-  stone: { up: 60, fin: 80 }, bronze: { up: 70, fin: 100 }, ancient: { up: 80, fin: 120 }, middle: { up: 90, fin: 180 },
-  sail: { up: 110, fin: 200 }, steam: { up: 130, fin: 240 }, modern: { up: 150, fin: 280 }, future: { up: 170, fin: 320 },
+  stone: { up: 60, fin: 80 }, bronze: { up: 70, fin: 100 }, ancient: { up: 80, fin: 120 }, norse: { up: 85, fin: 150 }, middle: { up: 90, fin: 180 },
+  renaissance: { up: 100, fin: 190 }, sail: { up: 110, fin: 200 }, steam: { up: 130, fin: 240 }, jazz: { up: 140, fin: 260 }, modern: { up: 150, fin: 280 }, future: { up: 170, fin: 320 },
 };
 
 function fin(tower: string, ab: 'a' | 'b', proof: ProofKey, proofN: number, mods: Mod): FinalDef {
@@ -120,6 +120,29 @@ export const TOWERS: TowerDef[] = [
     ]),
   support('guardpost', 'ancient', 120, 'stone', 'guardpost', { range: 230, dmg: 4, cd: 5, links: 2, hold: 1, ghp: 14 }),
 
+  // ───────── Norse Age ─────────
+  tower('axethrower', 'norse', 0, 'shot', 140, 'wood', 'axe',
+    { range: 180, dmg: 13, cd: 0.95, ap: 1 }, { mul: { dmg: 1.846, cd: 0.9, range: 1.12 } }, [
+      fin('axethrower', 'a', 'crew2', 15, { set: { crews: 2 }, mul: { dmg: 0.85 } }),
+      fin('axethrower', 'b', 'stagger', 6, { set: { stagger: 0.35, ap: 4 }, mul: { dmg: 2.4, cd: 1.5 } }),
+    ], LW),
+  tower('shieldring', 'norse', 1, 'block', 140, 'wood', 'guard',
+    { range: 85, dmg: 4.5, cd: 6.5, guards: 2, hold: 2, ghp: 18 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
+      fin('shieldring', 'a', 'held', 16, { set: { guards: 4 } }),
+      fin('shieldring', 'b', 'held2', 8, { set: { hold: 3, dmg: 8 }, mul: { ghp: 2 } }),
+    ]),
+  tower('longship', 'norse', 2, 'patrol', 160, 'wood', 'boat',
+    { range: 165, dmg: 19, cd: 0, radius: 30, speed: 80, guards: 1 }, { mul: { dmg: 1.6, range: 1.12 } }, [
+      fin('longship', 'a', 'hit', 40, { set: { speed: 170 }, mul: { dmg: 1.2 } }),
+      fin('longship', 'b', 'multi3', 8, { set: { radius: 46 }, mul: { dmg: 1.35, range: 1.15 } }),
+    ], LW),
+  tower('beacon', 'norse', 3, 'shot', 170, 'wood', 'firearrow',
+    { range: 200, dmg: 12, cd: 1.1, burn: 6, burnT: 2.5 }, { mul: { dmg: 1.6, burn: 1.6, cd: 0.9, range: 1.12 } }, [
+      fin('beacon', 'a', 'burn', 25, { set: { crews: 2 }, mul: { burn: 1.7, dmg: 0.9 } }),
+      fin('beacon', 'b', 'hit', 60, { set: { burst: 2 }, mul: { range: 1.2, burn: 1.15 } }),
+    ], LW),
+  support('longhouse', 'norse', 120, 'wood', 'workshop', { range: 210, dmg: 0, cd: 6, links: 2 }),
+
   // ───────── Middle Ages ─────────
   tower('archer', 'middle', 0, 'shot', 180, 'stone', 'arrow',
     { range: 210, dmg: 22, cd: 0.8 }, UP_DMG, [
@@ -142,6 +165,29 @@ export const TOWERS: TowerDef[] = [
       fin('catapult', 'b', 'burst2', 8, { set: { burst: 3, radius: 56 }, mul: { dmg: 0.65 } }),
     ]),
   support('watermill', 'middle', 120, 'wood', 'watermill', { range: 240, dmg: 0, cd: 0, links: 2 }),
+
+  // ───────── Renaissance ─────────
+  tower('loggia', 'renaissance', 0, 'shot', 180, 'stone', 'bolt',
+    { range: 205, dmg: 7.5, cd: 1.05, burst: 2, ap: 0 }, { mul: { dmg: 1.92, cd: 0.9, range: 1.12 } }, [
+      fin('loggia', 'a', 'crew2', 20, { set: { crews: 2 }, mul: { dmg: 0.85 } }),
+      fin('loggia', 'b', 'hit', 30, { set: { burst: 1, ap: 7, vsHeavy: 1.5 }, mul: { dmg: 3, cd: 1.6, range: 1.1 } }),
+    ], LW),
+  tower('pikesquare', 'renaissance', 1, 'block', 170, 'stone', 'guard',
+    { range: 85, dmg: 7, cd: 6, guards: 2, hold: 2, ghp: 22 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
+      fin('pikesquare', 'a', 'held', 18, { set: { guards: 4 } }),
+      fin('pikesquare', 'b', 'held2', 8, { set: { hold: 3 }, mul: { dmg: 1.8, ghp: 1.3 } }),
+    ]),
+  tower('sunmirror', 'renaissance', 2, 'beam', 210, 'stone', 'sunbeam',
+    { range: 200, dmg: 13, cd: 0, ramp: 0.8, rampMax: 2.2, beams: 1, ap: 3 }, { mul: { dmg: 1.6, range: 1.12 } }, [
+      fin('sunmirror', 'a', 'ramp', 3, { set: { rampMax: 3.2, ramp: 1 }, mul: { range: 1.15 } }),
+      fin('sunmirror', 'b', 'ramp', 5, { set: { ramp: 1.6 }, mul: { dmg: 1.2 } }),
+    ], LW),
+  tower('fireworks', 'renaissance', 3, 'burst', 230, 'wood', 'rocket',
+    { range: 270, dmg: 50, cd: 3.8, radius: 62, delay: 0.9, ap: 2 }, UP_DMG, [
+      fin('fireworks', 'a', 'burst2', 8, { set: { burst: 3 }, mul: { dmg: 0.6, radius: 0.85 } }),
+      fin('fireworks', 'b', 'multi3', 6, { set: { stagger: 0.5 }, mul: { dmg: 1.9, radius: 1.35, cd: 1.25 } }),
+    ], LW),
+  support('printhouse', 'renaissance', 140, 'stone', 'controlroom', { range: 240, dmg: 0, cd: 4, links: 2, mark: 3 }),
 
   // ───────── Age of Sail ─────────
   tower('dockguard', 'sail', 0, 'shot', 170, 'wood', 'musket',
@@ -188,6 +234,29 @@ export const TOWERS: TowerDef[] = [
       fin('signalbox', 'b', 'push', 12, { set: { uses: 3 } }),
     ]),
   support('trainshed', 'steam', 180, 'iron', 'trainshed', { range: 250, dmg: 0, cd: 0, links: 1 }),
+
+  // ───────── Jazz Age ─────────
+  tower('hangar', 'jazz', 0, 'patrol', 240, 'steel', 'plane',
+    { range: 220, dmg: 16, cd: 0, radius: 32, speed: 140, guards: 1, fly: true }, { mul: { dmg: 1.6, range: 1.12, speed: 1.1 } }, [
+      fin('hangar', 'a', 'hit', 60, { set: { guards: 2 }, mul: { dmg: 0.9 } }),
+      fin('hangar', 'b', 'multi3', 8, { set: { speed: 260, radius: 40 }, mul: { dmg: 1.3 } }),
+    ], ALL),
+  tower('klaxon', 'jazz', 1, 'burst', 220, 'steel', 'horn',
+    { range: 105, dmg: 15, cd: 2.4, radius: 95, slow: 0.6, slowT: 1.4, mark: 2.5, delay: 0.15, pulse: true }, { mul: { dmg: 1.85, cd: 0.9, radius: 1.12 } }, [
+      fin('klaxon', 'a', 'multi3', 10, { set: { radius: 160 }, mul: { dmg: 1.1 } }),
+      fin('klaxon', 'b', 'marked', 30, { set: { mark: 6, slow: 0.45, slowT: 2.2 }, mul: { dmg: 1.2 } }),
+    ], ALL),
+  tower('fireengine', 'jazz', 2, 'shot', 210, 'steel', 'water',
+    { range: 180, dmg: 18, cd: 1.1, push: 25, slow: 0.7, slowT: 1 }, UP_DMG, [
+      fin('fireengine', 'a', 'push', 20, { set: { splash: 50, push: 60 } }),
+      fin('fireengine', 'b', 'crew2', 20, { set: { crews: 2 }, mul: { dmg: 0.9 } }),
+    ], LW),
+  tower('mooringmast', 'jazz', 3, 'burst', 270, 'steel', 'sandbag',
+    { range: 320, dmg: 60, cd: 4.2, radius: 66, delay: 1.2, ap: 3 }, UP_DMG, [
+      fin('mooringmast', 'a', 'multi3', 6, { set: { stagger: 0.4 }, mul: { dmg: 1.6, radius: 1.25 } }),
+      fin('mooringmast', 'b', 'burst2', 8, { set: { burst: 2 }, mul: { dmg: 0.85 } }),
+    ], ALL),
+  support('garage', 'jazz', 180, 'steel', 'watermill', { range: 240, dmg: 0, cd: 0, links: 2 }),
 
   // ───────── Modern Age ─────────
   tower('patrolcar', 'modern', 0, 'patrol', 240, 'steel', 'car',

@@ -1,7 +1,10 @@
 // Shared types for Stone to Sky. IDs here are stable save keys: never rename them.
 
-export type EraId = 'stone' | 'bronze' | 'ancient' | 'middle' | 'sail' | 'steam' | 'modern' | 'future';
-export const ERA_ORDER: EraId[] = ['stone', 'bronze', 'ancient', 'middle', 'sail', 'steam', 'modern', 'future'];
+export type EraId = 'stone' | 'bronze' | 'ancient' | 'norse' | 'middle' | 'renaissance' | 'sail' | 'steam' | 'jazz' | 'modern' | 'future';
+/** Chronological order. Norse Age, Renaissance and Jazz Age were inserted in save v5 (see meta/save.ts migrate). */
+export const ERA_ORDER: EraId[] = ['stone', 'bronze', 'ancient', 'norse', 'middle', 'renaissance', 'sail', 'steam', 'jazz', 'modern', 'future'];
+/** The eras added after the first release, in the middle of history. */
+export const INSERTED_ERAS: EraId[] = ['norse', 'renaissance', 'jazz'];
 
 export type Tier = 'common' | 'rare' | 'epic' | 'legendary';
 export const TIERS: Tier[] = ['common', 'rare', 'epic', 'legendary'];
@@ -141,6 +144,9 @@ export interface MapDef {
   channels?: { id: string; route: string; from: number; to: number }[];
   blackoutZones?: { id: string; x: number; y: number; r: number }[];
   boss?: { hp: number; pauses?: number[]; spawn?: WaveGroup[]; split?: boolean };
+  /** Jazz Age streetcar crossings: while the car passes (every `period` s for `dur` s, shifted by `off`), units just
+   *  before the crossing wait. `at` = fraction along `route`; x, y = where it is drawn. See Battle.crossWait. */
+  crossings?: { id: string; route: string; at: number; period: number; dur: number; off: number; x: number; y: number }[];
 }
 
 export interface ItemDef {

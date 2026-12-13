@@ -1,5 +1,5 @@
 // Gives the save story progress through `eras` eras (all five maps each) using the game's own result rules.
-module.exports = (page, eras = 8, opts = {}) => page.evaluate(([eras, opts]) => {
+module.exports = (page, eras = 11, opts = {}) => page.evaluate(([eras, opts]) => {
   const a = window.stoneToSky, d = a.dev, s = a.save;
   const order = Object.keys(d.ERAS).slice(0, eras);
   const stats = { leaks: [], spent: 500, sold: 0, kills: 0, maxTowers: 6, dupKind: false, usedSupport: true, finals: 2, retries: 0, early: 0, proofs: {} };

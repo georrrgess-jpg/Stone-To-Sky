@@ -14,7 +14,15 @@ export const ROAD: Record<string, { edge: string; fill: string; mark: string }> 
   paved: { edge: '#8a8679', fill: '#d6d0bf', mark: '#b5ae9c' }, cobble: { edge: '#6e665b', fill: '#b9ae98', mark: '#978c78' },
   plank: { edge: '#6b4a2c', fill: '#b98d58', mark: '#8f6a3e' }, gravel: { edge: '#5d5850', fill: '#a8a297', mark: '#7d776d' },
   asphalt: { edge: '#3a3d43', fill: '#62676f', mark: '#f1e6b8' }, smart: { edge: '#aab6bb', fill: '#eef2f3', mark: '#34b7c9' },
+  corduroy: { edge: '#7a5a34', fill: '#c9a36a', mark: '#8f6a3e' }, flagstone: { edge: '#8a7458', fill: '#dccaa6', mark: '#a8916e' },
+  tram: { edge: '#3a3d43', fill: '#6c7077', mark: '#c9ced6' },
 };
+/**
+ * The road look the renderer paints for an era. The inserted eras get their own surfaces (Norse log road, Renaissance
+ * flagstones, Jazz Age tarmac with streetcar rails); the era data's road id still names the base material.
+ */
+const ERA_ROAD: Partial<Record<EraId, string>> = { norse: 'corduroy', renaissance: 'flagstone', jazz: 'tram' };
+export const roadStyleFor = (era: EraId, base: string) => ERA_ROAD[era] || base;
 export const onDeck = (x: number, y: number) => x > 1226 && x < 1500 && y > 512 && y < 592;
 
 function rng(seed: number) { let s = (seed >>> 0) || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -58,7 +66,7 @@ export function paintRoads(c: Ctx, map: BuiltMap, style: string, contrast: boole
   // 2 surface with a worn, lighter crown
   for (const { runs } of all) for (const run of runs) {
     pathRun(c, run); c.strokeStyle = st.fill; c.lineWidth = 31; c.stroke();
-    if (style !== 'asphalt') { c.globalAlpha = 0.45; c.strokeStyle = shade(st.fill, 0.16); c.lineWidth = 16; c.stroke(); c.globalAlpha = 1; }
+    if (style !== 'asphalt' && style !== 'tram') { c.globalAlpha = 0.45; c.strokeStyle = shade(st.fill, 0.16); c.lineWidth = 16; c.stroke(); c.globalAlpha = 1; }
   }
   // 3 texture
   for (const { r, runs } of all) {
@@ -72,6 +80,10 @@ export function paintRoads(c: Ctx, map: BuiltMap, style: string, contrast: boole
       for (const off of [-12.5, 12.5]) { pathRun(c, run, off); c.strokeStyle = 'rgba(240,236,224,0.85)'; c.lineWidth = 1.5; c.stroke(); }
       for (const off of [-17.2, 17.2]) { pathRun(c, run, off); c.strokeStyle = '#f4f1ea'; c.lineWidth = 3.2; c.setLineDash([7, 7]); c.stroke(); c.strokeStyle = '#c2372f'; c.lineDashOffset = 7; c.stroke(); c.lineDashOffset = 0; }
       pathRun(c, run); c.strokeStyle = st.mark; c.lineWidth = 2.2; c.setLineDash([12, 12]); c.stroke(); c.setLineDash([]); c.lineCap = 'round';
+    } else if (style === 'tram') { // pale kerbs and a pair of steel streetcar rails down the middle
+      c.setLineDash([]);
+      for (const off of [-16.2, 16.2]) { pathRun(c, run, off); c.strokeStyle = '#cfc8b8'; c.lineWidth = 2.6; c.stroke(); }
+      for (const off of [-5.5, 5.5]) { pathRun(c, run, off); c.strokeStyle = 'rgba(30,30,34,0.75)'; c.lineWidth = 3.2; c.stroke(); c.strokeStyle = '#c9ced6'; c.lineWidth = 1.3; c.stroke(); }
     } else if (style === 'smart') {
       for (const off of [-12.5, 12.5]) { pathRun(c, run, off); c.strokeStyle = 'rgba(52,183,201,0.22)'; c.lineWidth = 6; c.stroke(); c.strokeStyle = 'rgba(80,215,235,0.95)'; c.lineWidth = 1.8; c.stroke(); }
       pathRun(c, run); c.strokeStyle = 'rgba(52,183,201,0.6)'; c.lineWidth = 2; c.setLineDash([2, 10]); c.stroke(); c.setLineDash([]);
@@ -142,6 +154,38 @@ function texture(c: Ctx, run: Pt[], style: string, st: { edge: string; fill: str
       if (R() < 0.5) { const q = across(p, (R() - 0.5) * 24); c.fillStyle = R() < 0.5 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.10)'; c.fillRect(q.x - 0.8, q.y - 0.8, 1.6, 1.6); }
       if (R() < 0.02) { const q = across(p, (R() - 0.5) * 16); c.fillStyle = 'rgba(30,32,36,0.25)'; c.beginPath(); c.ellipse(q.x, q.y, 6 + R() * 6, 4 + R() * 3, p.a, 0, TAU); c.fill(); }
     }
+  } else if (style === 'corduroy') { // a dirt track laid with split logs every few steps
+    for (let i = 0; i < n; i++) {
+      const p = run[i];
+      if (i % 3 === 0) { // split logs of uneven length, close together like a causeway
+        const l0 = -14 + R() * 2.5, l1 = 14 - R() * 2.5, g = (R() - 0.5) * 1.4;
+        const a = across(p, l0, g), b = across(p, l1, -g);
+        c.lineCap = 'round'; c.strokeStyle = 'rgba(80,55,35,0.75)'; c.lineWidth = 6.6; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+        c.strokeStyle = shade('#b8895a', (R() - 0.5) * 0.24); c.lineWidth = 5; c.stroke();
+        c.strokeStyle = 'rgba(255,240,210,0.3)'; c.lineWidth = 1.2; const a2 = across(p, l0 + 1.5, g - 1.2), b2 = across(p, l1 - 1.5, -g - 1.2); c.beginPath(); c.moveTo(a2.x, a2.y); c.lineTo(b2.x, b2.y); c.stroke();
+      } else if (R() < 0.6) { const q = across(p, (R() - 0.5) * 24, R() * 5); c.fillStyle = R() < 0.5 ? shade(st.fill, -0.2) : shade(st.fill, 0.2); c.beginPath(); c.ellipse(q.x, q.y, 1 + R() * 1.2, 0.8 + R() * 0.8, p.a, 0, TAU); c.fill(); }
+      if (R() < 0.1) { const side = R() < 0.5 ? -1 : 1; const q = across(p, side * (16 + R() * 3)); c.strokeStyle = '#6f9a3a'; c.lineWidth = 1.2; c.beginPath(); for (let k = -1; k <= 1; k++) { c.moveTo(q.x + k * 1.6, q.y); c.lineTo(q.x + k * 2.6, q.y - 4 - R() * 2); } c.stroke(); }
+    }
+  } else if (style === 'flagstone') { // large worn slabs in staggered courses, with a kerb of narrow stones
+    for (let i = 0; i + 3 < n; i += 3) {
+      const p = run[i], q = run[i + 3];
+      const cuts = i % 2 ? [-15, -4, 6, 15] : [-15, 1, 15];
+      for (let k = 0; k + 1 < cuts.length; k++) {
+        const a = across(p, cuts[k] + 0.6, 0), b = across(p, cuts[k + 1] - 0.6, 0), cc = across(q, cuts[k + 1] - 0.6, 0), d = across(q, cuts[k] + 0.6, 0);
+        c.fillStyle = shade(st.fill, (R() - 0.5) * 0.18); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.lineTo(cc.x, cc.y); c.lineTo(d.x, d.y); c.closePath(); c.fill();
+        c.strokeStyle = st.mark; c.lineWidth = 0.9; c.stroke();
+        if (R() < 0.25) { const m = across(p, (cuts[k] + cuts[k + 1]) / 2 + (R() - 0.5) * 4, 6 + R() * 6); c.strokeStyle = 'rgba(110,90,60,0.35)'; c.lineWidth = 0.7; c.beginPath(); c.moveTo(m.x, m.y); c.lineTo(m.x + 3, m.y + 1.5); c.lineTo(m.x + 5, m.y - 0.5); c.stroke(); }
+      }
+    }
+    for (const off of [-16.4, 16.4]) { pathRun(c, run, off); c.strokeStyle = '#efe4cc'; c.lineWidth = 2.4; c.setLineDash([5, 1.6]); c.stroke(); c.setLineDash([]); }
+  } else if (style === 'tram') {
+    for (let i = 0; i < n; i++) {
+      const p = run[i];
+      if (i % 2 === 0) { // granite setts between the rails
+        for (const off of [-2.6, 2.6]) { const q = across(p, off); c.fillStyle = shade('#8d8a84', (R() - 0.5) * 0.25); c.fillRect(q.x - 2.2, q.y - 1.8, 4.4, 3.6); }
+      }
+      if (R() < 0.4) { const q = across(p, (R() < 0.5 ? -1 : 1) * (9 + R() * 5)); c.fillStyle = R() < 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.10)'; c.fillRect(q.x - 0.8, q.y - 0.8, 1.6, 1.6); }
+    }
   } else if (style === 'smart') {
     c.strokeStyle = 'rgba(150,170,178,0.55)'; c.lineWidth = 0.9;
     for (let i = 0; i < n; i += 4) { const p = run[i]; const a = across(p, -11), b = across(p, 11); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); }
@@ -186,6 +230,30 @@ function paintPad(c: Ctx, era: EraId) {
       c.beginPath(); for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + TAU / 16; c.lineTo(Math.cos(a) * rx * 1.04, Math.sin(a) * ry * 1.04); } c.closePath();
       c.fillStyle = '#ece6d6'; c.fill(); c.strokeStyle = '#8a8679'; c.lineWidth = 2; c.stroke();
       c.strokeStyle = '#c2372f'; c.lineWidth = 1.2; c.beginPath(); c.ellipse(0, 0, rx - 8, ry - 4.5, 0, 0, TAU); c.stroke();
+      break;
+    }
+    case 'norse': { // a round timber platform with a rope rim
+      c.save(); c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, TAU); c.clip();
+      for (let y = -ry; y < ry; y += 5) { c.fillStyle = shade('#b98d58', (R() - 0.5) * 0.22); c.fillRect(-rx, y, rx * 2, 4.4); }
+      c.restore();
+      c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, TAU); c.strokeStyle = '#6b4a2c'; c.lineWidth = 3.2; c.stroke();
+      c.strokeStyle = '#d9c6a0'; c.lineWidth = 1.4; c.setLineDash([3, 2]); c.stroke(); c.setLineDash([]);
+      for (const [x, y] of [[-rx + 4, 0], [rx - 4, 0], [0, -ry + 2], [0, ry - 2]]) { c.fillStyle = '#c8432e'; c.beginPath(); c.arc(x, y, 2, 0, TAU); c.fill(); c.strokeStyle = OUT; c.lineWidth = 0.8; c.stroke(); }
+      break;
+    }
+    case 'renaissance': { // a marble rosette: pale disc, terracotta ring, a star inlay
+      disc('#efe6d6', '#a8916e');
+      c.strokeStyle = '#c86a42'; c.lineWidth = 2.2; c.beginPath(); c.ellipse(0, 0, rx - 5, ry - 3, 0, 0, TAU); c.stroke();
+      c.fillStyle = 'rgba(47,95,208,0.55)'; c.beginPath(); for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU, r = i % 2 ? 0.28 : 0.6; c.lineTo(Math.cos(a) * rx * r, Math.sin(a) * ry * r); } c.closePath(); c.fill();
+      c.fillStyle = '#e6c25a'; c.beginPath(); c.ellipse(0, 0, 3, 1.8, 0, 0, TAU); c.fill();
+      break;
+    }
+    case 'jazz': { // a terrazzo disc with a gold sunburst inlay and a teal rim
+      disc('#e8e0cc', '#2a9d8f');
+      c.strokeStyle = '#d9b25a'; c.lineWidth = 1.3; c.beginPath();
+      for (let i = 0; i < 9; i++) { const a = Math.PI + (i / 8) * Math.PI; c.moveTo(0, ry * 0.45); c.lineTo(Math.cos(a) * rx * 0.85, ry * 0.45 + Math.sin(a) * ry * 1.05); } c.stroke();
+      c.fillStyle = '#d9b25a'; c.beginPath(); c.ellipse(0, ry * 0.45, 5, 2.6, 0, Math.PI, 0); c.fill();
+      for (let i = 0; i < 14; i++) { const a = R() * TAU, r = R() * 0.8; c.fillStyle = ['#c2372f', '#2a9d8f', '#59606a'][i % 3]; c.fillRect(Math.cos(a) * rx * r, Math.sin(a) * ry * r, 1.2, 1.2); }
       break;
     }
     case 'middle': {
@@ -234,7 +302,10 @@ interface Glint { x: number; y: number; p: number; foam: boolean }
 const SMOKE: Partial<Record<EraId, [number, number][]>> = {
   stone: [[1230, 92], [1418, 160]],
   bronze: [[1211, 162]],
+  norse: [[1140, 138], [1213, 168], [1288, 112]],
   middle: [[1031, 154]],
+  renaissance: [[1194, 186], [1034, 156]],
+  jazz: [[1214, 168]],
   steam: [[867, 127], [1228, 60], [1193, 225]],
 };
 

@@ -7,11 +7,14 @@ export type SfxName =
   | 'tap' | 'back' | 'invalid' | 'place' | 'upgrade' | 'final' | 'sell' | 'undo' | 'link'
   | 'wave_start' | 'wave_clear' | 'leak' | 'gate_hit' | 'win' | 'lose' | 'star' | 'unlock' | 'project' | 'coin'
   | 'shot_sling' | 'shot_arrow' | 'shot_bolt' | 'shot_pot' | 'shot_cannon' | 'shot_gun' | 'shot_steam' | 'shot_net' | 'shot_laser' | 'shot_rail' | 'shot_pulse' | 'drop' | 'horn' | 'bell'
+  | 'shot_axe' | 'shot_fire' | 'shot_water' | 'shot_rocket' | 'shot_klaxon' | 'shot_sandbag'
   | 'hit_soft' | 'hit_hard' | 'hit_metal' | 'splash' | 'burn' | 'block' | 'stun' | 'pop'
   | 'chest_clasp' | 'chest_lid' | 'chest_wave' | 'chest_tile' | 'chest_common' | 'chest_rare' | 'chest_epic' | 'chest_legend' | 'equip';
 export interface SfxOpts { pan?: number; pitch?: number; vol?: number; material?: 'wood' | 'clay' | 'stone' | 'iron' | 'steel' | 'tech' }
 
 type TrackId = EraId | 'menu' | 'chests';
+/** Shot sounds for the inserted eras' projectiles (merged into the app's projectile → sound table). */
+export const ERA_SHOT_SFX: Record<string, SfxName> = { axe: 'shot_axe', firearrow: 'shot_fire', water: 'shot_water', rocket: 'shot_rocket', horn: 'shot_klaxon', sandbag: 'shot_sandbag' };
 type Mat = NonNullable<SfxOpts['material']>;
 interface Src { node: AudioScheduledSourceNode; end: number }
 
@@ -185,6 +188,30 @@ const brassPad: NoteFn = (e, t, m, dur, vel, dest) => {
   o1.connect(lp); o2.connect(lp); lp.connect(env); env.connect(out);
   return done(o1, out, stop);
 };
+/** Norse war horn: a low, hollow brass call that swells in and bends up into the note. */
+const warHorn: NoteFn = (e, t, m, dur, vel, dest) => {
+  const c = e.ctx, f = mtof(m), stop = t + dur + 0.5;
+  const out = lvl(c, vel * 0.11); out.connect(dest);
+  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1.4;
+  lp.frequency.setValueAtTime(250, t); lp.frequency.linearRampToValueAtTime(900, t + 0.3); lp.frequency.setTargetAtTime(600, t + 0.3, 0.5);
+  const env = c.createGain(); shape(env.gain, t, 0.22, 1, 0.85, 0.4, t + dur, 0.2);
+  const o1 = mk(c, 'sawtooth', f * 0.97, t, stop), o2 = mk(c, 'triangle', f, t, stop, 4);
+  o1.frequency.setTargetAtTime(f, t, 0.08);
+  const s2 = lvl(c, 0.6); o1.connect(lp); o2.connect(s2); s2.connect(lp); lp.connect(env); env.connect(out);
+  return done(o1, out, stop);
+};
+/** Jazz Age muted trumpet: a buzzy saw through a narrow, nasal band, with a lazy vibrato. */
+const mutedTpt: NoteFn = (e, t, m, dur, vel, dest) => {
+  const c = e.ctx, f = mtof(m), stop = t + dur + 0.25;
+  const out = lvl(c, vel * 0.13); out.connect(dest);
+  const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = Math.min(f * 2.6, 3200); bp.Q.value = 2.2;
+  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+  const env = c.createGain(); shape(env.gain, t, 0.03, 1, 0.75, 0.15, t + dur, 0.06);
+  const o1 = mk(c, 'sawtooth', f, t, stop), o2 = mk(c, 'square', f, t, stop, 6);
+  const s2 = lvl(c, 0.25); o1.connect(bp); o2.connect(s2); s2.connect(bp); bp.connect(lp); lp.connect(env); env.connect(out);
+  if (dur > 0.25) vibrato(c, [o1, o2], t, stop, 5, 14, 0.12);
+  return done(o1, out, stop);
+};
 /** FM voice: epiano (ratio 1) and glass (ratio 3.5). */
 function fmOf(ratio: number, index: number, idxTc: number, decTc: number, relTc: number, gain: number, tail: number): NoteFn {
   return (e, t, m, dur, vel, dest) => {
@@ -276,6 +303,8 @@ const tick = noiseHit('bandpass', 3300, 7, 0.02, 0.3);
 const tock = noiseHit('bandpass', 2100, 7, 0.025, 0.3);
 const snare = noiseHit('bandpass', 1900, 0.8, 0.11, 0.14);
 const hat = noiseHit('highpass', 8000, 0.7, 0.03, 0.07);
+const brush = noiseHit('bandpass', 4200, 0.6, 0.16, 0.09, 0.02);
+const tabor = drumOf(180, 120, 0.16, 0.5, 1400, 0.26);
 
 // ---------------------------------------------------------------- the tune
 
@@ -333,6 +362,32 @@ function buildTrack(id: TrackId): TrackDef {
         add(b, bassPluck, r, 1, 0.8); add(b + 2, bassPluck, r + 7, 1, 0.6); add(b + 3, bassPluck, r + 12, 1, 0.45);
         add(b + 1, lyre, ch[1], 1, 0.28); add(b + 1.5, lyre, ch[2], 1, 0.24);
         add(b, lowDrum, 0, 0, 0.8); add(b + 2, lowDrum, 0, 0, 0.6); add(b + 3, lowDrum, 0, 0, 0.4); add(b + 3.5, lowDrum, 0, 0, 0.35);
+      });
+      break;
+    case 'norse': // low drone and frame drum under a war-horn melody, with horn calls at the turn of the phrase
+      bpm = 88; tr = -2; mel(warHorn, 0.75, -1, 0.9);
+      bars((b, r, ch, bar) => {
+        add(b, hum, r - 12, 3.8, 1); add(b, hum, r - 5, 3.8, 0.5);
+        add(b, frameDrum, 0, 0, 0.95); add(b + 1.5, frameDrum, 0, 0, 0.4); add(b + 2, frameDrum, 0, 0, 0.75); add(b + 3, lowDrum, 0, 0, 0.5);
+        if (bar === 3 || bar === 7) { add(b + 2.5, warHorn, ch[0] - 12, 0.5, 0.55); add(b + 3, warHorn, ch[2] - 12, 1, 0.6); }
+        add(b + 1, lyre, ch[1] - 12, 1, 0.18);
+      });
+      break;
+    case 'renaissance': // a stately pavane: lute arpeggios and recorder over a long-short-short tabor
+      bpm = 80; mel(recorder, 0.85, 0, 0.92);
+      bars((b, r, ch) => {
+        add(b, lute, r - 12, 2, 0.5);
+        [ch[0], ch[1], ch[2], ch[1], ch[0] + 12, ch[2]].forEach((m, i) => add(b + i * (2 / 3), lute, m - 12, 0.6, i === 0 ? 0.36 : 0.24));
+        add(b, tabor, 0, 0, 0.8); add(b + 2, tabor, 0, 0, 0.45); add(b + 3, tabor, 0, 0, 0.45);
+        add(b + 2, bassPluck, r - 12, 1, 0.35);
+      });
+      break;
+    case 'jazz': // swing: walking bass, brushed snare on the off-beats, a muted trumpet lead and piano stabs
+      bpm = 126; swing = 0.32; tr = 3; mel(mutedTpt, 0.8, 0, 0.85);
+      bars((b, r, ch) => {
+        [r - 12, ch[1] - 24, ch[2] - 24, r - 11].forEach((m, i) => add(b + i, bassPluck, m, 0.9, i === 0 ? 0.8 : 0.6));
+        for (let i = 0; i < 4; i++) { add(b + i, brush, 0, 0, i % 2 ? 0.8 : 0.4); add(b + i + 0.5, hat, 0, 0, 0.35); }
+        for (const m of ch) { add(b + 1.5, piano, m - 12, 0.4, 0.22); add(b + 3, piano, m - 12, 0.3, 0.16); }
       });
       break;
     case 'middle':
@@ -458,7 +513,7 @@ function mat(v: V, m: Mat, at: number, s: number, pm: number) {
 
 const GAP: Partial<Record<SfxName, number>> = {
   shot_sling: 0.06, shot_arrow: 0.06, shot_bolt: 0.07, shot_pot: 0.07, shot_gun: 0.05, shot_steam: 0.07, shot_net: 0.07, shot_laser: 0.07, shot_pulse: 0.1,
-  shot_cannon: 0.12, shot_rail: 0.12, drop: 0.12, hit_soft: 0.055, hit_hard: 0.065, hit_metal: 0.065, splash: 0.08, burn: 0.12, block: 0.07, stun: 0.08, pop: 0.05,
+  shot_cannon: 0.12, shot_rail: 0.12, shot_axe: 0.06, shot_fire: 0.06, shot_water: 0.08, shot_rocket: 0.1, shot_klaxon: 0.15, shot_sandbag: 0.12, drop: 0.12, hit_soft: 0.055, hit_hard: 0.065, hit_metal: 0.065, splash: 0.08, burn: 0.12, block: 0.07, stun: 0.08, pop: 0.05,
   leak: 0.09, gate_hit: 0.1, chest_tile: 0.04, coin: 0.04, place: 0.05, tap: 0.03,
 };
 const PRIORITY = new Set<SfxName>(['drop', 'shot_cannon', 'shot_rail', 'win', 'lose', 'final', 'unlock', 'wave_start', 'wave_clear', 'gate_hit',
@@ -504,6 +559,12 @@ function render(v: V, name: SfxName, op: SfxOpts) {
     case 'shot_laser': o(v, 'sine', 1450 * pm, 720 * pm, 0, 0.17, 0.085, 0.008); o(v, 'triangle', 725 * pm, 360 * pm, 0, 0.17, 0.04, 0.008, 1800); break;
     case 'shot_rail': o(v, 'sine', 220, 1500, 0, 0.09, 0.1, 0.03); n(v, 0.09, 0.07, 0.18, 'bandpass', 2600, 1200, 0.8); o(v, 'sine', 70, 40, 0.09, 0.34, 0.45, 0.003); o(v, 'sine', 1200, 300, 0.09, 0.2, 0.06); break;
     case 'shot_pulse': o(v, 'sine', 230 * pm, 105 * pm, 0, 0.32, 0.22, 0.03); o(v, 'sine', 460 * pm, 210 * pm, 0, 0.26, 0.07, 0.03); n(v, 0, 0.3, 0.05, 'bandpass', 700, 300, 1, 0.08); break;
+    case 'shot_axe': n(v, 0, 0.16, 0.09, 'bandpass', 700 * pm, 1600 * pm, 1.4, 0.02); o(v, 'triangle', 240 * pm, 150 * pm, 0, 0.07, 0.12); break;
+    case 'shot_fire': o(v, 'triangle', 300 * pm, 170 * pm, 0, 0.08, 0.12); n(v, 0, 0.22, 0.07, 'lowpass', 600, 1600, 0.6, 0.03); break;
+    case 'shot_water': n(v, 0, 0.3, 0.11, 'bandpass', 1500 * pm, 900 * pm, 0.8, 0.03); n(v, 0.02, 0.24, 0.05, 'highpass', 4000, 3000, 0.7, 0.04); break;
+    case 'shot_rocket': n(v, 0, 0.35, 0.09, 'bandpass', 900, 4200, 2, 0.02); o(v, 'sine', 500 * pm, 1600 * pm, 0, 0.32, 0.05, 0.03); break;
+    case 'shot_klaxon': o(v, 'sawtooth', 330 * pm, 300 * pm, 0, 0.2, 0.08, 0.01, 1400); o(v, 'sawtooth', 415 * pm, 380 * pm, 0, 0.2, 0.06, 0.01, 1400); o(v, 'sawtooth', 330 * pm, 300 * pm, 0.22, 0.24, 0.08, 0.01, 1400); break;
+    case 'shot_sandbag': n(v, 0, 0.4, 0.05, 'bandpass', 2600, 700, 1.2, 0.08); o(v, 'sine', 900, 300, 0, 0.4, 0.04, 0.05); break;
     case 'drop': n(v, 0, 0.12, 0.1, 'lowpass', 260, 200, 0.7, 0.05); o(v, 'sine', 92, 38, 0.1, 0.38, 0.5, 0.003); n(v, 0.1, 0.2, 0.2, 'lowpass', 900, 250, 0.6); n(v, 0.1, 0.05, 0.1, 'bandpass', 2000, 1500, 1.5); break;
     case 'horn': inst(v, brassPad, 0, 62, 0.22, 1.4); inst(v, brassPad, 0.24, 67, 0.45, 1.5); inst(v, reed, 0.24, 55, 0.45, 0.5); break;
     case 'bell': { const b = 880 * pm; o(v, 'sine', b, b, 0, 1.2, 0.16, 0.002); o(v, 'sine', b * 2.0, b * 2.0, 0, 0.8, 0.07, 0.002); o(v, 'sine', b * 2.76, b * 2.76, 0, 0.5, 0.05, 0.002); o(v, 'sine', b * 5.4, b * 5.4, 0, 0.2, 0.025, 0.002); mat(v, 'steel', 0, 0.25, 1.5); break; }

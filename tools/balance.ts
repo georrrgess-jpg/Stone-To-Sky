@@ -8,14 +8,16 @@
 // 3. It reports value per supply per tower (damage meter / supply spent), lazy, strong, rush and max-perk results,
 //    the wave curve, tower tests and weeklies, and writes src/gen/balance.ts (unless --report).
 //
-// Usage: node tools/run.mjs tools/balance.ts [--report] [--only=map1,map2] [--log=file]
+// Usage: node tools/run.mjs tools/balance.ts [--report] [--no-tune] [--only=map1,map2] [--log=file]
+//   --only also takes 'vps', 'challenges' (all tests and weeklies), single challenge ids (test_sling, w01),
+//   'era:<id>' (that era's maps and tower tests), 'river_camp_full' and 'runs' (three-map run legs, report only).
 import { writeFileSync } from 'node:fs';
 import { MAP_LIST, MAPS, fullRiverCamp, validateMaps, BuiltMap } from '../src/data/maps';
 import { arrivalRoster } from '../src/meta/save';
 import { botPlay, botBest, BotOptions, BotResult, isHelper, cheapestDealer } from '../src/sim/bot';
 import { TESTS, WEEKLIES, testConfig, weeklyConfig } from '../src/data/challenges';
 import { BattleConfig } from '../src/sim/battle';
-import { ERA_HP, ERAS, eraIndex } from '../src/data/eras';
+import { ERA_HP, ERAS, ERA_STEP } from '../src/data/eras';
 import { TOWER } from '../src/data/towers';
 import { BALANCE } from '../src/gen/balance';
 import { PERK_CAP } from '../src/meta/valley';
@@ -23,7 +25,10 @@ import { ERA_ORDER } from '../src/types';
 
 const args = process.argv.slice(2);
 const REPORT_ONLY = args.includes('--report');
-const ONLY = (args.find((a) => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean);
+/** --no-tune: skip the story-map tuning (for example value per supply over some eras only: --only=vps,era:x --no-tune). */
+const NO_TUNE = args.includes('--no-tune');
+const ONLY0 = (args.find((a) => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean);
+const ONLY = ONLY0.flatMap((x) => x.startsWith('era:') ? [...ERAS[x.slice(4) as keyof typeof ERAS].maps, ...ERAS[x.slice(4) as keyof typeof ERAS].towers.map((t) => 'test_' + t)] : [x]);
 const LOG = (args.find((a) => a.startsWith('--log=')) || '').slice(6);
 
 /** Three seeded players: battle seed and bot variation. */
@@ -32,7 +37,7 @@ const PLAYERS = [{ seed: 7, vary: 0 }, { seed: 11, vary: 1 }, { seed: 23, vary: 
 const FLOOR = 0.3, FLOOR_FINALE = 0.25;
 /** ...and this average share: later eras a little harder, finales harder still, arrivals a little gentler. */
 function targetMean(m: BuiltMap): number {
-  const i = eraIndex(m.era);
+  const i = ERA_STEP[m.era]; // not the place in ERA_ORDER: the eras inserted later sit between their neighbours
   const slot = ERAS[m.era].maps.indexOf(m.id);
   return 0.74 - 0.025 * i - (slot === 4 ? 0.06 : 0) + (slot === 0 ? 0.04 : 0);
 }
@@ -106,7 +111,8 @@ function earlyLimit(m: BuiltMap, opt: BotOptions): number {
 }
 function tuneMap(m: BuiltMap) {
   const target = m.lesson ? 0.9 : targetMean(m);
-  const floor = m.lesson ? 0.9 : ERAS[m.era].maps.indexOf(m.id) === 4 ? FLOOR_FINALE : FLOOR;
+  const slot = ERAS[m.era].maps.indexOf(m.id);
+  const floor = m.lesson ? 0.9 : slot === 4 ? FLOOR_FINALE : FLOOR;
   const cache = new Map<number, (BotResult & { p: number })[]>();
   const mixedAt = (k: number) => { let r = cache.get(k); if (!r) { r = runs(m, k, {}); cache.set(k, r); } return r; };
   const hard = (k: number) => { const rs = mixedAt(k); return rs.every((r) => r.won && r.health >= Math.ceil(r.healthMax * floor)) && mean(rs.map((r) => r.health / r.healthMax)) >= (m.lesson ? target : MEAN_FLOOR); };
@@ -116,9 +122,12 @@ function tuneMap(m: BuiltMap) {
   const lazyLoses = (k: number) => { const rs = runs(m, k, { style: 'lazy' }); return rs.filter((r) => r.won).length * 2 < rs.length; };
   const kT = bisect(ok, 0.1, m.lesson ? 4 : 6);
   let k = kT ? Math.round(kT * MARGIN * 100) / 100 : 0.1, how = 'target';
+  // on a finale the push must leave the boss stoppable: the strong plans (either project) keep it from the gate
+  const bossStopped = (x: number) => (m.projects ? [0, 1] : [0]).every((p) => !botBest(m, storyCfg(m, x, 7), { project: p }).st.stats.leaks.some((l) => l.role === 'boss'));
+  const pushOk = (x: number) => hard(x) && (slot !== 4 || bossStopped(x));
   if (!m.lesson && !lazyLoses(k)) {
-    // push the multiplier up until lazy loses, as far as mixed still meets its floors
-    const kH = bisect(hard, Math.max(kT, 0.1), 6);
+    // push the multiplier up until lazy loses, as far as mixed still meets its floors (and a finale boss can be stopped)
+    const kH = bisect(pushOk, Math.max(kT, 0.1), 6);
     const kL = bisect((x) => !lazyLoses(x), k, 8);
     const want = Math.round(kL * 1.03 * 100) / 100;
     if (want <= kH * 0.98) { k = Math.max(k, want); how = 'pushed'; }
@@ -146,9 +155,10 @@ function tuneMap(m: BuiltMap) {
 }
 
 if (!ONLY.length || ONLY.includes('vps')) valuePerSupply();
-for (const m of MAP_LIST) if (!ONLY.length || ONLY.includes(m.id)) tuneMap(m);
+if (!NO_TUNE) for (const m of MAP_LIST) if (!ONLY.length || ONLY.includes(m.id)) tuneMap(m);
 
 const P = (x: number) => (x < 0 ? '  - ' : x === 0 ? 'LOSS' : String(Math.round(x * 100)).padStart(3) + '%');
+if (rows.length) {
 log('STORY MAPS (gate health left; mixed = worst / average of 3 players x 2 projects; A/B = worst per project; lazy = each run, x = lost at wave)');
 log('map           era      mul  (how)       target | mixed min  avg  A    B    | strong A    B    | lazy wins (runs)              | lazy+max perks | mixed leaks first/last third | early strength rush vs mixed');
 for (const r of rows) {
@@ -170,6 +180,7 @@ log(`  mixed leaks in the first vs last third of waves: ${mean(story.map((r) => 
 log('  mixed average gate health by era: ' + ERA_ORDER.map((e) => `${e} ${Math.round(mean(story.filter((r) => r.era === e).map((r) => r.mixedMean)) * 100)}%`).join(', '));
 log('  enemy toughness by era (era scale x map multiplier, average): ' + ERA_ORDER.map((e) => `${e} ${mean(story.filter((r) => r.era === e).map((r) => r.k * ERA_HP[e])).toFixed(2)}`).join(', '));
 log();
+}
 
 // ── 3. Replay River Camp, tower tests, weeklies ─────────────────────────────
 function tuneChallenge(id: string, m: BuiltMap, cfgOf: (k: number) => BattleConfig, target: number) {
@@ -185,9 +196,10 @@ function tuneChallenge(id: string, m: BuiltMap, cfgOf: (k: number) => BattleConf
   const st = [0, 1].map((b) => botBest(m, cfgOf(k), { branch: b }));
   log(`${id.padEnd(16)} x${k.toFixed(2)}  mixed A:${rs[0].won ? pct(rs[0].health, rs[0].healthMax) + '%' : 'LOSS'} B:${rs[1].won ? pct(rs[1].health, rs[1].healthMax) + '%' : 'LOSS'}  strong A:${st[0].won ? pct(st[0].health, st[0].healthMax) + '%' : 'LOSS'} B:${st[1].won ? pct(st[1].health, st[1].healthMax) + '%' : 'LOSS'}${note}`);
 }
-if (!ONLY.length || ONLY.includes('challenges')) {
+const pickC = (id: string) => !ONLY.length || ONLY.includes('challenges') || ONLY.includes(id);
+if (!ONLY.length || ONLY.includes('challenges') || ONLY.some((x) => x.startsWith('test_') || /^w\d\d$/.test(x) || x === 'river_camp_full')) {
   log('REPLAY, TOWER TESTS AND WEEKLIES (gate health left with each final upgrade)');
-  {
+  if (pickC('river_camp_full')) {
     const m = fullRiverCamp();
     const run = (k: number) => PLAYERS.map((pl) => botPlay(m, { mapId: m.id, mode: 'replay', seed: pl.seed, roster: arrivalRoster('reed_creek'), noProject: true, hpMul: ERA_HP.stone * k }, { vary: pl.vary }));
     const ok = (k: number) => { const rs = run(k); return rs.every((r) => r.won && r.health >= Math.ceil(r.healthMax * FLOOR)) && mean(rs.map((r) => r.health / r.healthMax)) >= 0.8; };
@@ -198,14 +210,31 @@ if (!ONLY.length || ONLY.includes('challenges')) {
     log(`river_camp_full  x${k.toFixed(2)}  mixed ${rs.map((r) => (r.won ? pct(r.health, r.healthMax) + '%' : 'LOSS')).join(' ')}  lazy ${lz.map((r) => (r.won ? pct(r.health, r.healthMax) + '%' : 'LOSS')).join(' ')}`);
   }
   for (const t of TESTS) {
+    if (!pickC(t.id)) continue;
     const m: BuiltMap = MAPS[t.map];
     const base = ERA_HP[m.era] * (out[t.map] ?? BALANCE[t.map] ?? 1);
     tuneChallenge(t.id, m, (k) => ({ ...testConfig(t.tower, 7), hpMul: base * k }), 0.5);
   }
   for (const w of WEEKLIES) {
+    if (!pickC(w.id)) continue;
     const m: BuiltMap = MAPS[w.map];
     const base = ERA_HP[m.era] * (out[w.map] ?? BALANCE[w.map] ?? 1);
     tuneChallenge(w.id, m, (k) => ({ ...weeklyConfig(w.id, 7), hpMul: base * k }), 0.5);
+  }
+  log();
+}
+
+// ── 4. Three-map runs (report only: run legs use the story multipliers, the full era roster and no Valley perks) ──
+if (!ONLY.length || ONLY.includes('runs')) {
+  log('THREE-MAP RUNS (each era map as a run leg with no boost: mixed wins / runs and average gate health; lazy wins; full era roster)');
+  for (const era of ERA_ORDER) {
+    const cells = ERAS[era].maps.map((id) => {
+      const m = MAPS[id];
+      const go = (opt: BotOptions) => [0, 1].flatMap((p) => PLAYERS.map((pl) => botPlay(m, { mapId: id, mode: 'run', seed: pl.seed, roster: [...ERAS[era].towers, ERAS[era].support], hpMul: ERA_HP[era] * (out[id] ?? BALANCE[id] ?? 1), leg: 0 }, { ...opt, project: p, vary: pl.vary })));
+      const mx = go({}), lz = go({ style: 'lazy' });
+      return `${id} ${mx.filter((r) => r.won).length}/${mx.length} ${Math.round(100 * mean(mx.map((r) => (r.won ? r.health / r.healthMax : 0))))}% lazy ${lz.filter((r) => r.won).length}`;
+    });
+    log(`  ${era.padEnd(11)} ` + cells.join(' | '));
   }
   log();
 }

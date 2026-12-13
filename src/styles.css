@@ -95,11 +95,13 @@ button.pill { min-height: var(--tap); }
 /* ── HUD corners, hint, toast ─────────────────────────────────────────────── */
 .hud { position: absolute; display: flex; gap: var(--sp-2); align-items: center; }
 .hud-tl { top: calc(var(--st) + var(--u)); left: calc(var(--sl) + var(--u)); }
+.hud-tl { transition: opacity .25s; } .hud-tl.see-through { opacity: .28; pointer-events: none; }
 .hud-tr { top: calc(var(--st) + var(--u)); right: calc(var(--sr) + var(--u)); }
 .hud-bl { bottom: calc(var(--sb) + var(--u)); left: calc(var(--sl) + var(--u)); flex-direction: column; align-items: flex-start; gap: 6px; }
 .hint { position: absolute; top: calc(var(--st) + var(--u) + 52px); left: 50%; transform: translateX(-50%); max-width: min(56vw, 520px); padding: .5em 1.1em; border-radius: 14px; background: rgba(74, 34, 66, .93); color: var(--paper); font-family: var(--quote); font-style: italic; font-weight: 600; font-size: 1.05em; text-align: center; text-wrap: balance; box-shadow: 0 4px 12px rgba(40, 20, 50, .3); animation: rise .3s; }
 .toast { position: absolute; left: 50%; top: calc(var(--st) + 60px); transform: translateX(-50%); padding: .55em 1.2em; border-radius: 999px; background: rgba(74, 34, 66, .96); color: var(--paper); box-shadow: var(--shadow); animation: rise .25s; transition: opacity .35s; z-index: 40; white-space: nowrap; max-width: min(60vw, 560px); overflow: hidden; text-overflow: ellipsis; pointer-events: none !important; }
 .toast.out { opacity: 0; }
+.toast.wide { white-space: normal; text-align: center; line-height: 1.3; border-radius: 18px; max-width: min(80vw, 540px); width: max-content; }
 
 /* ── battle ───────────────────────────────────────────────────────────────── */
 /* tower cards on the right edge (phones), a bottom bar on squarer screens */
@@ -314,7 +316,7 @@ button.pill { min-height: var(--tap); }
 .stamps { display: grid; grid-template-columns: repeat(12, 1fr); gap: 5px; max-width: 520px; } .stamp { aspect-ratio: 1; border-radius: 50%; border: 2px dashed rgba(74, 34, 66, .3); display: flex; align-items: center; justify-content: center; } .stamp.on { border-style: solid; border-color: var(--teal); background: var(--teal); color: #fff; } .stamp:nth-child(4n) { margin-right: 6px; }
 .srow { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 52px; padding: 4px 14px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--line); } .srow input[type=range] { width: min(220px, 40vw); height: var(--tap); accent-color: var(--teal); }
 .switch { width: 56px; height: 34px; border-radius: 17px; background: #d9cdb8; position: relative; transition: background .15s; flex: none; box-shadow: var(--well); } .switch::before { content: ''; position: absolute; inset: -5px; } .switch i { position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .15s var(--ease-back); } .switch.on { background: var(--teal); } .switch.on i { transform: translateX(22px); }
-.era-row { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 10px; flex: 1; min-height: 0; scroll-snap-type: x proximity; }
+.era-row { display: flex; gap: 10px; overflow-x: auto; padding: 9px 8px 12px; flex: 1; min-height: 0; scroll-snap-type: x proximity; }
 .era-card { position: relative; flex: none; width: clamp(170px, 26vw, 240px); min-height: 190px; border-radius: 20px; background-size: cover; background-position: 62% 40%; color: var(--paper); text-align: left; display: flex; flex-direction: column; justify-content: flex-end; padding: 10px 12px; box-shadow: 0 0 0 3px var(--ink), 0 6px 0 rgba(40, 20, 50, .4); scroll-snap-align: start; transition: transform .15s var(--ease-out); }
 .era-card:active { transform: scale(.98); }
 .era-card.on { box-shadow: 0 0 0 3px var(--ink), 0 0 0 7px var(--gold), 0 6px 0 rgba(40, 20, 50, .4); } .era-card.locked { filter: grayscale(.85) brightness(.75); }
@@ -392,6 +394,9 @@ button.pill { min-height: var(--tap); }
 .intro-era { position: absolute; top: calc(var(--st) + 5vh); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 4px 16px; border-radius: 999px; background: rgba(43, 26, 51, .62); color: var(--paper); font-size: clamp(12px, 2.6vh, 16px); letter-spacing: .08em; opacity: 0; transition: opacity .4s; }
 .intro-era.on { animation: eraFlash .33s ease-out forwards; }
 @keyframes eraFlash { 0% { opacity: 0; transform: translate(-50%, 6px); } 100% { opacity: 1; transform: translate(-50%, 0); } }
+.intro-era.on.ta { animation: eraTickA .2s ease-out forwards; } .intro-era.on.tb { animation: eraTickB .2s ease-out forwards; }
+@keyframes eraTickA { 0% { opacity: 1; transform: translate(-50%, 4px) scale(1.04); } 100% { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes eraTickB { 0% { opacity: 1; transform: translate(-50%, 4px) scale(1.04); } 100% { opacity: 1; transform: translate(-50%, 0); } }
 .intro-foot { position: absolute; left: 0; right: 0; bottom: calc(var(--sb) + max(19vh, 96px)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .intro-loading { display: flex; flex-direction: column; align-items: center; gap: 5px; color: rgba(251, 243, 223, .85); font-size: 12px; letter-spacing: .05em; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); transition: opacity .4s; }
 .intro-load { display: block; width: min(200px, 44vw); height: 3px; border-radius: 2px; background: rgba(251, 243, 223, .25); overflow: hidden; } .intro-load i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold), #fff1c2); transition: width .25s; }
@@ -458,9 +463,22 @@ button.pill { min-height: var(--tap); }
    max() leaves larger screens exactly as they were */
 .label, .panel-note, .fc-label, .sell-note, .reward small, .brw small, .chip small, .chip.foe em, .nr-text > small, .nr-badges .tag, .nr-gate, .node-flag, .pc-info small, .tile small, .tile em, .peek small, .vb-act small, .vb-perk small { font-size: max(10px, .72em); }
 .panel-stats span, .dl, .final-text small, .peek b, .m-row, .meter-head, .m-none, .dbar, .star-cell small, .mvp > div > span, .card-name, .undo-b .refund, .early-b .bonus, .goal, .brw b, .vb-line, .vb-foot, .vb-perk, .brief-perks, .lrow small, .final-row small { font-size: max(10.5px, .78em); }
+.card-name.long { font-size: max(9.5px, .7em); letter-spacing: -.03em; padding: 0; } /* twelve-letter names such as Mooring Mast */
 .panel-stats small, .dl small { font-size: max(10px, .9em); }
 .node-name, .dock-b, .panel-head span, .nr-text p, .tag { font-size: max(11px, .8em); }
 .pill-era small, .pill-map > span, .seg-b, .sheet-head small, .muted, .brief-proj, .pc-done, .card-cost, .fc b { font-size: max(10.5px, .82em); }
 /* builder: the basket card keeps its own height beside the taller task list; build buttons line up along each row */
 .vb-daily { align-items: start; }
 .vb-plot > .vb-info { align-self: stretch; justify-content: center; } .vb-info > .vb-act { margin-top: auto; }
+
+/* ── 11 eras: map rule in the briefing, new-age markers, timeline strip ── */
+.brief-rule { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 2px; padding: 6px 10px; border-radius: 12px; background: rgba(246, 185, 59, .2); box-shadow: inset 0 0 0 1.5px var(--gold); font-size: .86em; line-height: 1.25; }
+.brief-rule > .ic { flex: none; margin-top: 1px; }
+.brief-rule small { display: block; font-weight: 900; font-size: .78em; letter-spacing: .04em; text-transform: uppercase; opacity: .75; }
+.pill-era { position: relative; }
+.pill-era .badge.dot { top: -3px; right: -3px; min-width: 12px; width: 12px; height: 12px; padding: 0; }
+.tab .new-tag, .era-card .new-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--red); color: #fff; font: 900 10px/16px var(--body); letter-spacing: .03em; text-transform: uppercase; vertical-align: 2px; }
+.era-card .new-tag { position: absolute; top: 10px; right: 10px; margin: 0; font-size: 11px; line-height: 18px; padding: 0 8px; box-shadow: 0 0 0 2px var(--paper); }
+.era-card.fresh { box-shadow: 0 0 0 3px var(--ink), 0 0 0 6px var(--red), 0 6px 0 rgba(40, 20, 50, .4); }
+.chip.foe small { max-width: 88px; } .chip small { max-width: 88px; } /* tower names such as Mooring Mast */
+.brief-col > .brief-rule:first-child { margin-top: 0; }

@@ -1,9 +1,11 @@
 // App shell: owns the save, the canvas world, the frame loop and screen switching.
 import type { EraId } from './types';
-import { audio, SfxName, SfxOpts } from './audio';
+import { audio, ERA_SHOT_SFX, SfxName, SfxOpts } from './audio';
 import { ERA_COLOR, FINISH_COLOR, MAP_ERA } from './data/eras';
 import { MAPS, fullRiverCamp, BuiltMap, savedSitesFit, validateMaps } from './data/maps';
-import { Save, cleared, equippedIn, loadSave, persist, interruptedReveal } from './meta/save';
+import { SAVE_KEY, Save, cleared, equippedIn, loadSave, persist, interruptedReveal } from './meta/save';
+import { INSERTED_ERAS } from './types';
+import { ERA_NAME } from './strings';
 import { World } from './render/world';
 import { Battle, BattleConfig, DT, SimEvent, State } from './sim/battle';
 import { h } from './ui/dom';
@@ -13,7 +15,7 @@ import type { BattleScreen } from './ui/battle';
 export interface SavedBattle { cfg: BattleConfig; st: State; snapshot: string | null; mid: string | null }
 export interface Screen { el: HTMLElement; frame?(now: number, dt: number): void; resize?(): void; destroy?(): void }
 
-const SHOT_SFX: Record<string, SfxName> = { stone: 'shot_sling', arrow: 'shot_arrow', javelin: 'shot_arrow', musket: 'shot_gun', ball: 'shot_cannon', shell: 'shot_cannon', net: 'shot_net', rock: 'drop', pot: 'shot_pot', boulder: 'drop', press: 'shot_steam', pulse: 'shot_pulse', signal: 'bell', bolt: 'shot_bolt', railshot: 'shot_rail' };
+const SHOT_SFX: Record<string, SfxName> = { stone: 'shot_sling', arrow: 'shot_arrow', javelin: 'shot_arrow', musket: 'shot_gun', ball: 'shot_cannon', shell: 'shot_cannon', net: 'shot_net', rock: 'drop', pot: 'shot_pot', boulder: 'drop', press: 'shot_steam', pulse: 'shot_pulse', signal: 'bell', bolt: 'shot_bolt', railshot: 'shot_rail', ...ERA_SHOT_SFX };
 
 export class App {
   save: Save;
@@ -28,10 +30,31 @@ export class App {
   private last = 0;
   private sfxAt: Record<string, number> = {};
   private toastEl: HTMLElement | null = null;
+  /** A one-time note for a player whose save came from before the Norse Age, Renaissance and Jazz Age were added. */
+  news = '';
+  /** Whether the stored save predates the three inserted eras and holds progress (read before migration). */
+  private static migrationNews(): boolean {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') as { v?: number; maps?: Record<string, { wins?: number }> } | null;
+      return !!raw && typeof raw === 'object' && (raw.v || 1) < 5 && !!raw.maps && Object.values(raw.maps).some((m) => m && (m.wins || 0) > 0);
+    } catch { return false; }
+  }
+  /** Show the new-ages note once, after the valley has opened. */
+  showNews() {
+    if (!this.news) return;
+    const text = this.news;
+    this.news = ''; this.save.seen['news:eras'] = true; this.persist();
+    setTimeout(() => this.toast(text, 5200, true), 700);
+  }
   makers!: { home: (app: App, open?: string) => Screen; battle: (app: App, b: Battle) => BattleScreen };
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
+    const fromOld = App.migrationNews();
     this.save = loadSave();
+    if (fromOld && !this.save.seen['news:eras']) {
+      const open = this.save.newEras, names = (open.length ? open : INSERTED_ERAS).map((e) => ERA_NAME[e]).join(', ');
+      this.news = t(open.length ? 'news.erasOpen' : 'news.eras', { names });
+    } else this.news = '';
     this.world = new World(canvas);
     this.ui = ui;
     this.problems = validateMaps();
@@ -50,6 +73,7 @@ export class App {
     this.resize();
     // a chest reveal cut short by closing the game picks up where it stopped
     this.home(interruptedReveal(this.save) ? 'chests' : undefined);
+    this.showNews();
     requestAnimationFrame((ts) => this.frame(ts));
   }
   applySettings() {
@@ -68,9 +92,9 @@ export class App {
   /** A short message at the top centre, placed under the top controls and any hint so it never covers a button. */
   /** Drop the current toast at once (a tower panel opening under it, for example). */
   clearToast() { if (this.toastEl) { this.toastEl.remove(); this.toastEl = null; } }
-  toast(text: string) {
+  toast(text: string, ms = 2200, wide = false) {
     if (this.toastEl) this.toastEl.remove();
-    const el = (this.toastEl = h('div', { class: 'toast', role: 'status' }, text));
+    const el = (this.toastEl = h('div', { class: 'toast' + (wide ? ' wide' : ''), role: 'status' }, text));
     this.ui.appendChild(el);
     const box = this.ui.getBoundingClientRect();
     let top = 0;
@@ -79,7 +103,7 @@ export class App {
       if (r.height && r.top - box.top < box.height * 0.4) top = Math.max(top, r.bottom - box.top);
     });
     el.style.top = Math.round(top + 8) + 'px';
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 2200);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, ms);
   }
   trim(era: EraId): string { return FINISH_COLOR[equippedIn(this.save, era, 'trim')] || ERA_COLOR[era].trim; }
   crew(era: EraId): string { return FINISH_COLOR[equippedIn(this.save, era, 'crew')] || ERA_COLOR[era].crew; }

@@ -54,10 +54,12 @@ npm test
 
 ## What is in it
 
-- 8 eras × 5 maps = 40 layouts on eight painted versions of the valley; 32 towers with 64 final upgrades and
-  8 support buildings; 78 project options; era rules such as tides, platforms and blackouts.
+- 11 eras × 5 maps = 55 layouts on eleven painted versions of the valley (Stone, Bronze, Ancient, Norse, Middle,
+  Renaissance, Sail, Steam, Jazz, Modern, Future); 44 towers with 88 final upgrades and 11 support buildings; two
+  project options per map; era rules such as tides, platforms, blackouts, longship raids, festival nights and
+  streetcar crossings.
 - River Camp lesson (three waves) → Thorns and the first River Chest.
-- Challenges: 32 tower tests (opened by a tower's crew banner), three-map runs with boosts after each first
+- Challenges: 44 tower tests (opened by a tower's crew banner), three-map runs with boosts after each first
   finale, 12 weekly challenges with a stamp book.
 - River Chests: 12 per era from 12 sources, no duplicates, opening six is always Your Pick, live odds, pin,
   defer, open-all, a reveal that survives closing the game, and a replay track after the finale.
@@ -78,7 +80,7 @@ npm test
 | Path | What lives there |
 |---|---|
 | `src/strings.ts` | Every piece of player-facing text, keyed by stable IDs (names from the naming sheet). |
-| `src/data/` | Towers, eras, enemies, collection items, 40 map specs with wave scripts, challenges. Validated on load. |
+| `src/data/` | Towers, eras, enemies, collection items, 55 map specs with wave scripts, challenges. Validated on load. |
 | `src/sim/battle.ts` | The battle: fixed 30 Hz steps, seeded random, plain-JSON state, snapshots for retry and undo. No rendering. |
 | `src/sim/bot.ts` | The test bot that plays battles headlessly for balance and tests. |
 | `src/meta/save.ts` | Versioned save (v3) with migration, unlock rules, stars, chest transactions, runs. |
@@ -112,16 +114,16 @@ flagged as not yet shown, before any animation starts. Tests use fixed seeds; li
 
 ## What was checked
 
-Automated (`npm test`, 65 tests, about 45 seconds): definitions and text coverage, supply arithmetic, identical
+Automated (`npm test`, 73 tests, about 55 seconds): definitions and text coverage, supply arithmetic, identical
 outcomes at 1× and 2×, both district routes and unlock rules, every map winnable with its arrival roster and with
 either project, branch switch costs, sell and undo rules, project timing and undo, retry and loss recovery,
 mid-wave save and resume, gate costs, save migration (v1, v2, damaged data), chest odds and sequences (Your Pick at
-six, twelve unique, the cap, interrupted reveal), all 96 finds attainable, replay track, all tower tests and
+six, twelve unique, the cap, interrupted reveal), all 132 finds attainable, replay track, all tower tests and
 weeklies, runs, and every final upgrade able to earn its banner. Since the large update it also runs a deep
-probe over all 40 maps with four bot styles (160 battles: no stuck units, no endless waves, no idle towers with a
+probe over all 55 maps with four bot styles (220 battles: no stuck units, no endless waves, no idle towers with a
 target in reach, no unexplained changes to supplies or gate health), a tower × enemy × lane matrix (276 cells), a
 soak test with save-resumes, retries, early calls and sales replayed step by step, identical results at 1×/2×/3×,
-and save migration up to v4.
+and save migration up to v5 (the three inserted eras open for players already past them; nothing is relocked).
 
 Through the real interface in headless Chromium (`tools/ui`), with touch at 667×375 and 844×390 and with a mouse at
 1024×768, 700×900 and 1280×720: the full lesson with tap and drag placement, the project choice with preview and
@@ -135,15 +137,16 @@ tower test, a full three-map run, every era's valley and finale, and every menu 
   test and weekly headlessly with three seeded players each, aiming at an era target for gate health left (74% in
   the Stone Age down to about 57% in the Future), with a margin on top. On five maps with a single damage tower
   (mill_creek, west_bank, port_office, rail_pass, roof_garden) a lazy player still wins most runs, and building the
-  dearest tower first is a strong opening on most maps. No person has played all 40 maps start to finish. Expect some maps to feel too easy or
+  dearest tower first is a strong opening on most maps. No person has played all 55 maps start to finish. Expect some maps to feel too easy or
   too tight for a human; `tools/balance.ts` regenerates the numbers.
 - **Stars are untuned.** The third-star challenges are authored per map but were not played for fairness.
 - **Enemies and villagers are drawn in code** (animated figures, boats and boss vehicles per era), not painted
   sprites; towers, backgrounds and collection items are painted.
 - **Tower animation** is wind-up, muzzle flash, recoil, idle breathing, build drop and sell sink on the painted
   sprite; there are no separate turret pieces, so aim is shown by facing and the muzzle point.
-- **Only the original eight eras.** More eras need new painted valleys and tower sheets; they are planned once
-  image credits are available.
+- **Inserted eras are bot-tuned.** The Renaissance reaches its difficulty target through gentle enemies rather than
+  tower strength, and the lazy bot wins its finale (Carnival Night) plus rune_ford and vineyard_lane; Fireworks and
+  the Mooring Mast look strong. Their music motifs and shot sounds are synthesised and were not listened to.
 - **Phone framing**: at 1024×768 a few wide maps cut the gate edge or the leftmost spot slightly, and at 667×375
   up to about a tenth of the far road ends can be off-screen.
 - **Audio is synthesised** in the browser; there are no recorded tracks.

@@ -4,8 +4,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EraId, Role, Tier, WaveDef } from '../src/types';
-import { ERA_ORDER, TIERS, TIER_WEIGHT } from '../src/types';
-import { ENEMY, ERAS, ERA_ECON, ITEM, ITEMS, MAP_ERA, itemsOfEra } from '../src/data/eras';
+import { ERA_ORDER, INSERTED_ERAS, TIERS, TIER_WEIGHT } from '../src/types';
+import { ENEMY, ERAS, ERA_ECON, ERA_HP, ERA_STEP, ITEM, ITEMS, MAP_ERA, itemsOfEra } from '../src/data/eras';
 import { MAPS, MAP_LIST, fullRiverCamp, grantAfter, savedSitesFit, validateMaps } from '../src/data/maps';
 import type { BuiltMap } from '../src/data/maps';
 import { TOWER, TOWERS, statsOf } from '../src/data/towers';
@@ -28,7 +28,10 @@ let passed = 0;
 const failures: string[] = [];
 const notes: string[] = [];
 const t0 = Date.now();
+/** TESTS=word runs only the tests whose name contains it (for quick local checks; npm test runs them all). */
+const PICK = process.env.TESTS || '';
 function test(name: string, fn: () => void) {
+  if (PICK && !name.includes(PICK)) return;
   const s = Date.now();
   try { fn(); passed++; console.log(`PASS  ${name}  (${Date.now() - s} ms)`); }
   catch (e) { failures.push(name); console.log(`FAIL  ${name}\n      ${(e as Error).message.split('\n').join('\n      ')}`); }
@@ -80,15 +83,30 @@ function storyCfg(mapId: string, seed = 7): BattleConfig { return { mapId, mode:
 // ═════════════════════════════════════════════════════════════════════════════
 test('definitions: validateMaps() reports no problems', () => eq(validateMaps(), [], 'map problems'));
 
-test('definitions: 8 eras x 5 maps = 40 distinct layouts', () => {
-  eq(ERA_ORDER.length, 8, 'eras');
-  eq(MAP_LIST.length, 40, 'maps');
+test('definitions: every road comes in from the edge of the painting (none starts in open grass)', () => {
+  // 4:3 screens show the whole painting height, so a road that starts inside it is seen beginning in the field.
+  // N1 starts in the top-left corner (40 px from both edges), which reads as the edge. The three older N2 maps are the
+  // same latent case and are left as they were (changing N2 would move their forks, channels and balance).
+  const EDGE = 45, KNOWN = ['copper_hill', 'dry_dock', 'river_park'];
+  const bad: string[] = [];
+  for (const m of MAP_LIST) for (const r of m.built) {
+    const [x, y] = r.pts[0];
+    if (Math.min(x, y, 1600 - x, 900 - y) > EDGE && !KNOWN.includes(m.id)) bad.push(`${m.id}/${r.id} starts at ${Math.round(x)},${Math.round(y)}`);
+  }
+  eq(bad, [], 'roads starting inside the painting');
+});
+test('definitions: 11 eras x 5 maps = 55 distinct layouts, in chronological order', () => {
+  eq(ERA_ORDER, ['stone', 'bronze', 'ancient', 'norse', 'middle', 'renaissance', 'sail', 'steam', 'jazz', 'modern', 'future'], 'eras in history order');
+  const year = (e: EraId) => { const [n, era] = ERAS[e].year.split(' '); return era === 'BCE' ? -Number(n) : Number(n); };
+  for (let i = 1; i < ERA_ORDER.length; i++) ok(year(ERA_ORDER[i]) > year(ERA_ORDER[i - 1]), ERA_ORDER[i] + ' comes after ' + ERA_ORDER[i - 1]);
+  for (let i = 1; i < ERA_ORDER.length; i++) ok(ERA_HP[ERA_ORDER[i]] > ERA_HP[ERA_ORDER[i - 1]] && ERA_ECON[ERA_ORDER[i]].start > ERA_ECON[ERA_ORDER[i - 1]].start, ERA_ORDER[i] + ' toughness and income sit between its neighbours');
+  eq(MAP_LIST.length, 55, 'maps');
   for (const e of ERA_ORDER) { eq(ERAS[e].maps.length, 5, e + ' maps'); for (const id of ERAS[e].maps) ok(MAPS[id] && MAPS[id].era === e, `${id} belongs to ${e}`); }
   const roads = new Set(MAP_LIST.map((m) => JSON.stringify(m.routes.map((r) => r.pts)) + '|' + JSON.stringify(m.cam) + '|' + (m.rule || '')));
   const spots = new Set(MAP_LIST.map((m) => JSON.stringify(m.sites.map((x) => [x.x, x.y]))));
-  eq(roads.size, 40, 'distinct road layouts');
-  eq(spots.size, 40, 'distinct build-spot layouts');
-  eq(new Set(MAP_LIST.map((m) => MAP_NAME[m.id])).size, 40, 'distinct map names');
+  eq(roads.size, 55, 'distinct road layouts');
+  eq(spots.size, 55, 'distinct build-spot layouts');
+  eq(new Set(MAP_LIST.map((m) => MAP_NAME[m.id])).size, 55, 'distinct map names');
   const slots = ['arrival', 'districtA', 'districtB', 'next', 'finale'];
   for (const e of ERA_ORDER) eq(ERAS[e].maps.map((id) => MAPS[id].slot), slots, e + ' slot order');
   for (const m of MAP_LIST) {
@@ -98,13 +116,13 @@ test('definitions: 8 eras x 5 maps = 40 distinct layouts', () => {
   }
 });
 
-test('definitions: 32 towers, 64 final upgrades, 8 support buildings', () => {
+test('definitions: 44 towers, 88 final upgrades, 11 support buildings', () => {
   const combat = TOWERS.filter((d) => d.kind !== 'support'), sup = TOWERS.filter((d) => d.kind === 'support');
-  eq(combat.length, 32, 'combat towers'); eq(sup.length, 8, 'support buildings');
-  eq(new Set(TOWERS.map((d) => d.id)).size, 40, 'unique tower ids');
+  eq(combat.length, 44, 'combat towers'); eq(sup.length, 11, 'support buildings');
+  eq(new Set(TOWERS.map((d) => d.id)).size, 55, 'unique tower ids');
   const finals = combat.flatMap((d) => d.finals);
-  eq(finals.length, 64, 'final upgrades');
-  eq(new Set(finals.map((f) => f.id)).size, 64, 'unique final ids');
+  eq(finals.length, 88, 'final upgrades');
+  eq(new Set(finals.map((f) => f.id)).size, 88, 'unique final ids');
   for (const d of combat) {
     eq(d.finals.map((f) => f.id), [d.id + '_a', d.id + '_b'], d.id + ' final ids');
     ok(JSON.stringify(statsOf(d.id, 2, 0)) !== JSON.stringify(statsOf(d.id, 2, 1)), `${d.id}: the two finals differ`);
@@ -118,8 +136,8 @@ test('definitions: 32 towers, 64 final upgrades, 8 support buildings', () => {
   }
 });
 
-test('definitions: 96 finds, 12 per era in 5/4/2/1 tiers', () => {
-  eq(ITEMS.length, 96, 'items'); eq(new Set(ITEMS.map((i) => i.id)).size, 96, 'unique item ids');
+test('definitions: 132 finds, 12 per era in 5/4/2/1 tiers', () => {
+  eq(ITEMS.length, 132, 'items'); eq(new Set(ITEMS.map((i) => i.id)).size, 132, 'unique item ids');
   for (const e of ERA_ORDER) {
     const it = itemsOfEra(e);
     eq(it.length, 12, e + ' items');
@@ -285,12 +303,12 @@ for (const district of [1, 2] as const) {
       if (i + 1 < ERA_ORDER.length) { ok(r4.some((r) => r.kind === 'era' && r.era === ERA_ORDER[i + 1]), 'next era reward'); ok(S.eraOpen(s, ERA_ORDER[i + 1]), 'next era open'); }
       ok(!S.cleared(s, m[3 - district]) && S.mapOpen(s, m[3 - district]), era + ' the other district stays playable');
     }
-    eq(wins, 32, 'shortest campaign');
+    eq(wins, 44, 'shortest campaign');
     eq(S.nextStoryMap(s), '', 'campaign complete');
     // the skipped districts can still be played and pay their own chest, but grant no extra tower
     const r = win(s, ERAS.stone.maps[3 - district]);
     eq(chestsIn(r), 1, 'late district clear still pays a chest'); ok(!r.some((x) => x.kind === 'tower'), 'no tower is locked behind the other district');
-    eq(s.towers.length, 40, 'all towers unlocked');
+    eq(s.towers.length, 55, 'all towers unlocked');
   });
 }
 test('routes: first River Camp win unlocks Thorns and a River Chest', () => {
@@ -308,7 +326,7 @@ test('routes: first River Camp win unlocks Thorns and a River Chest', () => {
 // 5. Every chapter is completable with the roster available on arrival
 // ═════════════════════════════════════════════════════════════════════════════
 const oneProjectOnly: string[] = [];
-test('chapters: all 40 maps are winnable with the arrival roster (test bot)', () => {
+test('chapters: all 55 maps are winnable with the arrival roster and with either project (test bot)', () => {
   const lost: string[] = [];
   const lines: string[] = [];
   for (const m of MAP_LIST) {
@@ -320,6 +338,7 @@ test('chapters: all 40 maps are winnable with the arrival roster (test bot)', ()
   }
   note('chapters (gate health left, project A/B): ' + lines.join('  '));
   eq(lost, [], 'maps the bot cannot win with either project');
+  eq(oneProjectOnly, [], 'maps the bot wins with only one of the two projects');
 });
 test('chapters: the eight-wave River Camp replay is winnable with the four Stone Age defenses', () => {
   const m = fullRiverCamp();
@@ -331,7 +350,7 @@ test('balance: a lazy build (cheapest damage tower only, never upgraded) loses t
   // TD brief 7: lazy should lose almost everywhere after the first maps (tools/balance.ts checks every map and seed)
   const finales = ERA_ORDER.map((e) => ERAS[e].maps[4]);
   const lazyWins = finales.filter((id) => botPlay(MAPS[id], storyCfg(id), { style: 'lazy', project: 0 }).won);
-  ok(lazyWins.length <= 1, `lazy wins at most one finale (won: ${lazyWins.join(', ') || 'none'})`);
+  ok(lazyWins.length <= 1, `lazy wins at most one of the ${finales.length} finales (won: ${lazyWins.join(', ') || 'none'})`);
   const strong = botBest(MAPS.city_gate, storyCfg('city_gate'), { project: 0 }), mixed = botPlay(MAPS.city_gate, storyCfg('city_gate'), { project: 0 });
   ok(strong.won && strong.health >= mixed.health, 'the strong plan set does at least as well as the mixed plan');
 });
@@ -484,7 +503,7 @@ test('projects: offered once after the midpoint wave, free, changeable until the
   while (none.st.phase === 'plan') { ok(!none.projectReady(), 'tests and trials have no project'); playWave(none); }
 });
 
-test('projects: every one of the 78 project options has its effect', () => {
+test('projects: every one of the 108 project options has its effect', () => {
   const seen: Record<string, number> = {};
   for (const m of MAP_LIST) {
     if (!m.projects) continue;
@@ -525,8 +544,10 @@ test('projects: every one of the 78 project options has its effect', () => {
         ok(m.routes.some((r) => r.id === p.route) && p.from! < p.to!, tag + ' has a road stretch');
         // one runner walks the affected road with and without the project
         const waves: WaveDef[] = [{ groups: [{ t: 0, role: 'runner', n: 1, gap: 1, route: p.route! }] }, { groups: [{ t: 0, role: 'runner', n: 1, gap: 1, route: p.route! }] }];
+        // without the Jazz Age streetcar crossings, whose fixed timetable can swallow a slow-down's few seconds
+        const mm: BuiltMap = m.crossings ? { ...m, crossings: undefined } : m;
         const run = (withProject: boolean) => {
-          const x = new Battle(m, { mapId: m.id, mode: 'story', seed: 5, roster: eraRoster(m.era), waves, health: 50, noProject: true });
+          const x = new Battle(mm, { mapId: m.id, mode: 'story', seed: 5, roster: eraRoster(m.era), waves, health: 50, noProject: true });
           if (withProject) x.chooseProject(i);
           x.startWave();
           let hp = 1;
@@ -540,7 +561,7 @@ test('projects: every one of the 78 project options has its effect', () => {
       }
     });
   }
-  eq(Object.values(seen).reduce((a, c) => a + c, 0), 78, 'project options');
+  eq(Object.values(seen).reduce((a, c) => a + c, 0), 108, 'project options');
   eq(Object.keys(seen).sort(), ['hazard', 'link', 'range', 'sites', 'slow', 'supply', 'wall'], 'project kinds in use');
 });
 
@@ -828,9 +849,9 @@ test('chests: seeded openings follow 55/30/12/3 and split evenly inside a tier',
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 14. All 96 finds are attainable
+// 14. All 132 finds are attainable
 // ═════════════════════════════════════════════════════════════════════════════
-test('collection: every era pays exactly 12 chests from its 12 sources and opens into all 12 finds (96 total)', () => {
+test('collection: every era pays exactly 12 chests from its 12 sources and opens into all 12 finds (132 total)', () => {
   const s = S.newSave();
   const all: string[] = [];
   for (const era of ERA_ORDER) {
@@ -860,8 +881,8 @@ test('collection: every era pays exactly 12 chests from its 12 sources and opens
     eq(s.chests[era].owned.slice().sort(), itemsOfEra(era).map((i) => i.id).sort(), era + ' full set');
     all.push(...s.chests[era].owned);
   }
-  eq([all.length, new Set(all).size], [96, 96], 'all 96 finds collected');
-  eq(Object.keys(s.tests).length, 32, 'all 32 tower tests passed along the way');
+  eq([all.length, new Set(all).size], [132, 132], 'all 132 finds collected');
+  eq(Object.keys(s.tests).length, 44, 'all 44 tower tests passed along the way');
 });
 
 test('collection: simultaneous payouts award independently, and stop cleanly at the cap', () => {
@@ -944,8 +965,8 @@ test('collection: stars, both-plans display and crew banners', () => {
 // ═════════════════════════════════════════════════════════════════════════════
 // 15. Tower tests, previews and weekly challenges
 // ═════════════════════════════════════════════════════════════════════════════
-test('challenges: all 32 tower tests are winnable (test bot) and pay once', () => {
-  eq(TESTS.length, 32, 'tests'); eq(new Set(TESTS.map((x) => x.tower)).size, 32, 'one per tower');
+test('challenges: all 44 tower tests are winnable (test bot) and pay once', () => {
+  eq(TESTS.length, 44, 'tests'); eq(new Set(TESTS.map((x) => x.tower)).size, 44, 'one per tower');
   const lost: string[] = [], oneBranch: string[] = [];
   for (const tt of TESTS) {
     const cfg = testConfig(tt.tower, 7);
@@ -955,7 +976,7 @@ test('challenges: all 32 tower tests are winnable (test bot) and pay once', () =
     if (!res.some(Boolean)) lost.push(tt.id);
     else if (res.includes(false)) oneBranch.push(`${tt.tower}:${'AB'[res.indexOf(true)]}`);
   }
-  if (oneBranch.length) note(`tower tests the bot passes with only one of the two final upgrades (${oneBranch.length} of 32): ${oneBranch.join(' ')}`);
+  if (oneBranch.length) note(`tower tests the bot passes with only one of the two final upgrades (${oneBranch.length} of ${TESTS.length}): ${oneBranch.join(' ')}`);
   eq(lost, [], 'tower tests the bot cannot pass');
   const s = S.newSave();
   const o: Outcome = { map: 'reed_creek', mode: 'test', won: true, health: 8, healthMax: 10, project: -1, supplies: 0, stats: cleanStats(), testTower: 'sling' };
@@ -1038,7 +1059,7 @@ test('runs: open after the first finale; three legs with boosts; the run chest p
 // ═════════════════════════════════════════════════════════════════════════════
 // Extra: every final upgrade can show its effect (crew banners gate the tower tests and their chests)
 // ═════════════════════════════════════════════════════════════════════════════
-test('banners: each of the 64 final upgrades can prove its effect in a real battle', () => {
+test('banners: each of the 88 final upgrades can prove its effect in a real battle', () => {
   const missing: string[] = [];
   for (const d of TOWERS) {
     if (d.kind === 'support') continue;
@@ -1275,7 +1296,7 @@ test('damage meter: books health actually removed per tower, kills once, keeps s
   ok(h.st.dmg.hazard && h.st.dmg.hazard.def === 'hazard' && h.st.dmg.hazard.dmg > 0, hz.id + ' hazard damage is listed separately');
 });
 
-test('probe: the bot plays all 40 maps four ways (mixed, mixed + early calls, lazy, strong + early) with no stuck, idle, broken or unending waves', () => {
+test('probe: the bot plays all 55 maps four ways (mixed, mixed + early calls, lazy, strong + early) with no stuck, idle, broken or unending waves', () => {
   // deep probe (tools/soak.ts): the sim's probe (bad numbers, over-max health, a unit stuck 6 s with nothing holding
   // it, unending waves, units ending twice or vanishing) plus: no tower idle 8 s with a reachable enemy in its reach,
   // no damage to a lane a tower cannot reach or from a sold tower, supplies / gate / kills match each step's events
@@ -1316,7 +1337,7 @@ test('matrix: every combat tower damages every enemy role on every lane it can r
   const r = towerMatrix();
   eq(r.problems.slice(0, 8), [], 'matrix findings');
   eq(r.skipped, [], 'every tower and lane found a road to test on');
-  eq(r.misses.slice().sort(), ['crewhouse/scout', 'flag/scout', 'gatehouse/scout', 'radio/scout', 'shieldwall/scout'], 'the one designed gap: crews let scouts slip past (chains catch them)');
+  eq(r.misses.slice().sort(), ['crewhouse/scout', 'flag/scout', 'gatehouse/scout', 'pikesquare/scout', 'radio/scout', 'shieldring/scout', 'shieldwall/scout'], 'the one designed gap: crews let scouts slip past (chains catch them)');
   const combat = TOWERS.filter((d) => d.kind !== 'support' && (statsOf(d.id, 0, -1).dmg || 0) > 0);
   eq(r.cells, combat.reduce((a, d) => a + d.hits.length * 6, 0), 'cells = combat towers x 6 roles x reachable lanes');
   ok(r.blind >= 40, `lanes a tower cannot reach were checked (${r.blind})`);
@@ -1338,6 +1359,58 @@ test('soak: 3 x 1,300 game seconds of random builds, upgrades, switches, sales, 
   note(`soak: ${battles} battles, ${Math.round(secs)} game s in ${frames} frames, ${resumes} save-resumes, ${done.retry} retries, ${done.early} early calls, ${done.sell} sales; each battle replayed identically one step at a time at 1x`);
 });
 
+test('soak: random play limited to the Norse Age, Renaissance and Jazz Age (story, replay, their tower tests and previews) never throws or corrupts a battle and replays identically', () => {
+  const r = soak(4, 1800, INSERTED_ERAS);
+  eq(r.problems.slice(0, 6), [], 'soak findings in the inserted eras');
+  const eras = new Set(Object.keys(r.maps).map((id) => MAP_ERA[id]));
+  for (const e of INSERTED_ERAS) ok(eras.has(e), `the soak played ${e} maps (${Object.keys(r.maps).join(', ')})`);
+  ok(Object.keys(r.maps).every((id) => INSERTED_ERAS.includes(MAP_ERA[id])), 'only inserted-era maps were picked');
+  ok(r.replays === r.battles && r.battles >= 6, `replays ${r.replays} of ${r.battles} battles`);
+  note(`inserted-era soak: ${r.battles} battles on ${Object.keys(r.maps).length} maps, ${Math.round(r.seconds)} game s, ${r.resumes} save-resumes`);
+});
+test('runs: a three-map run in each inserted era is won by the test bot leg by leg, with a boost after each leg, and pays its chest once', () => {
+  for (const e of INSERTED_ERAS) {
+    const s = S.newSave();
+    for (const x of ERA_ORDER) { clearEra(s, x); if (x === e) break; }
+    const m = ERAS[e].maps;
+    const run = S.startRun(s, e, [m[1], m[3]])!;
+    ok(!!run, `${e}: run starts after its finale`);
+    eq(run.maps, [m[1], m[3], m[4]], `${e}: the finale is the third leg`);
+    const chests = s.chests[e].unopened;
+    for (let leg = 0; leg < 3; leg++) {
+      const id = s.run!.maps[leg];
+      const r = botPlay(MAPS[id], { mapId: id, mode: 'run', seed: 7 + leg, roster: eraRoster(e), boons: [...s.run!.boons], leg }, { project: leg % 2 });
+      ok(r.won, `${e}: run leg ${leg + 1} (${id}) won by the mixed bot with boosts ${s.run!.boons.join('/') || 'none'}`);
+      S.advanceRun(s, { map: id, mode: 'run', won: true, health: r.health, healthMax: r.healthMax, project: leg % 2, supplies: 0, stats: { ...cleanStats() } }, S.seededRandom(leg + 1), clock++);
+      if (leg < 2) { ok(s.run!.offer.length === 3, `${e}: three boosts offered after leg ${leg + 1}`); s.run!.boons.push(s.run!.offer[0]); s.run!.offer = []; }
+    }
+    eq([s.run, s.runs[e].done, s.chests[e].unopened], [null, true, chests + 1], `${e}: run recorded with one chest`);
+  }
+});
+test('balance: in the inserted eras a lazy build (cheapest damage tower, never upgraded) loses most runs on almost every map, and every finale', () => {
+  const PLAYERS = [{ seed: 7, vary: 0 }, { seed: 11, vary: 1 }, { seed: 23, vary: 2 }];
+  const majority: string[] = [], finaleWins: string[] = [];
+  for (const e of INSERTED_ERAS) for (const id of ERAS[e].maps) {
+    const wins = PLAYERS.filter((pl) => botPlay(MAPS[id], storyCfg(id, pl.seed), { style: 'lazy', project: 0, vary: pl.vary }).won).length;
+    if (wins * 2 > PLAYERS.length) majority.push(`${id} ${wins}/3`);
+    if (id === ERAS[e].maps[4] && wins) finaleWins.push(`${id} ${wins}/3`);
+  }
+  ok(majority.length <= 1, `lazy wins most runs on at most one of the 15 inserted-era maps (${majority.join(', ') || 'none'})`);
+  eq(finaleWins, [], 'lazy wins no inserted-era finale');
+  note(`inserted eras, lazy majority wins: ${majority.join(', ') || 'none'}`);
+});
+test('balance: each inserted era sits between its neighbours in toughness, income and price steps', () => {
+  for (const e of INSERTED_ERAS) {
+    const i = ERA_ORDER.indexOf(e), a = ERA_ORDER[i - 1], b = ERA_ORDER[i + 1];
+    const between = (x: number, lo: number, hi: number, what: string) => ok(x > lo && x < hi, `${e} ${what} ${x} lies between ${a} ${lo} and ${b} ${hi}`);
+    between(ERA_HP[e], ERA_HP[a], ERA_HP[b], 'enemy toughness');
+    between(ERA_ECON[e].start, ERA_ECON[a].start, ERA_ECON[b].start, 'starting supplies');
+    between(ERA_ECON[e].grant, ERA_ECON[a].grant, ERA_ECON[b].grant, 'wave grant');
+    between(ERA_STEP[e], ERA_STEP[a], ERA_STEP[b], 'price step');
+    const cost = (x: EraId) => ERAS[x].towers.reduce((n, id) => n + TOWER[id].cost, 0) / 4;
+    ok(cost(e) >= cost(a) * 0.85 && cost(e) <= cost(b) * 1.15, `${e} average tower price ${cost(e)} fits between ${a} ${cost(a)} and ${b} ${cost(b)}`);
+  }
+});
 test('valley: random use over many days (clock sometimes set back) keeps every Harvest, plot, basket, task and perk rule', () => {
   for (const seed of [1, 2, 3, 4]) {
     const r = valleyFuzz(seed, 3000);
@@ -1385,14 +1458,120 @@ test('projects: swapping away from new build spots refunds what stood there like
   ok(b.undo() && !b.tower(other.id), 'Undo still takes back the last real purchase');
 });
 
-test('save: v1, v2 and v3 saves all reach v4 with an empty valley; migrating twice changes nothing; a saved battle resumes only while its spots fit', () => {
+test('save: v4 -> v5 inserts the Norse Age, Renaissance and Jazz Age without locking anything a player had', () => {
+  const OLD: EraId[] = ['stone', 'bronze', 'ancient', 'middle', 'sail', 'steam', 'modern', 'future'];
+  /** A v4 save (before the inserted eras) that cleared the old eras up to and including `upTo`. */
+  const v4 = (upTo: EraId | '', extra: string[] = []) => {
+    const s = S.newSave();
+    s.eraPass = OLD.slice(1); // stand-in for the v4 unlock chain while the fixture is built
+    for (const e of OLD) { if (!upTo) break; clearEra(s, e); if (e === upTo) break; }
+    for (const id of extra) win(s, id);
+    const reachedOld = upTo ? OLD.slice(0, OLD.indexOf(upTo) + 2) : ['stone'];
+    s.eraPass = []; S.openChest(s, 'stone', S.seededRandom(3), undefined, noSave);
+    s.towers = s.towers.filter((id) => reachedOld.includes(TOWER[id].era)); // a v4 player never had inserted-era towers
+    const raw: any = JSON.parse(JSON.stringify(s)); raw.v = 4; delete raw.eraPass; delete raw.newEras;
+    return { s, raw };
+  };
+  eq(ERA_ORDER.filter((e) => !INSERTED_ERAS.includes(e)), OLD, 'the old eras keep their order around the inserted ones');
+  OLD.forEach((e, i) => eq(ERA_STEP[e], i, `${e} keeps its old price step (Valley plot prices unchanged)`));
+  const cases: [EraId, EraId[], string][] = [['middle', ['norse', 'renaissance'], 'sail'], ['steam', ['norse', 'renaissance', 'jazz'], 'modern'], ['future', ['norse', 'renaissance', 'jazz'], 'norse']];
+  for (const [upTo, fresh, nextEra] of cases) {
+    const { s, raw } = v4(upTo);
+    const m = S.migrate(raw);
+    eq(m.v, S.SAVE_VERSION, `cleared ${upTo}: current version`);
+    eq([m.maps, m.chests, m.payouts, m.proofs], [s.maps, s.chests, s.payouts, s.proofs], `cleared ${upTo}: maps, chests and proofs kept`);
+    ok(s.towers.every((id) => m.towers.includes(id)), `cleared ${upTo}: every tower kept`);
+    const reached = OLD.slice(0, OLD.indexOf(upTo) + 2);
+    for (const e of reached) ok(S.eraOpen(m, e), `cleared ${upTo}: ${e} still open`);
+    for (const id of Object.keys(s.maps)) if (s.maps[id].wins > 0) ok(S.mapOpen(m, id), `cleared ${upTo}: won map ${id} still open`);
+    eq(m.newEras, fresh, `cleared ${upTo}: inserted eras behind the player are new`);
+    for (const e of fresh) { ok(S.eraOpen(m, e) && S.eraIsNew(m, e) && V.eraUnlocked(m, e), `cleared ${upTo}: ${e} playable at once and shown as new`); ok(V.plotOpen(m, e, 'homes'), `${e} Valley plots open`); }
+    for (const e of INSERTED_ERAS.filter((x) => !fresh.includes(x))) ok(!S.eraOpen(m, e), `cleared ${upTo}: ${e} not yet reached`);
+    eq(ERAS[MAP_ERA[S.nextStoryMap(m)]].id, nextEra, `cleared ${upTo}: the story continues in ${nextEra}`);
+    eq(JSON.stringify(S.migrate(JSON.parse(JSON.stringify(m)))), JSON.stringify(m), `cleared ${upTo}: migrating again changes nothing`);
+    S.grantUnlocks(m);
+    for (const e of fresh) ok(m.towers.includes(ERAS[e].towers[0]) && m.towers.includes(ERAS[e].towers[1]), `${e} first two towers granted`);
+    S.markEraSeen(m, fresh[0]); ok(!S.eraIsNew(m, fresh[0]) && S.eraOpen(m, fresh[0]), 'looking at a new era drops its marker, it stays open');
+    for (const e of fresh) S.markEraSeen(m, e);
+    eq(ERAS[MAP_ERA[S.nextStoryMap(m)]].id, nextEra, `cleared ${upTo}: looking at the new eras does not move Play off the player's own campaign`);
+  }
+  {
+    // part-way through the Middle Ages (Norse new behind the player): looking at Norse keeps Play on the Middle Ages
+    const { raw: r2 } = v4('ancient', [ERAS.middle.maps[0]]);
+    const p = S.migrate(r2); const before = S.nextStoryMap(p);
+    eq(MAP_ERA[before], 'middle', 'part-Middle: Play stays in the Middle Ages');
+    S.markEraSeen(p, 'norse'); eq(S.nextStoryMap(p), before, 'part-Middle: looking at the Norse Age does not change Play');
+  }
+  // a player in the middle of the Ancient era goes through the new eras in order, like a new player
+  const { raw } = v4('bronze', [ERAS.ancient.maps[0]]);
+  const m = S.migrate(raw);
+  eq([m.newEras, S.eraOpen(m, 'ancient'), S.eraOpen(m, 'norse'), S.eraOpen(m, 'middle')], [[], true, false, false], 'mid-Ancient: Norse and Middle wait');
+  clearEra(m, 'ancient');
+  eq([S.eraOpen(m, 'norse'), S.eraOpen(m, 'middle'), S.eraIsNew(m, 'norse'), S.nextStoryMap(m)], [true, false, false, ERAS.norse.maps[0]], 'clearing Ancient opens the Norse Age next');
+  clearEra(m, 'norse'); ok(S.eraOpen(m, 'middle') && !S.eraOpen(m, 'renaissance'), 'the Norse finale opens the Middle Ages');
+  // a brand-new player: chronological, nothing new
+  const n = S.newSave(); for (const e of ['stone', 'bronze', 'ancient', 'norse', 'middle'] as EraId[]) { ok(S.eraOpen(n, e), `${e} reached in order`); clearEra(n, e); }
+  ok(S.eraOpen(n, 'renaissance') && !S.eraOpen(n, 'sail') && n.newEras.length === 0, 'new players meet the Renaissance before the Age of Sail');
+  const run = S.startRun(n, 'norse', [ERAS.norse.maps[0], ERAS.norse.maps[1]]);
+  eq(run && run.maps, [ERAS.norse.maps[0], ERAS.norse.maps[1], 'dragon_raid'], 'three-map runs include the inserted eras');
+  n.run = null;
+  // damaged fields are repaired
+  const bad: any = JSON.parse(JSON.stringify(n)); bad.eraPass = ['mars', 'sail', 'stone']; bad.newEras = 'x';
+  const fixed = S.migrate(bad); eq([fixed.eraPass, fixed.newEras], [['sail'], []], 'unknown and stone entries dropped');
+});
+test('rules: Jazz Age streetcars hold walkers at crossings on a fixed timetable; bosses and boats do not wait', () => {
+  const m = MAPS.streetcar_line;
+  ok(!!m.crossings && m.crossings.length === m.routes.length, 'one crossing per road');
+  const run = () => {
+    const b = easy('streetcar_line');
+    let waited = 0, moved = 0;
+    for (let w = 0; w < 3 && b.st.phase === 'plan'; w++) {
+      ok(b.startWave(), 'wave starts');
+      for (let i = 0; i < 30 * 120 && (b.st.phase as string) === 'wave'; i++) {
+        const before = b.st.enemies.map((e) => ({ e, s: e.s, w: b.crossWait(e) }));
+        for (const x of before) if (x.w > 0) ok(x.w <= 3 + 1e-6 && x.e.role !== 'boss' && x.e.lane === 'land', 'only land units wait, at most the car time');
+        b.step(); b.events.length = 0;
+        for (const x of before) if (x.w > 0.1 && x.e.hp > 0 && b.st.enemies.includes(x.e)) { waited++; if (x.e.s > x.s + 1e-9) moved++; }
+      }
+    }
+    return { waited, moved, st: lite(b.st) };
+  };
+  const a = run(), c = run();
+  ok(a.waited > 0, 'walkers waited at a crossing');
+  eq(a.moved, 0, 'a waiting walker does not move forward');
+  eq(a.st, c.st, 'deterministic');
+  const boss = { role: 'boss', lane: 'land', s: 0, r: 0 } as unknown as Enemy;
+  eq(easy('air_show').crossWait(boss), 0, 'bosses never wait');
+  eq(easy('river_camp').crossWait({ role: 'grunt', lane: 'land', s: 0, r: 0 } as unknown as Enemy), 0, 'maps without crossings never wait');
+});
+test('rules: Beacon fire arrows set targets alight; Renaissance festival nights pack every third wave from wave 6', () => {
+  const b = easy('birch_shore', { roster: ['beacon'], hpMul: 1 });
+  const bt = b.place('beacon', bestSpot(b, 'beacon'), true)!;
+  ok(!!bt, 'beacon placed');
+  ok(b.startWave(), 'wave starts');
+  let lit = false;
+  for (let i = 0; i < 30 * 90 && b.st.phase === 'wave' && !lit; i++) { b.step(); b.events.length = 0; lit = b.st.enemies.some((e) => e.burnBy === bt.id && e.burnT > 0); }
+  ok(lit, 'a target burns from a beacon hit');
+  const plain = MAPS.lemon_grove;
+  for (let i = 0; i < plain.waves.length; i++) {
+    const packed = i >= 5 && (i - 5) % 3 === 0;
+    eq(plain.waves[i].note === 'line.festival', packed, `wave ${i + 1} festival note`);
+  }
+  for (const id of [...ERAS.norse.maps, ...ERAS.renaissance.maps, ...ERAS.jazz.maps]) {
+    const mm = MAPS[id];
+    ok(!!mm.rule && t(`rule.${mm.rule}`) !== `rule.${mm.rule}`, `${id}: rule ${mm.rule} has briefing text`);
+    if (id === ERAS[mm.era].maps[4]) ok(mm.waves[mm.waves.length - 1].groups.some((g) => g.role === 'boss'), `${id}: finale boss`);
+  }
+  for (const e of INSERTED_ERAS) ok(!!TOWER[ERAS[e].support].support, `${e} support building reuses a support type`);
+});
+test('save: v1, v2 and v3 saves all reach the current version with an empty valley; migrating twice changes nothing; a saved battle resumes only while its spots fit', () => {
   const v1 = { cleared: ['river_camp', 'reed_creek'], towers: ['sling', 'lookout', 'thorns'], chests: { stone: 2 }, settings: { music: 0.3 }, era: 'stone' };
   const v2 = { v: 2, era: 'stone', towers: ['sling', 'lookout', 'thorns'], maps: { river_camp: { wins: 1, stars: [true, false, false], projects: [], show: 0 } }, chests: { stone: { unopened: 1, opened: 0, owned: [] } }, battle: { old: 1 } };
   const s3 = S.newSave(); clearEra(s3, 'stone');
   const v3: any = JSON.parse(JSON.stringify(s3)); v3.v = 3; delete v3.valley;
   for (const [name, raw] of [['v1', v1], ['v2', v2], ['v3', v3]] as const) {
     const a = S.migrate(JSON.parse(JSON.stringify(raw)));
-    eq([a.v, a.valley], [4, V.emptyValley()], name + ' reaches v4 with an empty valley');
+    eq([a.v, a.valley], [S.SAVE_VERSION, V.emptyValley()], name + ' reaches the current version with an empty valley');
     eq(JSON.stringify(S.migrate(JSON.parse(JSON.stringify(a)))), JSON.stringify(a), name + ' migrating again changes nothing');
     ok(S.cleared(a, 'river_camp') && a.towers.includes('thorns'), name + ' progress kept');
   }
@@ -1522,16 +1701,16 @@ const at = (day: string, hour = 12) => new Date(`${day}T${String(hour).padStart(
 function battleOut(map: string, o: Partial<Outcome> = {}): Outcome {
   return { map, mode: 'story', won: true, health: 20, healthMax: 20, project: -1, supplies: 0, stats: { ...cleanStats(), kills: 0 }, ...o };
 }
-test('valley: a v3 save migrates to v4 with all progress kept and an empty valley; v4 round trips', () => {
+test('valley: a v3 save migrates with all progress kept and an empty valley; the current version round trips', () => {
   const s3 = S.newSave(); clearEra(s3, 'stone'); win(s3, 'clay_dock'); S.openChest(s3, 'stone', S.seededRandom(2), undefined, noSave);
   const old: any = JSON.parse(JSON.stringify(s3)); old.v = 3; delete old.valley;
   const m = S.migrate(old);
-  eq(m.v, 4, 'version 4'); eq(S.SAVE_VERSION, 4, 'current version');
+  eq(m.v, 5, 'version 5'); eq(S.SAVE_VERSION, 5, 'current version');
   eq([m.maps, m.towers, m.chests, m.payouts, m.proofs, m.era], [s3.maps, s3.towers, s3.chests, s3.payouts, s3.proofs, s3.era], 'v3 progress kept');
   eq(m.valley, V.emptyValley(), 'valley starts empty');
   // a v4 save with builder data is unchanged by migrate
   const s4 = S.newSave(); V.earn(s4, 500); V.buildPlot(s4, 'stone', 'homes', '2026-03-02'); V.claimBasket(s4, '2026-03-02');
-  eq(JSON.stringify(S.migrate(JSON.parse(JSON.stringify(s4)))), JSON.stringify(s4), 'v4 round trip');
+  eq(JSON.stringify(S.migrate(JSON.parse(JSON.stringify(s4)))), JSON.stringify(s4), 'current version round trip');
   // damaged builder data is repaired without touching the rest
   const bad: any = JSON.parse(JSON.stringify(s4)); bad.valley.harvest = -50; bad.valley.plots = { 'stone:homes': 9, 'mars:homes': 2, 'stone:castle': 1 }; bad.valley.daily = 'x'; bad.valley.basket = null;
   const fixed = S.migrate(bad);

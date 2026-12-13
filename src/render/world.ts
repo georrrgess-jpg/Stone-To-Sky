@@ -11,7 +11,7 @@ import { bgPath, drawSprite, image, loaded, spriteRect, towerSprite } from './as
 import { OUT, ROLE_SCALE, drawFigure, drawPatrol, figureTop, paintFigure, shade, strideOf } from './figures';
 import { FRAMES, FigCache, POSE_DAZED, POSE_IDLE, POSE_WALK } from './figcache';
 import { CAP_LITE, CAP_NORMAL, PK, Particles } from './fx';
-import { Ambient, padSprite, paintRoads } from './scenery';
+import { Ambient, onDeck, padSprite, paintRoads, roadStyleFor } from './scenery';
 import { paintBuilding } from './buildings';
 
 type Ctx = CanvasRenderingContext2D;
@@ -27,13 +27,18 @@ export interface ValleyPlot { plot: string; lvl: number; x: number; y: number; a
 export interface ValleyView { era: EraId; props: ValleyProp[]; villagers: number; decor: string[]; reduced: boolean; trim: string; plots?: ValleyPlot[] }
 interface Fx { type: string; x: number; y: number; t: number; dur: number; a?: number; b?: number; s?: string; n?: number; c?: string }
 
-const ARC: Record<string, number> = { stone: 26, ball: 34, shell: 10, net: 30, rock: 0, pot: 46, boulder: 90 };
+const ARC: Record<string, number> = { stone: 26, ball: 34, shell: 10, net: 30, rock: 0, pot: 46, boulder: 90, axe: 18, firearrow: 22, bolt: 6, water: 30, rocket: 120, sandbag: 0 };
+/** Firework bloom colours (Renaissance rockets). */
+const BLOOM = ['#ff5a5a', '#ffd36a', '#7ee0ff', '#b58ad9', '#8be07a'];
+/** Shots that leave without a muzzle flash (thrown, loosed or sprayed). */
+const NO_FLASH = new Set(['arrow', 'stone', 'javelin', 'net', 'axe', 'firearrow', 'bolt', 'water']);
 const BRANCH = ['#34b7c9', '#f08a24'];
 /** Tower kinds whose crews turn to face their target. */
 const AIMS = new Set(['shot', 'line', 'beam']);
 const TURN_RATE = 7; // rad/s, smooth turret turning (TD brief 5.2)
 const ease = (u: number) => 1 - (1 - u) * (1 - u) * (1 - u);
 function bounce(u: number) { const n = 7.5625, d = 2.75; if (u < 1 / d) return n * u * u; if (u < 2 / d) return n * (u -= 1.5 / d) * u + 0.75; if (u < 2.5 / d) return n * (u -= 2.25 / d) * u + 0.9375; return n * (u -= 2.625 / d) * u + 0.984375; }
+function poly4(c: Ctx, ax: number, ay: number, bx: number, by: number, cx: number, cy: number) { c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(cx, cy); c.closePath(); }
 function angDiff(a: number, b: number) { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; }
 
 interface EVis { ph: number; lx: number; ly: number; face: number; fx: number; flipT: number; lean: number; la: number; born: number; trail: number; hpAt: number; lastHp: number; hitAt: number; lastHitT: number; seen: number; x: number; y: number; role: Role; variant: number; boat: boolean }
@@ -76,6 +81,8 @@ export class World {
   private mouse: { x: number; y: number } | null = null;
   private outlines = new Map<string, HTMLCanvasElement>();
   private now = 0;
+  /** The map's boss is the era's alternative finale vehicle (carnival float, airship). */
+  private bossAlt = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d')!;
@@ -215,6 +222,7 @@ export class World {
     if (tv) tv.muzzle = this.now;
     if (this.reducedNow || !tv) return;
     const s = e.s || '';
+    if (s === 'rocket') { const m = this.muzzle(tv); this.parts.smoke(m.x, m.y + 46, 40, 'rgba(236,232,224,0.7)', 5, 1.1); this.parts.sparks(m.x, m.y + 30, 30, 6, '#ffd36a', 60); }
     if (s === 'musket' || s === 'ball' || s === 'shell') {
       const m = this.muzzle(tv);
       for (let i = 0; i < (s === 'musket' ? 1 : 3); i++) this.parts.smoke(m.x + this.parts.rnd() * 6, m.y + 46, 46 + this.parts.rnd() * 4, 'rgba(236,232,224,0.75)', s === 'musket' ? 4 : 6, 0.9);
@@ -233,6 +241,12 @@ export class World {
       case 'pot': for (let i = 0; i < 10; i++) { const a = P.rnd() * TAU; P.add(PK.Ember, x + Math.cos(a) * r * 0.4, y + Math.sin(a) * r * 0.25, { vz: 30 + P.rnd() * 50, vx: Math.cos(a) * 30, life: 0.6 + P.rnd() * 0.4, size: 2.4, col: P.rnd() < 0.5 ? '#ffb040' : '#ff7a2a', drag: 1 }); } P.dust(x, y, 5, r * 0.3, 'rgba(90,70,60,0.6)', 30); break;
       case 'press': P.dust(x, y, 10, r * 0.5, 'rgba(250,250,250,0.85)', 80); break;
       case 'pulse': P.add(PK.Ring, x, y, { size: r * 0.5, life: 0.4, col: 'rgba(110,230,245,0.9)', grow: r * 1.4 }); break;
+      case 'axe': P.sparks(x, y, 14, 5, '#fff6d8', 100); P.debris(x, y, 3, '#a87a48', 60, 14); break;
+      case 'firearrow': P.sparks(x, y, 14, 6, '#ffb040', 90); for (let i = 0; i < 4; i++) P.add(PK.Ember, x, y, { z: 10, vz: 30 + P.rnd() * 30, vx: (P.rnd() - 0.5) * 40, life: 0.5, size: 2, col: '#ff8a2a', drag: 1 }); break;
+      case 'water': for (let i = 0; i < 8; i++) { const a = P.rnd() * TAU; P.add(PK.Ember, x, y, { z: 8, vz: 40 + P.rnd() * 40, vx: Math.cos(a) * 50, life: 0.45, size: 2.2, col: P.rnd() < 0.5 ? '#bfe6ff' : '#6fb6ef', drag: 0.6 }); } if (burst) P.add(PK.Ring, x, y, { size: r * 0.3, life: 0.35, col: 'rgba(170,215,250,0.9)', grow: r }); break;
+      case 'rocket': for (let i = 0; i < 18; i++) { const a = (i / 18) * TAU; P.add(PK.Ember, x, y - 20, { z: 20, vz: Math.sin(a) * 70 + 20, vx: Math.cos(a) * 80, life: 0.7 + P.rnd() * 0.3, size: 2.4, col: BLOOM[i % BLOOM.length], drag: 1.2 }); } P.dust(x, y, 5, r * 0.3, 'rgba(120,110,120,0.5)', 30); break;
+      case 'sandbag': P.dust(x, y, 12, r * 0.5, 'rgba(214,196,150,0.9)', 80); P.debris(x, y, 6, '#b79a62', 90); break;
+      case 'horn': P.add(PK.Ring, x, y, { size: r * 0.4, life: 0.45, col: 'rgba(255,214,90,0.9)', grow: r * 1.3 }); break;
       default: if (burst) P.dust(x, y, 6, r * 0.4, 'rgba(214,190,150,0.8)', 40);
     }
   }
@@ -252,7 +266,7 @@ export class World {
     const bg = image(bgPath(this.era));
     if (loaded(bg)) c.drawImage(bg, 0, 0, WORLD_W, WORLD_H);
     else { c.fillStyle = '#9dc35a'; c.fillRect(0, 0, WORLD_W, WORLD_H); }
-    if (this.map) { c.save(); c.beginPath(); c.rect(0, 0, WORLD_W, WORLD_H); c.clip(); paintRoads(c, this.map, ERAS[this.era].road, contrast); c.restore(); }
+    if (this.map) { c.save(); c.beginPath(); c.rect(0, 0, WORLD_W, WORLD_H); c.clip(); paintRoads(c, this.map, roadStyleFor(this.era, ERAS[this.era].road), contrast); c.restore(); }
   }
 
   private begin(contrast: boolean, dt: number): Ctx {
@@ -308,6 +322,7 @@ export class World {
     this.now = now; this.reducedNow = v.reduced; this.frameNo++;
     const b = v.battle, st = b.st, m = b.map;
     this.amb.setup(m.era, m);
+    this.bossAlt = m.rule === 'float' || m.rule === 'airship'; // keep in step with altBoss() in ui/dom.ts
     this.parts.cap = this.lite ? CAP_LITE : CAP_NORMAL;
     const fs = this.figK * 1.05;
     this.figs.reset(this.scale * this.dpr * fs, m.era);
@@ -323,6 +338,7 @@ export class World {
     if (m.channels) m.channels.forEach((ch, i) => this.stretch(c, b.routes.find((r) => r.id === ch.route)!, ch.from, ch.to, i === st.channel ? 'rgba(60,150,210,0.6)' : 'rgba(60,150,210,0.14)', 1));
     if (st.blackout && m.blackoutZones) { const z = m.blackoutZones.find((q) => q.id === st.blackout); if (z) { c.fillStyle = 'rgba(20,14,40,0.42)'; c.beginPath(); c.arc(z.x, z.y, z.r, 0, TAU); c.fill(); c.strokeStyle = 'rgba(20,14,40,0.6)'; c.lineWidth = 2; c.setLineDash([6, 6]); c.stroke(); c.setLineDash([]); } }
     if (m.era === 'future') this.laneGlow(c, b, now, calm);
+    if (m.crossings) for (const cr of m.crossings) this.crossingGround(c, b, cr, now, calm);
     for (const t of st.towers) {
       const d = TOWER[t.def];
       if (d.kind === 'zone') this.zone(c, b, t, now, calm);
@@ -352,6 +368,11 @@ export class World {
     const things: { y: number; draw: () => void }[] = [];
     if (!m.gate.painted) things.push({ y: m.gate.y + 30, draw: () => { const hit = now - this.gateHit; const sx = hit < 0.4 && !calm ? Math.sin(hit * 60) * 3 * (1 - hit / 0.4) : 0; drawSprite(c, 'gate_' + m.era, m.gate.x + 26 + sx, m.gate.y + 44, 190, 150); } });
     for (const p of [proj, ghost]) if (p && p.type !== 'sites' && p.type !== 'link') things.push({ y: p.y, draw: () => { c.globalAlpha = p === ghost && p !== proj ? 0.6 : 1; this.projectIcon(c, p.type, p.x, p.y, now); c.globalAlpha = 1; } });
+    if (m.crossings) for (const cr of m.crossings) {
+      things.push({ y: cr.y + 2, draw: () => this.streetcar(c, b, cr, now, calm) });
+      const sg = this.signalAt(b, cr);
+      things.push({ y: sg.y, draw: () => this.signal(c, b, cr, sg.x, sg.py, now, calm) });
+    }
     const hoverId = this.hoverTower(b);
     for (const t of st.towers) { const tv = this.towerVis(b, t, now, dt); things.push({ y: t.y, draw: () => this.tower(c, b, t, tv, v, now, hoverId === t.id) }); }
     for (const id of [...this.tvis.keys()]) if (this.tvis.get(id)!.seen !== this.frameNo) this.tvis.delete(id);
@@ -374,7 +395,8 @@ export class World {
         const fight = g.held.length > 0 && !calm;
         drawFigure(c, g.x, g.y - (fight ? Math.abs(Math.sin(now * 9 + t.id)) * 1.2 : 0), { role: d.proj === 'patrol' ? 'flag' : 'crew', era: m.era, t: now, id: t.id, dir, moving: fight, col: v.crew, col2: '#f3ead8', scale: 1.1 * this.figK, ph: fight ? (now * 2.2) % 1 : 0 });
       } });
-      for (const p of t.pats) things.push({ y: p.y, draw: () => drawPatrol(c, d.proj, p.x, p.y, p.a, now, v.trim, t.id) });
+      const pk = d.id === 'longship' ? 'longship' : d.proj === 'plane' ? (t.lvl >= 2 && t.branch === 1 ? 'plane2' : 'plane') : d.proj;
+      t.pats.forEach((p, i) => things.push({ y: p.y, draw: () => drawPatrol(c, pk, p.x, p.y, p.a, now, v.trim, t.id * 7 + i) }));
     }
     things.sort((a, q) => a.y - q.y).forEach((q) => q.draw());
     // links
@@ -423,6 +445,76 @@ export class World {
     c.globalAlpha = alpha; c.strokeStyle = col; c.lineWidth = 34; c.lineCap = 'round'; c.beginPath();
     for (let s = from * r.len; s <= to * r.len; s += 10) { const p = posAt(r, s); s === from * r.len ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y); }
     c.stroke(); c.globalAlpha = 1;
+  }
+  /** Jazz Age streetcar crossings: rails across the road, a signal post and a timing dial (same clock the sim tests). */
+  private crossPhase(b: Battle, cr: NonNullable<BuiltMap['crossings']>[number]) { const st = b.st; return st.phase === 'wave' ? (((st.waveT + cr.off) % cr.period) + cr.period) % cr.period : -1; }
+  /** Direction the streetcar runs: across the road, or along it where the crossing is on the painted bridge (whose deck carries the rails). */
+  private crossAxis(b: Battle, cr: NonNullable<BuiltMap['crossings']>[number]) { const r = b.routes[b.routeIndex(cr.route)]; const p = posAt(r, cr.at * r.len); return onDeck(cr.x, cr.y) ? p.a : p.a + Math.PI / 2; }
+  private crossingGround(c: Ctx, b: Battle, cr: NonNullable<BuiltMap['crossings']>[number], now: number, calm: boolean) {
+    const ax = this.crossAxis(b, cr), ux = Math.cos(ax), uy = Math.sin(ax), vx = -uy, vy = ux;
+    c.lineCap = 'butt';
+    if (!onDeck(cr.x, cr.y)) for (const off of [-5.5, 5.5]) {
+      const x0 = cr.x + vx * off - ux * 44, y0 = cr.y + vy * off - uy * 44, x1 = cr.x + vx * off + ux * 44, y1 = cr.y + vy * off + uy * 44;
+      c.strokeStyle = 'rgba(30,30,34,0.7)'; c.lineWidth = 3.4; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      c.strokeStyle = '#d9dde2'; c.lineWidth = 1.4; c.stroke();
+    }
+    const ph = this.crossPhase(b, cr), on = ph >= 0 && ph < cr.dur;
+    // a stop line on the near side, in the band where walkers wait
+    c.strokeStyle = on ? 'rgba(240,80,60,0.85)' : 'rgba(245,240,225,0.6)'; c.lineWidth = 2.4; c.setLineDash([5, 4]);
+    const deck = onDeck(cr.x, cr.y), w0 = deck ? -50 : -20; // the stop line sits before the car's path
+    const lx = deck ? cr.x + ux * w0 : cr.x + vx * 20, ly = deck ? cr.y + uy * w0 : cr.y + vy * 20, px = deck ? vx : ux, py = deck ? vy : uy;
+    c.beginPath(); c.moveTo(lx - px * 16, ly - py * 16); c.lineTo(lx + px * 16, ly + py * 16); c.stroke(); c.setLineDash([]);
+    void now; void calm;
+  }
+  /**
+   * Where the crossing's signal post stands: beside the road on whichever side no tower sprite covers. If towers cover
+   * both sides, the post is sorted in front of the tower so walkers' wait is always readable.
+   */
+  private signalAt(b: Battle, cr: NonNullable<BuiltMap['crossings']>[number]): { x: number; py: number; y: number } {
+    const ax = this.crossAxis(b, cr), deck = onDeck(cr.x, cr.y);
+    const sides = deck ? [[-Math.sin(ax) * 26, Math.cos(ax) * 26], [Math.sin(ax) * 26, -Math.cos(ax) * 26]] : [[Math.cos(ax) * 30, Math.sin(ax) * 30], [-Math.cos(ax) * 30, -Math.sin(ax) * 30]];
+    // a tower sprite (122 x 132, feet at y + 22) covers the post if the post's lamps fall inside it
+    const cover = (x: number, y: number) => { let front = -1; for (const t of b.st.towers) if (Math.abs(x - t.x) < 56 && y - 36 < t.y + 22 && y > t.y - 104) front = Math.max(front, t.y + 1); return front; };
+    let best: { x: number; py: number; y: number } | null = null;
+    for (const [dx, dy] of sides) {
+      const x = cr.x + dx, py = cr.y + dy + 6, f = cover(x, py);
+      if (f < 0) return { x, py, y: py };
+      if (!best || f < best.y) best = { x, py, y: Math.max(py, f) };
+    }
+    return best!;
+  }
+  /** The signal post: red lamps blink while the car passes, green otherwise, with a dial counting down to the next car. */
+  private signal(c: Ctx, b: Battle, cr: NonNullable<BuiltMap['crossings']>[number], sx: number, sy: number, now: number, calm: boolean) {
+    const ph = this.crossPhase(b, cr), on = ph >= 0 && ph < cr.dur;
+    c.strokeStyle = OUT; c.lineWidth = 3.4; c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx, sy - 30); c.stroke(); c.strokeStyle = '#2b2f36'; c.lineWidth = 1.8; c.stroke();
+    c.fillStyle = '#2b2f36'; c.beginPath(); c.roundRect(sx - 7, sy - 36, 14, 8, 3); c.fill();
+    const blink = on && (calm || Math.floor(now * 4) % 2 === 0);
+    c.fillStyle = on ? (blink ? '#ff4a3a' : '#5a2a2a') : '#3a4a3a'; c.beginPath(); c.arc(sx - 3.4, sy - 32, 2.4, 0, TAU); c.fill();
+    c.fillStyle = on ? (blink ? '#5a2a2a' : '#ff4a3a') : '#6fe07a'; c.beginPath(); c.arc(sx + 3.4, sy - 32, 2.4, 0, TAU); c.fill();
+    if (!on) { // a small dial counting down to the next car
+      const u = ph < 0 ? 0 : (ph - cr.dur) / (cr.period - cr.dur);
+      c.strokeStyle = 'rgba(40,20,50,0.55)'; c.lineWidth = 3; c.beginPath(); c.arc(sx, sy - 44, 5, 0, TAU); c.stroke();
+      if (ph >= 0) { c.strokeStyle = '#f6c12e'; c.lineWidth = 2.4; c.beginPath(); c.arc(sx, sy - 44, 5, -Math.PI / 2, -Math.PI / 2 + u * TAU); c.stroke(); }
+    }
+  }
+  private streetcar(c: Ctx, b: Battle, cr: NonNullable<BuiltMap['crossings']>[number], now: number, calm: boolean) {
+    const ph = this.crossPhase(b, cr), on = ph >= 0 && ph < cr.dur;
+    if (!on) return;
+    const ax = this.crossAxis(b, cr), ux = Math.cos(ax), uy = Math.sin(ax);
+    const deck = onDeck(cr.x, cr.y);
+    // the green streetcar rolling across along the rails
+    const u = ph / cr.dur, along = deck ? -50 + u * 100 : -70 + u * 140;
+    const x = cr.x + ux * along, y = cr.y + uy * along;
+    const dir = ux >= 0 ? 1 : -1;
+    c.save(); c.translate(x, y + 2); c.scale(dir, 1);
+    c.fillStyle = 'rgba(30,20,40,0.28)'; c.beginPath(); c.ellipse(0, 2, 30, 5, 0, 0, TAU); c.fill();
+    c.strokeStyle = OUT; c.lineWidth = 1.4; c.beginPath(); c.moveTo(4, -30); c.lineTo(-8, -44); c.stroke();
+    c.fillStyle = '#3f8a5a'; c.beginPath(); c.roundRect(-28, -28, 56, 24, 5); c.fill(); c.stroke();
+    c.fillStyle = '#f1e6c8'; c.fillRect(-27, -16, 54, 4); c.fillStyle = '#2c6040'; c.beginPath(); c.roundRect(-30, -31, 60, 5, 2.5); c.fill(); c.stroke();
+    c.fillStyle = 'rgba(200,232,240,0.9)'; for (let k = 0; k < 5; k++) c.fillRect(-24 + k * 10, -25, 7, 7);
+    c.fillStyle = '#ffe08a'; c.beginPath(); c.arc(27, -8, 2, 0, TAU); c.fill();
+    for (const wx of [-16, 16]) { c.fillStyle = '#22252a'; c.beginPath(); c.arc(wx, -3, 3.6, 0, TAU); c.fill(); }
+    c.restore();
   }
   /** Future roads: light pulses running along the lanes toward the gate. */
   private laneGlow(c: Ctx, b: Battle, now: number, calm: boolean) {
@@ -673,7 +765,7 @@ export class World {
     const mf = (now - tv.muzzle) / 0.11;
     if (mf >= 0 && mf < 1 && !calm && AIMS.has(d.kind)) {
       const m = this.muzzle(tv), r = (d.proj === 'ball' || d.proj === 'shell' ? 13 : d.proj === 'musket' ? 9 : 6) * (1 - mf * 0.4) * (t.lvl >= 2 ? 1.3 : 1);
-      if (d.proj !== 'arrow' && d.proj !== 'stone' && d.proj !== 'javelin' && d.proj !== 'net') {
+      if (!NO_FLASH.has(d.proj)) {
         c.fillStyle = `rgba(255,236,160,${1 - mf})`; star(c, m.x, m.y, r, r * 0.45, tv.aim); c.fill();
         c.fillStyle = `rgba(255,255,255,${1 - mf})`; c.beginPath(); c.arc(m.x, m.y, r * 0.35, 0, TAU); c.fill();
       } else { c.strokeStyle = `rgba(255,255,255,${0.8 * (1 - mf)})`; c.lineWidth = 2; c.beginPath(); c.arc(m.x, m.y, 5 + mf * 8, tv.aim - 0.8, tv.aim + 0.8); c.stroke(); }
@@ -728,6 +820,16 @@ export class World {
     if (proj === 'workshop' || proj === 'press' || proj === 'shell' || t.def === 'crewhouse' || t.def === 'trainshed') {
       if (this.frameNo % 14 === t.id % 14) this.parts.smoke(t.x - 10 + (t.id % 3) * 8, t.y, t.y - top - 8, 'rgba(236,232,226,0.6)', 4.5, 1.8);
     }
+    if (t.def === 'longhouse' || t.def === 'printhouse') {
+      if (this.frameNo % 16 === t.id % 16) this.parts.smoke(t.x + (t.def === 'longhouse' ? 6 : 18), t.y, t.y - top - 4, 'rgba(236,232,226,0.55)', 4.5, 1.8);
+    }
+    if (t.def === 'beacon') { // the fire basket on top flickers and throws the odd ember
+      const f = 0.5 + 0.3 * Math.sin(now * 13 + t.id) + 0.2 * Math.sin(now * 29);
+      const g = c.createRadialGradient(t.x, top + 14, 2, t.x, top + 14, 30); g.addColorStop(0, `rgba(255,190,80,${0.45 * f})`); g.addColorStop(1, 'rgba(255,150,40,0)');
+      c.fillStyle = g; c.fillRect(t.x - 30, top - 16, 60, 60);
+      if (this.frameNo % 7 === t.id % 7) this.parts.add(PK.Ember, t.x + (this.parts.rnd() - 0.5) * 14, t.y, { z: t.y - top - 12, vz: 34, vx: (this.parts.rnd() - 0.5) * 16, life: 0.9, size: 1.8, col: '#ffb040', drag: 0.5 });
+    }
+    if (t.def === 'sunmirror' && Math.sin(now * 1.3 + t.id) > 0.92) { c.fillStyle = 'rgba(255,252,230,0.9)'; star(c, t.x - 6, top + 30, 6, 1.8, now); c.fill(); }
     if (mat === 'tech') { const a = 0.35 + 0.25 * Math.sin(now * 3 + t.id); c.fillStyle = `rgba(110,230,245,${a})`; c.beginPath(); c.arc(t.x, top + 16, 4 + Math.sin(now * 3 + t.id) * 1.2, 0, TAU); c.fill(); }
   }
   private ghostDraw(c: Ctx, g: Ghost, now: number) {
@@ -769,10 +871,11 @@ export class World {
     return ev;
   }
   private drawBaked(c: Ctx, role: Role, ev: { variant: number; boat: boolean }, frame: number, pose: number, flash: boolean, fs: number) {
-    const bk = this.figs.get(role, ev.variant, frame, pose, ev.boat, flash);
+    const alt = role === 'boss' && this.bossAlt;
+    const bk = this.figs.get(role, ev.variant, frame, pose, ev.boat, flash, alt);
     c.scale(fs, fs);
     if (bk) { const k = this.figs.scale; c.drawImage(bk.cv, -bk.ox / k, -bk.oy / k, bk.w / k, bk.h / k); }
-    else paintFigure(c, { role, era: this.era, variant: ev.variant, ph: frame / FRAMES, moving: pose === POSE_WALK, boat: ev.boat, dazed: pose === POSE_DAZED });
+    else paintFigure(c, { role, era: this.era, variant: ev.variant, ph: frame / FRAMES, moving: pose === POSE_WALK, boat: ev.boat, dazed: pose === POSE_DAZED, alt });
   }
   private enemy(c: Ctx, e: Enemy, ev: EVis, x: number, y: number, tick: number, now: number, fs: number) {
     const calm = this.reducedNow;
@@ -812,7 +915,9 @@ export class World {
     c.restore();
     c.globalAlpha = 1;
     // status overlays
-    const top = yy - figureTop(e.role) * fs - (water ? 5 * fs : 0);
+    // some bosses are taller than the rest: the float's sun mask, the airship's balloon, the dragon ship's sail
+    const topU = e.role === 'boss' && this.bossAlt ? (this.era === 'renaissance' ? 104 : 98) * rs : e.role === 'boss' && this.era === 'norse' ? 90 * rs : figureTop(e.role);
+    const top = yy - topU * fs - (water ? 5 * fs : 0);
     const mid = (yy + top) / 2;
     if (e.burnT > 0) {
       for (let i = 0; i < 3; i++) {
@@ -864,6 +969,12 @@ export class World {
       const src = b.tower(sh.from);
       const lvl = src ? src.lvl : 0, br = src ? src.branch : -1;
       const big = lvl >= 2 ? 1.3 : lvl >= 1 ? 1.12 : 1;
+      if (sh.k === 'horn') { // klaxon blast: sound rings rolling out over the exact circle that will be hit
+        const R = src ? (b.stats(src).radius || 90) : 90;
+        c.strokeStyle = `rgba(255,214,90,${0.25 + u * 0.55})`; c.lineWidth = 2; c.setLineDash([6, 5]); c.beginPath(); c.arc(sh.tx, sh.ty, R, 0, TAU); c.stroke(); c.setLineDash([]);
+        for (let k = 0; k < 3; k++) { const q = (u + k / 3) % 1; c.strokeStyle = `rgba(255,236,160,${0.8 * (1 - q)})`; c.lineWidth = 3 * (1 - q) + 1; c.beginPath(); c.arc(sh.tx, sh.ty, R * q, 0, TAU); c.stroke(); }
+        continue;
+      }
       if (sh.k === 'press' || sh.k === 'pulse') { // area warnings: the exact circle that will be hit
         const R = src ? (b.stats(src).radius || 50) : 50;
         c.strokeStyle = sh.k === 'pulse' ? `rgba(110,230,245,${0.3 + u * 0.6})` : `rgba(255,255,255,${0.3 + u * 0.6})`; c.lineWidth = 2;
@@ -873,17 +984,23 @@ export class World {
       }
       const pos = (q: number) => {
         if (sh.k === 'rock') return { x: sh.tx, y: sh.ty - (1 - q) * 130 };
+        if (sh.k === 'sandbag') return { x: sh.tx, y: sh.ty - (1 - q * q) * 170 };
         return { x: sh.x + (sh.tx - sh.x) * q, y: sh.y + (sh.ty - sh.y) * q - Math.sin(q * Math.PI) * (ARC[sh.k] ?? 0) };
       };
       const p = pos(u), pb = pos(Math.max(0, u - 0.04));
       const ang = Math.atan2(p.y - pb.y, p.x - pb.x) || Math.atan2(sh.ty - sh.y, sh.tx - sh.x);
-      if (sh.k === 'rock' || sh.k === 'boulder' || sh.k === 'pot') { // landing shadow
+      if (sh.k === 'sandbag') { // the airship drifting over the drop point
+        const bx = sh.tx - 40 + u * 80, by = sh.ty - 186;
+        c.fillStyle = '#d9dde2'; c.strokeStyle = OUT; c.lineWidth = 1.4; c.beginPath(); c.ellipse(bx, by, 22, 8, 0, 0, TAU); c.fill(); c.stroke();
+        c.fillStyle = '#c2372f'; c.fillRect(bx - 22, by - 1, 44, 2); c.fillStyle = '#3f5a4a'; c.fillRect(bx - 6, by + 7, 12, 4);
+      }
+      if (sh.k === 'rock' || sh.k === 'boulder' || sh.k === 'pot' || sh.k === 'sandbag' || sh.k === 'rocket') { // landing shadow
         const tx = sh.tx, ty = sh.ty; c.fillStyle = 'rgba(30,20,40,0.28)'; c.beginPath(); c.ellipse(tx, ty, (14 * u + 4) * big, (6 * u + 2) * big, 0, 0, TAU); c.fill();
       }
       if (lvl >= 2 && !this.reducedNow) { const col = BRANCH[Math.max(0, br)]; c.fillStyle = hexA(col, 0.35); c.beginPath(); c.arc(p.x, p.y, 9 * big, 0, TAU); c.fill(); }
       // trail
       if (!this.reducedNow && u > 0.02) {
-        const tc = sh.k === 'pot' ? 'rgba(255,170,60,' : sh.k === 'ball' || sh.k === 'boulder' || sh.k === 'rock' || sh.k === 'stone' ? 'rgba(235,228,215,' : sh.k === 'musket' || sh.k === 'shell' ? 'rgba(255,236,170,' : 'rgba(255,255,255,';
+        const tc = sh.k === 'pot' || sh.k === 'firearrow' ? 'rgba(255,170,60,' : sh.k === 'rocket' ? 'rgba(255,214,110,' : sh.k === 'water' ? 'rgba(150,205,250,' : sh.k === 'ball' || sh.k === 'boulder' || sh.k === 'rock' || sh.k === 'stone' ? 'rgba(235,228,215,' : sh.k === 'musket' || sh.k === 'shell' ? 'rgba(255,236,170,' : 'rgba(255,255,255,';
         c.lineCap = 'round';
         for (let i = 1; i <= 4; i++) { const qa = pos(Math.max(0, u - i * 0.035)), qb = pos(Math.max(0, u - (i - 1) * 0.035)); c.strokeStyle = tc + (0.5 * (1 - i / 5)) + ')'; c.lineWidth = (sh.k === 'ball' || sh.k === 'boulder' ? 5 : 2.6) * big * (1 - i / 6); c.beginPath(); c.moveTo(qa.x, qa.y); c.lineTo(qb.x, qb.y); c.stroke(); }
       }
@@ -896,6 +1013,51 @@ export class World {
           c.strokeStyle = sh.k === 'arrow' ? '#f3ead8' : '#d9c9a8'; c.lineWidth = sh.k === 'arrow' ? 1.8 : 2.6; c.stroke();
           c.fillStyle = '#c9ced6'; c.beginPath(); c.moveTo(4, 0); c.lineTo(-1, -2.6); c.lineTo(-1, 2.6); c.closePath(); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1; c.stroke();
           c.fillStyle = sh.k === 'arrow' ? '#c2372f' : '#8a6a45'; c.beginPath(); c.moveTo(-L, 0); c.lineTo(-L - 3, -3); c.lineTo(-L + 3, 0); c.lineTo(-L - 3, 3); c.closePath(); c.fill();
+          c.restore();
+          break;
+        }
+        case 'axe': { // a spinning hand axe
+          const rot = this.reducedNow ? 0.6 : now * 18 + sh.from;
+          c.save(); c.translate(x, y); c.rotate(rot); c.scale(big, big);
+          c.strokeStyle = OUT; c.lineWidth = 3.6; c.lineCap = 'round'; c.beginPath(); c.moveTo(-7, 0); c.lineTo(6, 0); c.stroke(); c.strokeStyle = '#a87a48'; c.lineWidth = 2; c.stroke();
+          c.fillStyle = '#d9dde2'; c.beginPath(); c.moveTo(3, -1); c.quadraticCurveTo(4, -7, 9, -6.5); c.lineTo(8.5, 1.5); c.closePath(); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1.2; c.stroke();
+          c.restore();
+          break;
+        }
+        case 'firearrow': case 'bolt': {
+          const L = (sh.k === 'bolt' ? 9 : 13) * big;
+          c.save(); c.translate(x, y); c.rotate(ang);
+          c.strokeStyle = OUT; c.lineWidth = sh.k === 'bolt' ? 4.4 : 3.4; c.lineCap = 'round'; c.beginPath(); c.moveTo(-L, 0); c.lineTo(0, 0); c.stroke();
+          c.strokeStyle = sh.k === 'bolt' ? '#8a6a45' : '#f3ead8'; c.lineWidth = sh.k === 'bolt' ? 2.6 : 1.8; c.stroke();
+          c.fillStyle = '#c9ced6'; c.beginPath(); c.moveTo(4.5, 0); c.lineTo(-1, -3); c.lineTo(-1, 3); c.closePath(); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1; c.stroke();
+          if (sh.k === 'bolt') { c.fillStyle = '#2f5fd0'; poly4(c, -L, -3, -L + 4, 0, -L, 3); c.fill(); }
+          else { const fl = this.reducedNow ? 0 : Math.sin(now * 30 + sh.from) * 1.4; c.fillStyle = 'rgba(255,140,40,0.95)'; c.beginPath(); c.ellipse(1, 0, 5 + fl, 3.2, 0, 0, TAU); c.fill(); c.fillStyle = '#fff1a0'; c.beginPath(); c.arc(1.5, 0, 1.5, 0, TAU); c.fill(); }
+          c.restore();
+          break;
+        }
+        case 'water': { // a hose jet: a curving stream from the nozzle to the drop front
+          c.lineCap = 'round';
+          const q0 = Math.max(0, u - 0.4);
+          c.beginPath(); for (let k = 0; k <= 6; k++) { const q = pos(q0 + (u - q0) * (k / 6)); k ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); }
+          c.strokeStyle = 'rgba(70,140,220,0.55)'; c.lineWidth = 6 * big; c.stroke();
+          c.strokeStyle = 'rgba(200,235,255,0.95)'; c.lineWidth = 2.4 * big; c.stroke();
+          c.fillStyle = '#e8f6ff'; c.beginPath(); c.arc(x, y, 3 * big, 0, TAU); c.fill();
+          break;
+        }
+        case 'rocket': { // a paper rocket on a stick, fizzing sparks behind
+          c.save(); c.translate(x, y); c.rotate(ang); c.scale(big, big);
+          c.strokeStyle = '#8a6a45'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(-6, 0); c.lineTo(-16, 0); c.stroke();
+          c.fillStyle = sh.from % 2 ? '#c2372f' : '#2f5fd0'; c.strokeStyle = OUT; c.lineWidth = 1.2; c.beginPath(); c.roundRect(-6, -2.6, 10, 5.2, 1.2); c.fill(); c.stroke();
+          c.fillStyle = '#f3ead8'; c.fillRect(-3, -2.6, 2, 5.2);
+          c.fillStyle = '#e6c25a'; c.beginPath(); c.moveTo(4, -2.6); c.lineTo(8, 0); c.lineTo(4, 2.6); c.closePath(); c.fill(); c.stroke();
+          c.restore();
+          if (!this.reducedNow && !this.lite && this.frameNo % 2 === 0) this.parts.add(PK.Ember, x - Math.cos(ang) * 8, y - Math.sin(ang) * 8 + 10, { z: 10, vz: -10, vx: -Math.cos(ang) * 30, life: 0.35, size: 1.8, col: BLOOM[(this.frameNo >> 1) % BLOOM.length], drag: 1 });
+          break;
+        }
+        case 'sandbag': {
+          c.save(); c.translate(x, y); c.scale(big, big);
+          c.fillStyle = '#c9a86a'; c.strokeStyle = OUT; c.lineWidth = 1.3; c.beginPath(); c.moveTo(-5, -4); c.quadraticCurveTo(-7, 6, 0, 6); c.quadraticCurveTo(7, 6, 5, -4); c.closePath(); c.fill(); c.stroke();
+          c.fillStyle = '#8a6a45'; c.fillRect(-2.5, -6, 5, 2.4); c.fillStyle = 'rgba(80,50,30,0.5)'; c.fillRect(-3, 0, 6, 1.2);
           c.restore();
           break;
         }
@@ -938,11 +1100,23 @@ export class World {
     for (const [id, bm] of this.beams) {
       if (now - bm.at > 0.09) { this.beams.delete(id); continue; }
       const laser = bm.s === 'laser';
+      const sun = bm.s === 'sunbeam';
       const tw = b.st.towers.find((q) => q.x === bm.x && q.y === bm.y);
       const tv = tw ? this.tvis.get(tw.id) : undefined;
       const sx = tv ? this.muzzle(tv).x : bm.x, sy = tv ? this.muzzle(tv).y - 20 : bm.y - 66;
       const flick = this.reducedNow ? 0 : Math.sin(now * 60) * 0.8;
-      if (laser) {
+      if (sun) { // focused sunlight: a warm golden shaft that thickens as it ramps, a glint on the mirror
+        const tx = bm.a, ty = bm.b - 14, ang = Math.atan2(ty - sy, tx - sx), L = Math.hypot(tx - sx, ty - sy);
+        c.save(); c.translate(sx, sy); c.rotate(ang);
+        const g = c.createLinearGradient(0, 0, L, 0); g.addColorStop(0, 'rgba(255,246,200,0.75)'); g.addColorStop(1, 'rgba(255,214,90,0.55)');
+        const wv = 4 + bm.n * 8 + flick;
+        c.fillStyle = g; c.beginPath(); c.moveTo(0, -wv * 0.8); c.lineTo(L, -wv * 0.35); c.lineTo(L, wv * 0.35); c.lineTo(0, wv * 0.8); c.closePath(); c.fill();
+        c.strokeStyle = 'rgba(255,255,240,0.95)'; c.lineWidth = 1.4 + bm.n * 1.6; c.beginPath(); c.moveTo(0, 0); c.lineTo(L, 0); c.stroke();
+        c.restore();
+        c.fillStyle = 'rgba(255,240,170,0.5)'; c.beginPath(); c.ellipse(tx, ty + 12, 12 + bm.n * 10, 6 + bm.n * 4, 0, 0, TAU); c.fill();
+        c.fillStyle = '#fffbe6'; star(c, sx, sy, 7 + flick * 2, 2.4, now * 2); c.fill();
+        if (!this.reducedNow && !this.lite && this.frameNo % 4 === 0) this.parts.sparks(tx, ty + 14, 14, 1, '#fff1a0', 60);
+      } else if (laser) {
         c.lineCap = 'round';
         c.strokeStyle = `rgba(255,${110 - bm.n * 60},60,0.35)`; c.lineWidth = 9 + bm.n * 9 + flick; c.beginPath(); c.moveTo(sx, sy); c.lineTo(bm.a, bm.b - 14); c.stroke();
         c.strokeStyle = `rgba(255,${120 - bm.n * 60},60,0.95)`; c.lineWidth = 3 + bm.n * 4; c.stroke();
@@ -992,7 +1166,7 @@ export class World {
       const u = Math.min(1, f.t / f.dur), inv = 1 - u;
       switch (f.type) {
         case 'hit': c.fillStyle = `rgba(255,255,255,${inv * 0.9})`; c.beginPath(); c.arc(f.x, f.y - 14, 3 + u * 6, 0, TAU); c.fill(); break;
-        case 'burst': { const r = (f.a || 50) * (0.4 + 0.6 * ease(u)); const col = f.s === 'pot' ? '255,150,50' : f.s === 'pulse' ? '90,220,240' : f.s === 'press' ? '235,235,235' : f.s === 'ball' || f.s === 'shell' ? '255,190,90' : '230,205,160'; c.strokeStyle = `rgba(${col},${inv})`; c.lineWidth = 5 * inv + 1; c.beginPath(); c.arc(f.x, f.y, r, 0, TAU); c.stroke(); if (u < 0.3 && (f.s === 'ball' || f.s === 'shell' || f.s === 'pot')) { c.fillStyle = `rgba(255,236,170,${1 - u / 0.3})`; c.beginPath(); c.arc(f.x, f.y - 6, (f.a || 50) * 0.35, 0, TAU); c.fill(); } break; }
+        case 'burst': { const r = (f.a || 50) * (0.4 + 0.6 * ease(u)); const col = f.s === 'rocket' ? ['255,90,90', '255,211,106', '126,224,255', '181,138,217'][Math.floor(f.x + f.y) & 3] : f.s === 'horn' ? '255,214,90' : f.s === 'water' ? '150,205,250' : f.s === 'pot' ? '255,150,50' : f.s === 'pulse' ? '90,220,240' : f.s === 'press' ? '235,235,235' : f.s === 'ball' || f.s === 'shell' ? '255,190,90' : '230,205,160'; c.strokeStyle = `rgba(${col},${inv})`; c.lineWidth = 5 * inv + 1; c.beginPath(); c.arc(f.x, f.y, r, 0, TAU); c.stroke(); if (u < 0.3 && (f.s === 'ball' || f.s === 'shell' || f.s === 'pot')) { c.fillStyle = `rgba(255,236,170,${1 - u / 0.3})`; c.beginPath(); c.arc(f.x, f.y - 6, (f.a || 50) * 0.35, 0, TAU); c.fill(); } break; }
         case 'gatehit': { c.strokeStyle = `rgba(230,60,50,${inv})`; c.lineWidth = 5; c.beginPath(); c.arc(f.x, f.y - 20, 12 + u * 40, 0, TAU); c.stroke(); const label = '-' + (f.n || 1); c.font = '900 20px Nunito, sans-serif'; c.textAlign = 'center'; c.lineWidth = 5; c.strokeStyle = `rgba(74,20,30,${inv})`; c.fillStyle = `rgba(255,120,100,${Math.min(1, inv * 2)})`; c.strokeText(label, f.x, f.y - 40 - u * 30); c.fillText(label, f.x, f.y - 40 - u * 30); break; }
         case 'place': case 'sell': case 'undo': c.strokeStyle = `rgba(245,236,214,${inv})`; c.lineWidth = 4; c.beginPath(); c.ellipse(f.x, f.y + 6, 30 + u * 34, 12 + u * 14, 0, 0, TAU); c.stroke(); break;
         case 'upgrade': case 'final': case 'boost': {

@@ -30,7 +30,7 @@ interface Skin {
   rope?: boolean; grain?: boolean; curls?: boolean; gauge?: boolean; meander?: boolean; patina?: boolean; hard?: boolean; gloss?: boolean;
 }
 
-const SKINS: Record<EraId, Skin> = {
+const SKINS_BASE: Record<Exclude<EraId, 'norse' | 'renaissance' | 'jazz'>, Skin> = {
   stone: { body: '#bd8d50', bodyShade: '#93673a', bodyHi: '#d9b074', lid: '#ae7f47', lidShade: '#845c30', lidHi: '#cfa163', trim: '#e6cb93', trimShade: '#c4a469', trimHi: '#f6e6bd', lining: '#6f4326', accent: '#b8492e', ring: '#c9995a', ringHi: '#ecca8f', gem: '#3fb7ad', dome: 46, sq: 0.85, round: 6, lidStyle: 'weave', bodyStyle: 'weave', brackets: false, strap: false, rope: true },
   bronze: { body: '#cb7550', bodyShade: '#a15538', bodyHi: '#e59a73', lid: '#bd6644', lidShade: '#934a30', lidHi: '#dc8964', trim: '#cf9b43', trimShade: '#a3762a', trimHi: '#eec676', lining: '#6a3628', accent: '#2f6fa8', ring: '#cf9b43', ringHi: '#f3d48a', gem: '#2fa3c0', dome: 56, sq: 1, round: 4, lidStyle: 'bands', bodyStyle: 'bands', brackets: false, strap: false, patina: true },
   ancient: { body: '#f0e9dd', bodyShade: '#cdc3b1', bodyHi: '#ffffff', lid: '#e8e0d2', lidShade: '#c4b9a6', lidHi: '#ffffff', trim: '#d6a23c', trimShade: '#a87a22', trimHi: '#f8dc80', lining: '#8c2e2a', accent: '#b8392e', ring: '#e2b33d', ringHi: '#fbe9a4', gem: '#c2372f', dome: 42, sq: 0.7, round: 2, lidStyle: 'marble', bodyStyle: 'inlay', brackets: false, strap: false, meander: true },
@@ -39,6 +39,15 @@ const SKINS: Record<EraId, Skin> = {
   steam: { body: '#3f6457', bodyShade: '#2b463d', bodyHi: '#5d8676', lid: '#3a5d51', lidShade: '#28433a', lidHi: '#55806f', trim: '#d8a846', trimShade: '#a87b2a', trimHi: '#f3cf78', lining: '#3b2a2c', accent: '#d8a846', ring: '#d8a846', ringHi: '#f9e09a', gem: '#d8432e', dome: 38, sq: 0.5, round: 2, lidStyle: 'rivets', bodyStyle: 'rivets', brackets: true, strap: false, gauge: true },
   modern: { body: '#2f72bb', bodyShade: '#224f88', bodyHi: '#5596de', lid: '#2b69ae', lidShade: '#1e497d', lidHi: '#4f8dd3', trim: '#bcc7d1', trimShade: '#8b98a5', trimHi: '#f4f7fa', lining: '#25344b', accent: '#f08a2c', ring: '#dfe6ec', ringHi: '#ffffff', gem: '#f08a2c', dome: 32, sq: 0.42, round: 12, lidStyle: 'ribbed', bodyStyle: 'ribbed', brackets: false, strap: false, gloss: true },
   future: { body: '#f4f0e7', bodyShade: '#d5cec1', bodyHi: '#ffffff', lid: '#f8f4ec', lidShade: '#d9d2c4', lidHi: '#ffffff', trim: '#f08a2c', trimShade: '#c96a18', trimHi: '#ffb872', lining: '#ffdf9c', accent: '#f08a2c', ring: '#fbf7ef', ringHi: '#ffffff', gem: '#55e6f2', dome: 78, sq: 1, round: 30, lidStyle: 'smooth', bodyStyle: 'seam', brackets: false, strap: false, hard: true, gloss: true },
+};
+const SKINS: Record<EraId, Skin> = {
+  ...SKINS_BASE,
+  // Norse: tarred oak planks with iron straps and amber
+  norse: { body: '#6b4a30', bodyShade: '#4a321f', bodyHi: '#8c6643', lid: '#5f4129', lidShade: '#422c1b', lidHi: '#805c3b', trim: '#8f9aa3', trimShade: '#646e77', trimHi: '#c9d1d7', lining: '#6c2a22', accent: '#c8432e', ring: '#9aa4ac', ringHi: '#dde3e7', gem: '#e3a22a', dome: 50, sq: 0.8, round: 3, lidStyle: 'planks', bodyStyle: 'bands', brackets: true, strap: true, grain: true },
+  // Renaissance: walnut cassone with gilded scrolls and a lapis gem
+  renaissance: { body: '#7a3b2c', bodyShade: '#58281d', bodyHi: '#9c5741', lid: '#86432f', lidShade: '#5f2d20', lidHi: '#a86048', trim: '#e0b450', trimShade: '#b0862e', trimHi: '#f8dc8a', lining: '#2f4f8a', accent: '#e0b450', ring: '#e0b450', ringHi: '#fde7a0', gem: '#2f5fc0', dome: 44, sq: 0.72, round: 2, lidStyle: 'marble', bodyStyle: 'scroll', brackets: false, strap: false, curls: true },
+  // Jazz Age: black lacquer with chrome deco ribs and an emerald
+  jazz: { body: '#22252b', bodyShade: '#14161a', bodyHi: '#3c414a', lid: '#2a2d34', lidShade: '#191b20', lidHi: '#464b55', trim: '#d9c27a', trimShade: '#a8924c', trimHi: '#f6e7aa', lining: '#7a1f2e', accent: '#d9c27a', ring: '#d8dde2', ringHi: '#ffffff', gem: '#2bb37a', dome: 36, sq: 0.5, round: 6, lidStyle: 'ribbed', bodyStyle: 'ribbed', brackets: false, strap: false, gloss: true },
 };
 
 // ---------- colour + geometry helpers (viewBox 0 0 320 260) ----------

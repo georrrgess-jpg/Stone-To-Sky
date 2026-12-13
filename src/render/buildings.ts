@@ -6,15 +6,18 @@ import type { EraId } from '../types';
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
 const INK = 'rgba(74,34,66,0.85)';
-type Shape = 'hut' | 'flat' | 'gable' | 'box' | 'dome';
+type Shape = 'hut' | 'flat' | 'gable' | 'box' | 'dome' | 'deco';
 interface Style { wall: string; wall2: string; roof: string; roof2: string; trim: string; accent: string; glass: string; shape: Shape; steep: number }
 const STYLE: Record<EraId, Style> = {
   stone: { wall: '#b98552', wall2: '#8e5f37', roof: '#e2b65e', roof2: '#b7893a', trim: '#6b4426', accent: '#d8432e', glass: '#3a2418', shape: 'hut', steep: 1.05 },
   bronze: { wall: '#e4bf88', wall2: '#b98d56', roof: '#c98a4a', roof2: '#9a6532', trim: '#7a4a2a', accent: '#2f8fa8', glass: '#4a2a18', shape: 'flat', steep: 0.4 },
   ancient: { wall: '#f2eadb', wall2: '#cfc2a6', roof: '#cf5a35', roof2: '#9e3f22', trim: '#9a8a68', accent: '#2f6fb0', glass: '#4a3a2a', shape: 'gable', steep: 0.42 },
+  norse: { wall: '#9a6a44', wall2: '#74492c', roof: '#86a63e', roof2: '#5e7a2e', trim: '#4a3020', accent: '#c8432e', glass: '#3a2418', shape: 'gable', steep: 0.95 },
   middle: { wall: '#f0e2c2', wall2: '#cdb98f', roof: '#bb4a30', roof2: '#8a3220', trim: '#5d3a22', accent: '#2f5fa8', glass: '#3a2a22', shape: 'gable', steep: 0.85 },
+  renaissance: { wall: '#ebbd7e', wall2: '#c8925a', roof: '#cc5a30', roof2: '#963c1e', trim: '#7a4a2a', accent: '#2f5fd0', glass: '#3a2a22', shape: 'gable', steep: 0.36 },
   sail: { wall: '#b98656', wall2: '#8a5d3a', roof: '#5f758f', roof2: '#3f5068', trim: '#3e2a1e', accent: '#d8432e', glass: '#2a2a3a', shape: 'gable', steep: 0.7 },
   steam: { wall: '#b5543e', wall2: '#86392a', roof: '#525866', roof2: '#33363f', trim: '#2d2a2e', accent: '#e0a030', glass: '#f3d27a', shape: 'gable', steep: 0.6 },
+  jazz: { wall: '#f1e6c8', wall2: '#cfbf98', roof: '#2a9d8f', roof2: '#1d6f65', trim: '#b8902a', accent: '#c8432e', glass: '#f3d27a', shape: 'deco', steep: 0 },
   modern: { wall: '#dcdcd4', wall2: '#aeb0aa', roof: '#8d939a', roof2: '#666b72', trim: '#4a4f57', accent: '#e0533a', glass: '#86c0e0', shape: 'box', steep: 0 },
   future: { wall: '#f4f7fa', wall2: '#c3d0db', roof: '#e9eff5', roof2: '#9fb2c2', trim: '#5e7a90', accent: '#3fd8e6', glass: '#7ee8f2', shape: 'dome', steep: 0.5 },
 };
@@ -58,6 +61,22 @@ function house(c: Ctx, st: Style, x: number, y: number, w: number, h: number, li
     c.strokeStyle = st.trim; c.lineWidth = 2;
     c.beginPath(); c.moveTo(x - w / 2, y - h * 0.5); c.lineTo(x + w / 2, y - h * 0.5); c.moveTo(x - w / 2 + 3, y - h); c.lineTo(x - w / 2 + 3, y); c.moveTo(x + w / 2 - 3, y - h); c.lineTo(x + w / 2 - 3, y); c.moveTo(x - w / 2, y - h); c.lineTo(x - w * 0.15, y - h * 0.5); c.stroke();
   }
+  if (st === STYLE.norse) { // vertical planks
+    c.strokeStyle = 'rgba(50,25,15,0.35)'; c.lineWidth = 1;
+    for (let k = 1; k < 6; k++) { const xx = x - w / 2 + (w * k) / 6; c.beginPath(); c.moveTo(xx, y); c.lineTo(xx, y - h); c.stroke(); }
+  }
+  if (st === STYLE.renaissance) { c.fillStyle = 'rgba(255,240,210,0.35)'; c.fillRect(x - w / 2, y - h, w, 3); c.fillStyle = st.wall2; c.fillRect(x - w / 2, y - 4, w, 4); }
+  if (st.shape === 'deco') { // stepped parapet, a gold band, tall windows and a teal door
+    poly(c, [x - w / 2, y - h, x + w / 2, y - h, x + w / 2 + d, y - h - d * 0.5, x - w / 2 + d, y - h - d * 0.5], st.wall2);
+    poly(c, [x - w * 0.22, y - h, x - w * 0.22, y - h - 8, x + w * 0.22, y - h - 8, x + w * 0.22, y - h], st.wall);
+    poly(c, [x - w * 0.1, y - h - 8, x - w * 0.1, y - h - 14, x + w * 0.1, y - h - 14, x + w * 0.1, y - h - 8], st.wall);
+    c.fillStyle = st.trim; c.fillRect(x - w / 2, y - h + 3, w, 2.4); c.fillRect(x - w * 0.22, y - h - 3, w * 0.44, 1.6);
+    c.fillStyle = st.roof; c.fillRect(x - w / 2, y - 3, w, 3);
+    const cols = Math.max(2, Math.round(w / 12));
+    for (let k = 0; k < cols; k++) { const wx = x - w / 2 + (k + 0.5) * (w / cols); if (Math.abs(wx - (x - w * 0.18)) < w * 0.12) continue; win(c, wx, y - h * 0.55, Math.min(5, w / cols - 4), h * 0.42, st.glass, lit && k % 2 === 0); }
+    door(c, x - w * 0.18, y, w * 0.2, h * 0.62, st.roof);
+    return;
+  }
   if (st === STYLE.steam) { // brick courses
     c.strokeStyle = 'rgba(60,20,20,0.35)'; c.lineWidth = 1;
     for (let k = 1; k < 5; k++) { c.beginPath(); c.moveTo(x - w / 2, y - (h * k) / 5); c.lineTo(x + w / 2, y - (h * k) / 5); c.stroke(); }
@@ -91,6 +110,14 @@ function house(c: Ctx, st: Style, x: number, y: number, w: number, h: number, li
   poly(c, [x - w / 2, y - h, x, y - h - rh, x + w / 2, y - h], st.wall);
   c.strokeStyle = st.roof2; c.lineWidth = 3.2; c.lineCap = 'round';
   c.beginPath(); c.moveTo(x - w / 2 - 4, y - h + 3); c.lineTo(x, y - h - rh); c.lineTo(x + w / 2 + 4, y - h + 3); c.stroke(); c.lineCap = 'butt';
+  if (st === STYLE.norse) { // turf tufts on the roof and crossed carved boards at the gable peak
+    c.strokeStyle = '#4f7a2a'; c.lineWidth = 1.2;
+    for (let k = 1; k < 6; k++) { const u = k / 6, tx = x + (w / 2 + d) * u * 0.9 + 2, ty = y - h - rh + (rh) * u - d * 0.25 * u; c.beginPath(); c.moveTo(tx, ty); c.lineTo(tx - 1, ty - 3); c.moveTo(tx + 1.5, ty); c.lineTo(tx + 2.5, ty - 3); c.stroke(); }
+    c.strokeStyle = st.trim; c.lineWidth = 2; c.beginPath(); c.moveTo(x - 4, y - h - rh + 2); c.lineTo(x + 4, y - h - rh - 7); c.moveTo(x + 4, y - h - rh + 2); c.lineTo(x - 4, y - h - rh - 7); c.stroke();
+  }
+  if (st === STYLE.renaissance) { // green shutters beside the window
+    c.fillStyle = '#4f7a4a'; c.fillRect(x + w * 0.22 - w * 0.17, y - h * 0.55 - h * 0.12, w * 0.06, h * 0.24); c.fillRect(x + w * 0.22 + w * 0.11, y - h * 0.55 - h * 0.12, w * 0.06, h * 0.24);
+  }
   if (st === STYLE.steam) { c.fillStyle = st.wall2; c.fillRect(x + w * 0.32 + d * 0.5, y - h - rh * 0.9 - d * 0.3, 7, rh * 0.6); c.strokeStyle = INK; c.lineWidth = 1; c.strokeRect(x + w * 0.32 + d * 0.5, y - h - rh * 0.9 - d * 0.3, 7, rh * 0.6); }
 }
 function flag(c: Ctx, x: number, y: number, len: number, col: string, t: number, calm: boolean) {
@@ -238,6 +265,40 @@ function shrine(c: Ctx, st: Style, era: EraId, lvl: number, t: number, calm: boo
     const f = calm ? 1 : 0.8 + 0.25 * Math.sin(t * 9);
     c.fillStyle = '#f08a24'; c.beginPath(); c.moveTo(-5, top); c.quadraticCurveTo(0, top - 18 * f, 5, top); c.fill();
     c.fillStyle = '#ffd36a'; c.beginPath(); c.moveTo(-2.5, top); c.quadraticCurveTo(0, top - 10 * f, 2.5, top); c.fill();
+  } else if (era === 'norse') { // a stave church: stacked shingle roofs with dragon-head finials
+    const w = 24, base = top;
+    poly(c, [-w / 2, base, -w / 2, base - 18 - lvl * 3, w / 2, base - 18 - lvl * 3, w / 2, base], st.wall);
+    door(c, 0, base, 7, 12, st.glass);
+    let yy = base - 18 - lvl * 3;
+    for (let k = 0; k < 1 + lvl; k++) {
+      const ww = w + 10 - k * 7, hh = 9;
+      poly(c, [-ww / 2, yy, 0, yy - hh - 3, ww / 2, yy], '#4a3020');
+      c.strokeStyle = '#2e1e14'; c.lineWidth = 0.8; for (let q = 1; q < 4; q++) { c.beginPath(); c.moveTo(-ww / 2 + (ww * q) / 4, yy); c.lineTo(0, yy - hh - 3); c.stroke(); }
+      for (const sx of [-1, 1]) { c.strokeStyle = '#4a3020'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(sx * ww / 2, yy); c.quadraticCurveTo(sx * (ww / 2 + 4), yy - 4, sx * (ww / 2 + 2), yy - 7); c.stroke(); }
+      if (k < lvl) poly(c, [-(ww - 10) / 2, yy - 4, -(ww - 10) / 2, yy - 10, (ww - 10) / 2, yy - 10, (ww - 10) / 2, yy - 4], st.wall2);
+      yy -= 10;
+    }
+    c.fillStyle = '#e6c25a'; c.beginPath(); c.arc(0, yy - 5, 2, 0, TAU); c.fill();
+  } else if (era === 'renaissance') { // a cathedral dome on a drum, with a lantern
+    const r = 13 + lvl * 3, dy = top - 14 - lvl * 2;
+    poly(c, [-r - 4, top, -r - 4, dy, r + 4, dy, r + 4, top], st.wall);
+    for (let k = -1; k <= 1; k++) door(c, k * (r * 0.6), top - 2, 5, 9, st.glass);
+    poly(c, [-r - 1, dy, -r - 1, dy - 6, r + 1, dy - 6, r + 1, dy], st.wall2);
+    c.fillStyle = st.roof; c.beginPath(); c.moveTo(-r, dy - 6); c.quadraticCurveTo(-r, dy - 6 - r * 1.25, 0, dy - 6 - r * 1.3); c.quadraticCurveTo(r, dy - 6 - r * 1.25, r, dy - 6); c.closePath(); c.fill(); c.strokeStyle = INK; c.lineWidth = 1.4; c.stroke();
+    c.strokeStyle = '#f3ead8'; c.lineWidth = 1.2; for (const k of [-0.5, 0, 0.5]) { c.beginPath(); c.moveTo(k * r * 1.6, dy - 6); c.quadraticCurveTo(k * r * 1.2, dy - 6 - r * 1.1, 0, dy - 6 - r * 1.3); c.stroke(); }
+    poly(c, [-3, dy - 6 - r * 1.3, -3, dy - 12 - r * 1.3, 3, dy - 12 - r * 1.3, 3, dy - 6 - r * 1.3], '#f3ead8');
+    c.fillStyle = '#e6c25a'; c.beginPath(); c.arc(0, dy - 14 - r * 1.3, 2, 0, TAU); c.fill();
+  } else if (era === 'jazz') { // a theatre: stepped facade, a gold sunburst over the doors and marquee lights
+    const w = 34, h2 = 28 + lvl * 8;
+    poly(c, [-w / 2, top, -w / 2, top - h2, w / 2, top - h2, w / 2, top], st.wall);
+    poly(c, [-w * 0.3, top - h2, -w * 0.3, top - h2 - 8, w * 0.3, top - h2 - 8, w * 0.3, top - h2], st.wall);
+    poly(c, [-w * 0.12, top - h2 - 8, -w * 0.12, top - h2 - 16 - lvl * 3, w * 0.12, top - h2 - 16 - lvl * 3, w * 0.12, top - h2 - 8], st.wall2);
+    c.fillStyle = st.trim; c.beginPath(); c.moveTo(-10, top - 10); c.arc(0, top - 10, 10, Math.PI, 0); c.closePath(); c.fill();
+    c.strokeStyle = st.wall; c.lineWidth = 1; c.beginPath(); for (let k = 1; k < 8; k++) { const q = Math.PI + (k / 8) * Math.PI; c.moveTo(0, top - 10); c.lineTo(Math.cos(q) * 10, top - 10 + Math.sin(q) * 10); } c.stroke();
+    door(c, 0, top, 8, 10, st.roof);
+    c.fillStyle = st.accent; c.fillRect(-w / 2 - 2, top - h2 * 0.62, w + 4, 5);
+    for (let k = 0; k < 9; k++) { const a = calm ? 0.9 : 0.5 + 0.5 * Math.sin(t * 6 + k); c.fillStyle = `rgba(255,224,130,${a})`; c.beginPath(); c.arc(-w / 2 + k * (w / 8), top - h2 * 0.62 + 2.5, 1.1, 0, TAU); c.fill(); }
+    c.fillStyle = st.roof; c.fillRect(-w / 2, top - h2 + 2, w, 2);
   } else if (st.shape === 'box') { // a park: trees, a fountain and a stage arch
     for (const x of [-20, 20]) { c.fillStyle = '#6b4a2a'; c.fillRect(x - 1.5, top - 14, 3, 14); c.fillStyle = '#5aa846'; c.beginPath(); c.arc(x, top - 18 - lvl * 2, 9 + lvl, 0, TAU); c.fill(); c.strokeStyle = INK; c.lineWidth = 1; c.stroke(); }
     c.fillStyle = st.glass; c.beginPath(); c.ellipse(0, top - 2, 9, 3.5, 0, 0, TAU); c.fill(); c.strokeStyle = INK; c.stroke();

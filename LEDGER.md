@@ -3,8 +3,9 @@
 ## Completed
 
 - Project: TypeScript + esbuild, one `dist/game.js`, local fonts and art, `npm run dev` / `build` / `typecheck` / `test`.
-- Data: 8 eras, 40 maps (road sets, build spots, wave scripts, star challenges, rules), 32 towers, 64 final
-  upgrades, 8 support buildings, 78 project options, 96 collection items, 32 tower tests, 12 weekly challenges.
+- Data: 11 eras, 55 maps (road sets, build spots, wave scripts, star challenges, rules), 44 towers, 88 final
+  upgrades, 11 support buildings, 132 collection items, 44 tower tests, 12 weekly challenges. Norse, Renaissance
+  and Jazz Age were inserted in date order (save v5).
   All text in `src/strings.ts` by stable ID. Definitions are validated when the game loads.
 - Simulation: fixed 30 Hz, seeded, plain-JSON state; planning and wave phases; First / Strongest / Crowd;
   one upgrade then two finals; free first switch then 25%; sell 75% (full in the same break); undo; projects with
@@ -35,7 +36,7 @@
 ## Tested
 
 - `npm run typecheck`: clean.
-- `npm test`: 40 tests, all passing (rules, arithmetic, determinism, routes, every map / test / weekly by bot,
+- `npm test`: 73 tests, all passing (rules, arithmetic, determinism, routes, every map / test / weekly by bot,
   chest sequences, collection attainability, save migration, runs, banners).
 - Balance tool: every map is won by the test bot with the arrival roster and with either project; every weekly and
   30 of 32 tower tests are won with either final upgrade (Gatehouse and Signal Box only with their first one).
@@ -51,11 +52,12 @@
 
 ## Pending / not done
 
-- New eras beyond the eight: waiting for image credits to paint each new valley and tower sheet.
+- Renaissance difficulty comes from gentle enemies, not tower power; the lazy bot wins Carnival Night.
+- Fireworks and Mooring Mast tower tests need high multipliers (probably strong towers).
 - Lazy play still wins most runs on five single-damage-tower maps; a dear-tower opening is strong on most maps.
 - Lite mode never switches back off within a session once it turns on.
 
-- Human playtesting of balance, star challenges and pacing across all 40 maps.
+- Human playtesting of balance, star challenges and pacing across all 55 maps.
 - Checks on physical phones, Safari and assistive technology (the published artifact was opened once in the
   artifact viewer: it loads with no errors).
 - Painted enemy and villager sprites; separate tower turret pieces; recorded music.

@@ -27,8 +27,8 @@ export class FigCache {
   has(key: string) { return this.m.has(key); }
 
   /** A baked sprite, or null when this frame's baking budget is spent. */
-  get(role: FigRole, variant: number, frame: number, pose: number, boat: boolean, flash: boolean): Baked | null {
-    const key = role + '|' + variant + '|' + frame + '|' + pose + '|' + (boat ? 1 : 0) + '|' + (flash ? 1 : 0);
+  get(role: FigRole, variant: number, frame: number, pose: number, boat: boolean, flash: boolean, alt = false): Baked | null {
+    const key = role + '|' + variant + '|' + frame + '|' + pose + '|' + (boat ? 1 : 0) + '|' + (flash ? 1 : 0) + (alt ? '|a' : '');
     const hit = this.m.get(key);
     if (hit) return hit;
     if (this.budget <= 0 || !this.era || this.k <= 0) return null;
@@ -42,7 +42,7 @@ export class FigCache {
     const c = cv.getContext('2d')!;
     const ox = -box.l * k + pad, oy = -box.t * k + pad;
     c.setTransform(k, 0, 0, k, ox, oy);
-    paintFigure(c, { role, era: this.era, variant, ph: frame / FRAMES, moving: pose === POSE_WALK, boat, dazed: pose === POSE_DAZED });
+    paintFigure(c, { role, era: this.era, variant, ph: frame / FRAMES, moving: pose === POSE_WALK, boat, dazed: pose === POSE_DAZED, alt });
     let out = cv;
     if (rim(role)) { // a faint light rim so dark figures stay readable on dark roads and water
       out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height;

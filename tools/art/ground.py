@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 W, H = 200, 113
-ERAS = ["stone", "bronze", "ancient", "middle", "sail", "steam", "modern", "future"]
+ERAS = ["stone", "bronze", "ancient", "norse", "middle", "renaissance", "sail", "steam", "jazz", "modern", "future"]
 
 
 def mask_for(path: Path) -> np.ndarray:

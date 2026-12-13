@@ -6,7 +6,7 @@ import { ERAS, ITEM, itemsOfEra } from '../data/eras';
 import { TEST, WEEKLIES, featuredWeekly, previewConfig, testConfig, weeklyConfig } from '../data/challenges';
 import { TOWER } from '../data/towers';
 import {
-  Pending, Save, chestOdds, chestSources, cleared, equip, eraOpen, eraseSave, eraStars, hasBadge, hasBanner, interruptedReveal, isEquipped, isPick,
+  Pending, Save, chestOdds, chestSources, cleared, equip, eraIsNew, eraOpen, eraseSave, eraStars, hasBadge, hasBanner, interruptedReveal, isEquipped, isPick,
   liveRandom, markViewed, newSave, openChest, runsOpen, startRun, unowned,
 } from '../meta/save';
 import { bgPath, spriteEl, spriteRect, image } from '../render/assets';
@@ -27,7 +27,8 @@ function page(home: HomeScreen, title: string, cls: string, head: (Node | null)[
   return el;
 }
 function eraTabs(s: Save, cur: EraId, pick: (e: EraId) => void, note?: (e: EraId) => string): HTMLElement {
-  return h('div', { class: 'tabs', role: 'tablist' }, ERA_ORDER.map((e) => h('button', { class: 'tab' + (e === cur ? ' on' : '') + (eraOpen(s, e) ? '' : ' dim'), type: 'button', role: 'tab', onclick: () => pick(e) }, ERA_NAME[e], note && note(e) ? h('i', { class: 'badge' }, note(e)) : null)));
+  return h('div', { class: 'tabs', role: 'tablist' }, ERA_ORDER.map((e) => h('button', { class: 'tab' + (e === cur ? ' on' : '') + (eraOpen(s, e) ? '' : ' dim'), type: 'button', role: 'tab', 'aria-selected': String(e === cur), 'data-era': e, onclick: () => pick(e) }, ERA_NAME[e],
+    eraIsNew(s, e) ? h('span', { class: 'new-tag' }, t('tl.new')) : null, note && note(e) ? h('i', { class: 'badge' }, note(e)) : null)));
 }
 
 // ── Towers ───────────────────────────────────────────────────────────────────
@@ -242,11 +243,16 @@ export function openTimeline(home: HomeScreen) {
   const cards = ERA_ORDER.map((e, i) => {
     const open = eraOpen(s, e), er = ERAS[e];
     const nextTower = [...er.towers, er.support].find((id) => !s.towers.includes(id));
-    return h('button', { class: 'era-card' + (open ? '' : ' locked') + (e === home.era ? ' on' : ''), type: 'button', style: `background-image:linear-gradient(180deg, rgba(40,20,50,0) 30%, rgba(40,20,50,0.88) 78%), url(assets/${bgPath(e)})`, onclick: () => { if (!open) { app.toast(t('tl.locked', { name: mapName(ERAS[ERA_ORDER[i - 1]].maps[4]) })); return; } home.setEra(e); home.close(); } },
-      h('span', { class: 'era-year' }, er.year), open ? null : h('span', { class: 'era-lock' }, icon('lock', 22)),
+    const fresh = eraIsNew(s, e);
+    return h('button', { class: 'era-card' + (open ? '' : ' locked') + (e === home.era ? ' on' : '') + (fresh ? ' fresh' : ''), type: 'button', 'data-era': e, style: `background-image:linear-gradient(180deg, rgba(40,20,50,0) 30%, rgba(40,20,50,0.88) 78%), url(assets/${bgPath(e)})`, onclick: () => { if (!open) { app.toast(t('tl.locked', { name: mapName(ERAS[ERA_ORDER[i - 1]].maps[4]) })); return; } home.setEra(e); home.close(); } },
+      h('span', { class: 'era-year' }, er.year), open ? null : h('span', { class: 'era-lock' }, icon('lock', 22)), fresh ? h('span', { class: 'new-tag' }, t('tl.new')) : null,
       h('span', { class: 'era-info' }, h('b', null, ERA_NAME[e]), h('small', null, icon('star', 12), eraStars(s, e) + '/15' + (hasBadge(s, e) ? ' · ' + t('res.badge') : '')),
         h('small', null, t('tl.landmark') + ': ' + ERA_LANDMARK[e][0] + (hasBadge(s, e) ? ' (' + ERA_LANDMARK[e][1 + (s.landmark[e] || 0)] + ')' : '')),
         nextTower && open ? h('small', null, t('tl.next') + ': ' + towerName(nextTower)) : null));
   });
-  page(home, t('tl.title'), 'timeline', [], [h('div', { class: 'era-row' }, cards)]);
+  const row = h('div', { class: 'era-row' }, cards);
+  page(home, t('tl.title'), 'timeline', [], [row]);
+  // eleven ages do not fit one screen: start the strip on the age being shown
+  const on = row.querySelector<HTMLElement>('.era-card.on');
+  if (on) { const r = on.getBoundingClientRect(), rr = row.getBoundingClientRect(); row.scrollLeft += r.left - rr.left - (rr.width - r.width) / 2; }
 }

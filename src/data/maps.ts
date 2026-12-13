@@ -1,4 +1,4 @@
-// The 40 maps: roads, build spots, wave scripts, building projects and local rules.
+// The 55 maps: roads, build spots, wave scripts, building projects and local rules.
 // World space is 1600 x 900 over the painted valley. The river, bluff, standing stone,
 // bridge and gate never move; roads, spots and rules change from map to map.
 import type { EraId, MapDef, MapSlot, ProjectDef, ProjectType, Pt, Role, RouteDef, SiteDef, StarChallenge, WaveDef, WaveGroup } from '../types';
@@ -40,6 +40,8 @@ const SHAPES: Record<string, Pt[]> = {
   // district roads to the mill gate
   N1: [[40, 40], [170, 230], [330, 350], [470, 440], [640, 470], [790, 445], MILL_GATE],
   N2: [[300, 830], [430, 665], [560, 585], [700, 545], [815, 482], MILL_GATE],
+  // N2 coming in from the bottom edge (N2 itself starts inside the painting, which shows on 4:3 screens)
+  N2L: [[262, 990], [300, 830], [430, 665], [560, 585], [700, 545], [815, 482], MILL_GATE],
   N3: [[-90, 520], [80, 470], [250, 395], [420, 395], [560, 470], [700, 500], [820, 462], MILL_GATE],
   N4: [[620, 960], [640, 790], [560, 690], [600, 600], [720, 560], [800, 500], MILL_GATE],
   // boats to the mill gate
@@ -236,9 +238,12 @@ export const AVOID_POLY: Partial<Record<EraId, Pt[][]>> = {
   stone: [[[0, 460], [170, 495], [475, 600], [255, 740], [170, 800], [0, 810]]],
   bronze: [[[0, 510], [90, 500], [305, 515], [475, 620], [250, 750], [80, 855], [0, 855]]],
   ancient: [[[0, 445], [335, 475], [475, 610], [340, 695], [220, 765], [80, 855], [0, 855]]],
+  norse: [[[0, 590], [170, 500], [470, 600], [265, 740], [170, 835], [0, 850]]],
   middle: [[[0, 440], [160, 495], [475, 605], [260, 745], [170, 835], [0, 850]]],
+  renaissance: [[[0, 540], [260, 505], [470, 600], [575, 760], [565, 865], [200, 885], [0, 875]]],
   sail: [[[0, 485], [175, 500], [475, 600], [260, 740], [150, 835], [0, 845]]],
   steam: [[[0, 475], [120, 485], [475, 600], [260, 740], [100, 835], [0, 845]]],
+  jazz: [[[0, 560], [200, 500], [465, 600], [350, 700], [160, 810], [0, 815]]],
   modern: [[[0, 475], [130, 485], [300, 515], [475, 610], [270, 775], [60, 855], [0, 855]]],
   future: [[[0, 485], [160, 475], [335, 525], [475, 640], [545, 740], [525, 845], [300, 865], [0, 865]]],
 };
@@ -586,12 +591,26 @@ const SPECS: Record<EraId, Spec[]> = {
     { id: 'twin_roads', slot: 'next', cam: 'wide', routes: ['A', 'D2'], tpl: 'formation', proj: ['sites', 'paved_square', 'hazard', 'spike_row'], ch: { type: 'noLeak3' }, rule: 'formation', forks: [['A', 0.32, 'D2', 0.34]] },
     { id: 'city_gate', slot: 'finale', cam: 'full', routes: ['B', 'C2', 'E'], tpl: 'finale3', proj: ['link', 'barracks', 'slow', 'sand_pit'], ch: { type: 'noFinal' }, rule: 'formation' },
   ],
+  norse: [
+    { id: 'birch_shore', slot: 'arrival', cam: 'wide', routes: ['A', 'W'], tpl: 'water', proj: ['slow', 'turf_dyke', 'range', 'watch_mound'], ch: { type: 'noSell' }, rule: 'longships', water: { W: [[0, 0.488]] } },
+    { id: 'boat_shed', slot: 'districtA', cam: 'north', routes: ['N3', 'WN'], tpl: 'water', gate: MILL_GATE, proj: ['sites', 'plank_jetty', 'link', 'feast_fire'], ch: { type: 'maxTowers', n: 6 }, rule: 'longships', water: { WN: [[0, 0.86]] } },
+    { id: 'barley_field', slot: 'districtB', cam: 'full', routes: ['D2', 'W2'], tpl: 'water', proj: ['supply', 'smoke_shed', 'wall', 'palisade'], ch: { type: 'noLeak3' }, rule: 'longships', water: { W2: [[0, 0.56]] } },
+    { id: 'rune_ford', slot: 'next', cam: 'wide', routes: ['B2', 'W'], tpl: 'two', proj: ['sites', 'plank_jetty', 'hazard', 'stake_row'], ch: { type: 'oneKind' }, rule: 'longships', water: { W: [[0, 0.488]] } },
+    { id: 'dragon_raid', slot: 'finale', cam: 'full', routes: ['W', 'B', 'W2'], tpl: 'finale3', proj: ['link', 'feast_fire', 'slow', 'turf_dyke'], ch: { type: 'noLeak3' }, rule: 'searaid', water: { W: [[0, 0.488]], W2: [[0, 0.56]] } },
+  ],
   middle: [
     { id: 'orchard_wall', slot: 'arrival', cam: 'mid', routes: ['C'], tpl: 'one', proj: ['slow', 'moat', 'range', 'watch_tower'], ch: { type: 'noSell' } },
     { id: 'mill_creek', slot: 'districtA', cam: 'north', routes: ['N1', 'N4'], tpl: 'mill', gate: MILL_GATE, start: 340, grant: 100, proj: ['link', 'mill_link', 'sites', 'ferry'], ch: { type: 'maxTowers', n: 6 } },
     { id: 'west_bank', slot: 'districtB', cam: 'west', routes: ['V1', 'V2'], tpl: 'fork', gate: WEST_GATE, proj: ['supply', 'market_stall', 'wall', 'drawbridge'], ch: { type: 'noLeak3' }, forks: [['V1', 0.62, 'V2', 0.7]] },
     { id: 'toll_bridge', slot: 'next', cam: 'east', routes: ['B2', 'C2'], tpl: 'two', proj: ['sites', 'ferry', 'hazard', 'caltrops'], ch: { type: 'oneKind' }, rule: 'escort' },
     { id: 'castle_siege', slot: 'finale', cam: 'full', routes: ['B2', 'D', 'F'], tpl: 'finale3', proj: ['link', 'mill_link', 'slow', 'moat'], ch: { type: 'noLeak3' }, rule: 'ram' },
+  ],
+  renaissance: [
+    { id: 'lemon_grove', slot: 'arrival', cam: 'mid', routes: ['A'], tpl: 'one', proj: ['slow', 'canal_cut', 'range', 'bell_loft'], ch: { type: 'noSell' }, rule: 'festival' },
+    { id: 'water_wheel', slot: 'districtA', cam: 'north', routes: ['N1', 'N3'], tpl: 'two', gate: MILL_GATE, n: 10, proj: ['sites', 'gear_loft', 'link', 'guild_press'], ch: { type: 'maxTowers', n: 6 }, rule: 'festival' },
+    { id: 'vineyard_lane', slot: 'districtB', cam: 'west', routes: ['V3', 'V4'], tpl: 'fork', gate: WEST_GATE, proj: ['supply', 'merchant_bank', 'wall', 'bastion'], ch: { type: 'noLeak3' }, rule: 'festival', forks: [['V3', 0.62, 'V4', 0.62]] },
+    { id: 'shop_bridge', slot: 'next', cam: 'east', routes: ['A2', 'C'], tpl: 'two', proj: ['sites', 'gear_loft', 'hazard', 'firecracker_row'], ch: { type: 'oneKind' }, rule: 'festival' },
+    { id: 'carnival_night', slot: 'finale', cam: 'full', routes: ['B', 'D2', 'C2'], tpl: 'finale3', proj: ['link', 'guild_press', 'slow', 'canal_cut'], ch: { type: 'noFinal' }, rule: 'float' },
   ],
   sail: [
     { id: 'port_office', slot: 'arrival', cam: 'wide', routes: ['A2', 'W'], tpl: 'water', proj: ['slow', 'sea_chain', 'range', 'beacon'], ch: { type: 'noSell' }, rule: 'tide', water: { W: [[0, 0.488]] } },
@@ -606,6 +625,13 @@ const SPECS: Record<EraId, Spec[]> = {
     { id: 'pump_street', slot: 'districtB', cam: 'east', routes: ['C2', 'F2'], tpl: 'fork', proj: ['supply', 'coal_depot', 'wall', 'iron_fence'], ch: { type: 'noLeak3' }, rule: 'rail' },
     { id: 'train_yard', slot: 'next', cam: 'wide', routes: ['B', 'C'], tpl: 'two', proj: ['sites', 'siding', 'hazard', 'steam_vent'], ch: { type: 'oneKind' }, rule: 'rail' },
     { id: 'last_train', slot: 'finale', cam: 'full', routes: ['A2', 'C2', 'B2'], tpl: 'finale3', proj: ['link', 'boiler_house', 'slow', 'level_crossing'], ch: { type: 'noFinal' }, rule: 'platforms' },
+  ],
+  jazz: [
+    { id: 'bandstand_park', slot: 'arrival', cam: 'east', routes: ['C2'], tpl: 'one', proj: ['slow', 'traffic_light', 'range', 'searchlight'], ch: { type: 'noSell' }, rule: 'streetcar' },
+    { id: 'boathouse', slot: 'districtA', cam: 'north', routes: ['N2L', 'N4'], tpl: 'two', gate: MILL_GATE, n: 10, proj: ['sites', 'fire_escape', 'link', 'filling_station'], ch: { type: 'maxTowers', n: 6 }, rule: 'streetcar' },
+    { id: 'victory_garden', slot: 'districtB', cam: 'west', routes: ['V2', 'V1'], tpl: 'fork', gate: WEST_GATE, proj: ['supply', 'news_stand', 'wall', 'sandbag_wall'], ch: { type: 'noLeak3' }, rule: 'streetcar', forks: [['V2', 0.6, 'V1', 0.62]] },
+    { id: 'streetcar_line', slot: 'next', cam: 'wide', routes: ['D', 'B'], tpl: 'two', proj: ['sites', 'fire_escape', 'hazard', 'hot_tar'], ch: { type: 'noFinal' }, rule: 'streetcar' },
+    { id: 'air_show', slot: 'finale', cam: 'full', routes: ['A2', 'D2', 'F'], tpl: 'finale3', proj: ['link', 'filling_station', 'slow', 'traffic_light'], ch: { type: 'noLeak3' }, rule: 'airship' },
   ],
   modern: [
     { id: 'ring_road', slot: 'arrival', cam: 'wide', routes: ['B2'], tpl: 'one', proj: ['slow', 'speed_bumps', 'range', 'floodlights'], ch: { type: 'noSell' }, rule: 'marks' },
@@ -778,6 +804,23 @@ function applyRule(m: BuiltMap) {
   }
   if (m.rule === 'ram') m.boss = { hp: 1, pauses: [0.36, 0.66], spawn: [{ t: 0, role: 'guard', n: 3, gap: 0.8, route: ids[1] }, { t: 1, role: 'runner', n: 8, gap: 0.4, route: ids[2] }] };
   if (m.rule === 'crawler') m.boss = { hp: 1.25, split: true };
+  // Norse Age finale: the Sea King's dragon ship (on the river road) stops twice to land raiders on the other roads
+  if (m.rule === 'searaid') m.boss = { hp: 1, pauses: [0.5, 0.74], spawn: [{ t: 0, role: 'guard', n: 2, gap: 0.8, route: ids[1] }, { t: 1, role: 'runner', n: 7, gap: 0.4, route: ids[2] }] };
+  // Renaissance: festival nights pack the crowd tight (every third wave from wave 6); the finale float bursts into dancers
+  if (m.rule === 'festival' || m.rule === 'float') {
+    for (let i = 5; i < W.length; i += 3) { for (const g of W[i].groups) if (g.role !== 'boss') g.gap = Math.round(g.gap * 0.5 * 100) / 100; W[i].note = 'line.festival'; }
+  }
+  if (m.rule === 'float') m.boss = { hp: 1.3, split: true };
+  // Jazz Age: a streetcar crossing on every road (on the bridge where the road crosses it); the finale airship drops raiders
+  if (m.rule === 'streetcar' || m.rule === 'airship') {
+    m.crossings = m.built.map((r, i) => {
+      const onBridge = nearestOn(r, 1300, 538);
+      const at = onBridge.d < 30 ? onBridge.s / r.len : 0.6;
+      const p = posAt(r, at * r.len);
+      return { id: 'x' + i, route: r.id, at: Math.round(at * 1000) / 1000, period: 11, dur: 3, off: i * 3.7, x: Math.round(p.x), y: Math.round(p.y) };
+    });
+  }
+  if (m.rule === 'airship') m.boss = { hp: 1.1, pauses: [0.33, 0.62], spawn: [{ t: 0, role: 'guard', n: 2, gap: 0.8, route: ids[1] }, { t: 1, role: 'scout', n: 6, gap: 0.5, route: ids[2] }] };
   if (m.rule === 'escort') { W[7] = waveFromSpec('E@0 G@1+2', 7, W.length, ids); W[9] = waveFromSpec('E*1.5@0 E@1+4', 9, W.length, ids); }
 }
 
@@ -827,7 +870,7 @@ export function validateMaps(): string[] {
     for (const p of m.projects || []) if (p.type === 'sites' && (!p.sites || p.sites.length < 2)) bad.push(`${m.id}: project ${p.id} opens fewer than two spots`);
   }
   for (const e of ERA_ORDER) if (ERAS[e].maps.some((id) => !MAPS[id])) bad.push('era ' + e + ' is missing a map');
-  if (MAP_LIST.length !== 40) bad.push('expected 40 maps, found ' + MAP_LIST.length);
+  if (MAP_LIST.length !== 55) bad.push('expected 55 maps, found ' + MAP_LIST.length);
   const sig = new Set(MAP_LIST.map((m) => m.routes.map((r) => r.id).join('+') + '|' + m.cam.x + ',' + m.cam.y + '|' + m.sites.length + '|' + (m.rule || '')));
   if (sig.size !== MAP_LIST.length) bad.push('two maps share the same layout signature');
   return bad;

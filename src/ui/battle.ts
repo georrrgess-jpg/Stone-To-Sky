@@ -10,13 +10,29 @@ import { BattleView } from '../render/world';
 import { spriteEl, towerSprite } from '../render/assets';
 import { Battle, DT, SPEEDS, Tower, roleBadges } from '../sim/battle';
 import { audio } from '../audio';
-import { ERA_LANDMARK, MAP_BUILDING, ROLE_TEXT, finalLine, finalName, mapName, projectLine, projectName, roleName, t, towerLine, towerName } from '../strings';
-import { badgeIcons, btn, clear, h, icon, roleChip, setText } from './dom';
+import { ERA_LANDMARK, MAP_BUILDING, ROLE_TEXT, eraRoleName, finalLine, finalName, mapName, projectLine, projectName, roleName, t, towerLine, towerName } from '../strings';
+import { badgeIcons, btn, clear, h, icon, altBoss, roleChip, setText } from './dom';
 import { lastHarvest, withPerks } from '../meta/valley';
 import { harvestIcon } from './builder';
 import { Tips, TipSpec } from './tips';
 
-const RULE_TEXT: Record<string, string> = { channels: 'rule.channels', crossing: 'rule.crossing', crossing1: 'rule.crossing', formation: 'rule.formation', tide: 'rule.tide', fleet: 'rule.tide', rail: 'rule.rail', platforms: 'rule.platforms', marks: 'rule.marks', power: 'rule.power', blackout: 'rule.blackout', outage: 'rule.blackout', ram: 'rule.ram', crawler: 'rule.crawler', escort: 'rule.converge' };
+export const RULE_TEXT: Record<string, string> = { channels: 'rule.channels', crossing: 'rule.crossing', crossing1: 'rule.crossing', formation: 'rule.formation', tide: 'rule.tide', fleet: 'rule.tide', rail: 'rule.rail', platforms: 'rule.platforms', marks: 'rule.marks', power: 'rule.power', blackout: 'rule.blackout', outage: 'rule.blackout', ram: 'rule.ram', crawler: 'rule.crawler', escort: 'rule.converge', longships: 'rule.longships', searaid: 'rule.searaid', festival: 'rule.festival', float: 'rule.float', streetcar: 'rule.streetcar', airship: 'rule.airship' };
+/** Era rules a finale keeps on top of its own (see applyRule in data/maps.ts). */
+const RULE_ALSO: Record<string, string> = { float: 'festival', airship: 'streetcar', searaid: 'longships' };
+/**
+ * Text keys for every rule a battle really has. A finale keeps its era rule; festival nights start at wave 6,
+ * so a shorter battle (a tower test) does not mention them.
+ */
+export function ruleKeys(rule: string | undefined, waves: number): string[] {
+  if (!rule) return [];
+  const out: string[] = [];
+  for (const r of [rule, RULE_ALSO[rule]]) {
+    if (!r || !RULE_TEXT[r]) continue;
+    if (r === 'festival' && waves < 6) continue;
+    out.push(RULE_TEXT[r]);
+  }
+  return out;
+}
 const PRIOS: Priority[] = ['first', 'strong', 'crowd'];
 const PER_SEC = new Set(['zone', 'beam', 'patrol', 'block']);
 /** Special stats shown in the upgrade preview: key, label id and how to print a value. */
@@ -146,6 +162,26 @@ export class BattleScreen implements Screen {
     this.placePanel();
     this.tips.place();
     this.syncAvoid();
+    this.fitCardNames();
+  }
+  /** Tighten the type of any tower name that would be cut off on its card (Mooring Mast on some screens). */
+  private fitCardNames() {
+    requestAnimationFrame(() => this.els.rail.querySelectorAll<HTMLElement>('.card-name').forEach((n) => {
+      n.classList.remove('long');
+      if (n.scrollWidth > n.clientWidth) n.classList.add('long');
+    }));
+  }
+  /** True while a boss's sprite box overlaps the map label in the top-left corner. */
+  private bossUnderLabel(): boolean {
+    const w = this.app.world;
+    let r: DOMRect | null = null, ui: DOMRect | null = null;
+    for (const e of this.b.st.enemies) {
+      if (e.role !== 'boss' || e.hp <= 0) continue;
+      if (!r) { r = this.els.tl.getBoundingClientRect(); ui = w.canvas.getBoundingClientRect(); }
+      const a = w.toScreen(e.x - 72, e.y - 125), z = w.toScreen(e.x + 78, e.y + 12);
+      if (a.x + ui!.left < r.right && z.x + ui!.left > r.left && a.y + ui!.top < r.bottom && z.y + ui!.top > r.top) return true;
+    }
+    return false;
   }
   /** Tell the renderer which screen boxes the HUD covers, so road entry markers show beside them, not under them. */
   private syncAvoid() {
@@ -317,8 +353,8 @@ export class BattleScreen implements Screen {
     const era = this.b.map.era, d = ENEMY[role];
     const badges: string[] = roleBadges(role);
     clear(R);
-    R.append(h('div', { class: 'nr-art' }, roleChip(role, era, 52)),
-      h('div', { class: 'nr-text' }, h('small', null, t('newEnemy')), h('b', null, roleName(role)),
+    R.append(h('div', { class: 'nr-art' }, roleChip(role, era, 52, altBoss(this.b.map.rule))),
+      h('div', { class: 'nr-text' }, h('small', null, t('newEnemy')), h('b', null, eraRoleName(era, role)),
         badges.length ? h('span', { class: 'nr-badges' }, badges.map((x) => h('span', { class: 'tag' }, badgeIcons([x], 13), t('badge.' + x)))) : null,
         h('p', null, ROLE_TEXT[role] ? ROLE_TEXT[role][2] : ''),
         d.leak > 1 ? h('small', { class: 'nr-gate' }, icon('gate', 13), t('line.costsGate', { n: d.leak })) : null));
@@ -404,7 +440,7 @@ export class BattleScreen implements Screen {
     if (b.projectReady()) return t('line.project');
     const w = b.waves[st.wave - 1];
     if (w && w.note && w.note !== 'line.newWave') return t(w.note);
-    if (st.wave === 0 && m.rule && RULE_TEXT[m.rule]) return t(RULE_TEXT[m.rule]);
+    if (st.wave === 0) { const rk = ruleKeys(m.rule, b.totalWaves); if (rk.length) return rk.map((k) => t(k)).join(' '); }
     if (st.wave === 0 && m.lesson) return t('line.newWave');
     if (st.wave === b.totalWaves - 1) return t('line.lastWave');
     if (st.cfg.mode === 'preview') return t('tw.previewNote');
@@ -428,6 +464,8 @@ export class BattleScreen implements Screen {
     E.stack.classList.toggle('hidden', open < 2);
     if (open >= 2) { setText(E.stack, '×' + open); E.stack.title = t('line.wavesOpen', { n: open }); }
     (E.waveBar.firstElementChild as HTMLElement).style.width = Math.round((100 * Math.min(b.totalWaves, st.wave + (st.phase === 'plan' ? 0 : 0.5))) / b.totalWaves) + '%';
+    // the map label turns see-through while a boss (and its health bar) passes under it, e.g. as a finale boss enters
+    E.tl.classList.toggle('see-through', this.bossUnderLabel());
     // no hint while a tower panel or a sheet is open: the sheet title already says it
     const hint = v.selected || !E.over.classList.contains('hidden') ? '' : this.hintText();
     if (changed('hint', hint)) { E.hint.textContent = hint; E.hint.classList.toggle('hidden', !hint); }
@@ -444,6 +482,7 @@ export class BattleScreen implements Screen {
         card.addEventListener('pointerdown', (e) => { this.drag = { def: id, x: e.clientX, y: e.clientY, moved: false, id: e.pointerId }; });
         E.rail.append(card);
       }
+      this.fitCardNames();
       this.prevSup = -1;
     }
     if (this.prevSup !== st.supplies || force) {
@@ -480,8 +519,8 @@ export class BattleScreen implements Screen {
         if (lastRoute >= 0 && g.route !== lastRoute) chips.append(h('i', { class: 'sep' }));
         lastRoute = g.route;
         const leak = ENEMY[g.role as Role].leak;
-        chips.append(h('span', { class: 'fc', title: roleName(g.role, true) + (g.badges.length ? ' · ' + g.badges.map((x) => t('badge.' + x)).join(', ') : '') },
-          h('span', { class: 'fc-art' }, roleChip(g.role as Role, m.era, 28), g.badges.length ? badgeIcons(g.badges, 12) : null),
+        chips.append(h('span', { class: 'fc', title: eraRoleName(m.era, g.role, true) + (g.badges.length ? ' · ' + g.badges.map((x) => t('badge.' + x)).join(', ') : '') },
+          h('span', { class: 'fc-art' }, roleChip(g.role as Role, m.era, 28, altBoss(m.rule)), g.badges.length ? badgeIcons(g.badges, 12) : null),
           h('b', null, '×' + g.n), leak > 1 ? h('em', null, '-' + leak) : null));
       }
       return chips;
@@ -764,7 +803,7 @@ export class BattleScreen implements Screen {
     const by: Record<string, number> = {};
     for (const l of st.stats.leaks) if (l.wave >= from) by[l.role] = (by[l.role] || 0) + 1;
     const worst = Object.entries(by).sort((a, c) => c[1] * ENEMY[c[0] as Role].leak - a[1] * ENEMY[a[0] as Role].leak)[0];
-    const line = worst ? (worst[1] === 1 ? t('line.lossOne', { who: roleName(worst[0]), w: from + 1 }) : t('line.loss', { n: worst[1], who: roleName(worst[0], true), w: from + 1 })) : '';
+    const line = worst ? (worst[1] === 1 ? t('line.lossOne', { who: eraRoleName(b.map.era, worst[0]), w: from + 1 }) : t('line.loss', { n: worst[1], who: eraRoleName(b.map.era, worst[0], true), w: from + 1 })) : '';
     // Harvest earned so far is kept (no stars); a retry that then wins only pays the difference
     const save = this.app.save, harvest0 = save.valley.harvest, lost = this.outcome(false);
     if (lost.mode === 'run') advanceRun(save, lost, liveRandom); else applyOutcome(save, lost);
@@ -772,7 +811,7 @@ export class BattleScreen implements Screen {
     const kept = save.valley.harvest - harvest0;
     const again = () => { this.done = false; this.paused = false; this.closeOver(); this.refresh(true); };
     setTimeout(() => this.openOver('center lose', h('div', { class: 'sheet-title' }, t('res.lost'), h('small', null, line)),
-      worst ? h('div', { class: 'loss-who' }, roleChip(worst[0] as Role, b.map.era, 54)) : null,
+      worst ? h('div', { class: 'loss-who' }, roleChip(worst[0] as Role, b.map.era, 54, altBoss(b.map.rule))) : null,
       kept > 0 ? h('div', { class: 'loss-harvest' }, harvestIcon(20), h('span', null, t('res.harvestKept') + ' +' + kept)) : null,
       h('div', { class: 'col' },
         b.snapshot ? btn(t('retryWave'), 'primary big', () => { b.retryWave(); again(); }, 'retry') : null,

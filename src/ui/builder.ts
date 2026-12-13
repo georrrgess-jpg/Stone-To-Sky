@@ -8,6 +8,7 @@ import {
   ensureDaily, eraPerks, nextStreak, plotCost, plotLevel, plotNeeds, plotOpen,
 } from '../meta/valley';
 import { BUILD_ANIM, paintBuilding } from '../render/buildings';
+import { eraIsNew } from '../meta/save';
 import { ERA_NAME, mapName, plotName, t } from '../strings';
 import { btn, clear, h, icon, showOnTab } from './dom';
 import type { HomeScreen } from './home';
@@ -122,7 +123,7 @@ export function openBuilder(home: HomeScreen, era?: EraId, fx?: { plot: PlotId; 
   const tabs = h('div', { class: 'tabs', role: 'tablist' }, ERA_ORDER.map((e) => {
     const n = PLOTS.filter((p) => canBuild(s, e, p) === 'ok').length;
     const open = plotOpen(s, e, 'homes');
-    return h('button', { class: 'tab' + (e === cur ? ' on' : '') + (open ? '' : ' dim'), type: 'button', role: 'tab', onclick: () => openBuilder(home, e) }, ERA_NAME[e], n ? h('i', { class: 'badge' }, String(n)) : null);
+    return h('button', { class: 'tab' + (e === cur ? ' on' : '') + (open ? '' : ' dim'), type: 'button', role: 'tab', 'data-era': e, onclick: () => openBuilder(home, e) }, ERA_NAME[e], eraIsNew(s, e) ? h('span', { class: 'new-tag' }, t('tl.new')) : null, n ? h('i', { class: 'badge' }, String(n)) : null);
   }));
   const lines = eraPerkLines(s, cur);
   const summary = h('div', { class: 'vb-sum' }, h('small', { class: 'label' }, t('vb.perks', { era: ERA_NAME[cur] })),

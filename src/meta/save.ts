@@ -2,13 +2,13 @@
 // Everything here is pure data + functions so it can be tested without a browser.
 // Battle snapshots live beside (never inside) the reward records.
 import type { EraId, Tier } from '../types';
-import { ERA_ORDER, TIERS, TIER_WEIGHT } from '../types';
+import { ERA_ORDER, INSERTED_ERAS, TIERS, TIER_WEIGHT } from '../types';
 import { ERAS, ITEM, MAP_ERA, itemsOfEra } from '../data/eras';
 import { MAPS } from '../data/maps';
 import { TOWER } from '../data/towers';
-import { ValleyState, bankHarvest, dayKey, emptyValley, festBonus, normValley, track } from './valley';
+import { ValleyState, bankHarvest, dayKey, emptyValley, eraUnlocked, festBonus, normValley, track } from './valley';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 export const SAVE_KEY = 'stone-to-sky.save';
 export const CHEST_CAP = 12;
 
@@ -37,6 +37,11 @@ export interface Save {
   era: EraId;
   settings: Settings;
   valley: ValleyState;                  // Valley Builder: Harvest, plots, daily basket and tasks (meta/valley.ts)
+  /** Eras kept open by the v5 migration for players who had reached them before the Norse Age, Renaissance and
+   *  Jazz Age were inserted (they no longer wait for the inserted era's finale). Empty for new players. */
+  eraPass: EraId[];
+  /** Inserted eras a migrated player was already past: shown as new on the timeline until seen (markEraSeen). */
+  newEras: EraId[];
   battle: unknown | null;               // { st, snapshot, mid } of an interrupted match
 }
 
@@ -66,6 +71,7 @@ export function newSave(): Save {
     runs: {}, run: null, weekly: { stamps: [], best: {} }, landmark: {}, seen: {}, goal: '', era: 'stone',
     settings: { music: 0.6, sfx: 0.8, mute: false, reduced: false, contrast: false, fast: false, haptics: true, pauseInspect: false },
     valley: emptyValley(),
+    eraPass: [], newEras: [],
     battle: null,
   };
 }
@@ -101,6 +107,20 @@ export function migrate(raw: unknown): Save {
   }
   // v3 -> v4: the Valley Builder (Harvest, building plots, daily basket and tasks) starts empty.
   if (v < 4) { r.valley = r.valley || emptyValley(); v = 4; }
+  // v4 -> v5: the Norse Age, Renaissance and Jazz Age were inserted between older eras. Every older era the player
+  // had reached keeps its place (eraPass), so nothing they had is locked behind a new era's finale. An inserted era
+  // opens like any other (its previous era's finale won), which for a player already past it is at once; those are
+  // listed in newEras so the timeline can show them as new.
+  if (v < 5) {
+    const maps = r.maps && typeof r.maps === 'object' ? (r.maps as Record<string, { wins?: number }>) : {};
+    const won = (id: string) => !!maps[id] && typeof maps[id] === 'object' && (maps[id].wins || 0) > 0;
+    const old = ERA_ORDER.filter((e) => !INSERTED_ERAS.includes(e));
+    const pass = new Set<EraId>(Array.isArray(r.eraPass) ? r.eraPass : []);
+    old.forEach((e, i) => { if (i > 0 && (won(ERAS[old[i - 1]].maps[4]) || ERAS[e].maps.some(won))) pass.add(e); });
+    r.eraPass = ERA_ORDER.filter((e) => pass.has(e));
+    r.newEras = INSERTED_ERAS.filter((e) => { const i = ERA_ORDER.indexOf(e); return won(ERAS[ERA_ORDER[i - 1]].maps[4]) && !ERAS[e].maps.some(won); });
+    v = 5;
+  }
   const s: Save = { ...base, ...r, v: SAVE_VERSION } as Save;
   s.settings = { ...base.settings, ...(r.settings || {}) };
   s.valley = normValley(r.valley);
@@ -128,6 +148,8 @@ export function migrate(raw: unknown): Save {
     if (c.pending && !c.owned.includes(c.pending.item)) c.pending = null;
   }
   if (!ERA_ORDER.includes(s.era)) s.era = 'stone';
+  s.eraPass = Array.isArray(s.eraPass) ? ERA_ORDER.filter((e) => s.eraPass.includes(e) && e !== 'stone') : [];
+  s.newEras = Array.isArray(s.newEras) ? INSERTED_ERAS.filter((e) => s.newEras.includes(e)) : [];
   if (s.battle && !resumable(s.battle)) s.battle = null;
   grantUnlocks(s);
   return s;
@@ -157,10 +179,12 @@ export function eraseSave() { memory = null; try { localStorage.removeItem(SAVE_
 
 // ── Unlock rules ─────────────────────────────────────────────────────────────
 export const cleared = (s: Save, map: string) => !!s.maps[map] && s.maps[map].wins > 0;
-export function eraOpen(s: Save, era: EraId): boolean {
-  const i = ERA_ORDER.indexOf(era);
-  return i === 0 || cleared(s, ERAS[ERA_ORDER[i - 1]].maps[4]);
-}
+/** Whether an era can be played (see eraUnlocked in meta/valley.ts: chain of finales, or kept open by the v5 migration). */
+export function eraOpen(s: Save, era: EraId): boolean { return eraUnlocked(s, era); }
+/** An inserted era the player was already past when it arrived, not yet looked at (timeline "new" marker). */
+export const eraIsNew = (s: Save, era: EraId) => s.newEras.includes(era) && eraOpen(s, era);
+/** The player has looked at a new era (timeline or its first map): drop its "new" marker. */
+export function markEraSeen(s: Save, era: EraId) { s.newEras = s.newEras.filter((e) => e !== era); }
 export function mapOpen(s: Save, map: string): boolean {
   const era = MAP_ERA[map];
   if (!eraOpen(s, era)) return false;
@@ -198,9 +222,18 @@ export function grantUnlocks(s: Save): string[] {
   }
   return added;
 }
+/** An inserted era that a migrated player had already gone past (a later era is kept open by eraPass). */
+export function eraBehind(s: Save, era: EraId): boolean {
+  if (!INSERTED_ERAS.includes(era) || !Array.isArray(s.eraPass)) return false;
+  return ERA_ORDER.slice(ERA_ORDER.indexOf(era) + 1).some((e) => s.eraPass.includes(e));
+}
 /** The next story map to play, or '' when the campaign is complete. */
 export function nextStoryMap(s: Save): string {
-  for (const era of ERA_ORDER) {
+  // a migrated player's own campaign comes first; inserted eras they were already past come after it. "Past" is read
+  // from eraPass (fixed by the v5 migration), not from newEras, so merely looking at a new era never moves Play.
+  const order = [...ERA_ORDER.filter((e) => !eraBehind(s, e)), ...ERA_ORDER.filter((e) => eraBehind(s, e))];
+  for (const era of order) {
+    if (!eraOpen(s, era)) continue;
     const m = ERAS[era].maps;
     if (!cleared(s, m[0])) return m[0];
     if (!cleared(s, m[1]) && !cleared(s, m[2])) return m[1];

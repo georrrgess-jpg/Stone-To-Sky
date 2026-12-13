@@ -2,7 +2,6 @@
 // Everything is drawn facing right with the feet at (0, 0); callers flip, scale and cache the result.
 // Painted-cartoon look: dark plum outlines, flat fills with a soft shade on the far side and a top-left highlight.
 import type { EraId, Role } from '../types';
-import { ERA_ORDER } from '../types';
 import { ERA_COLOR } from '../data/eras';
 
 type Ctx = CanvasRenderingContext2D;
@@ -75,7 +74,7 @@ export function figureTop(role: string): number {
 /** Bounds (units, feet at 0,0) a figure can paint into, for sprite caching. */
 export function figureBox(role: string, boat: boolean): { l: number; r: number; t: number; b: number } {
   const k = ROLE_SCALE[role] || 1;
-  if (role === 'boss') return { l: -64 * k, r: 72 * k, t: -98 * k, b: 14 * k };
+  if (role === 'boss') return { l: -64 * k, r: 72 * k, t: -106 * k, b: 14 * k }; // the carnival float's sun reaches -102
   if (boat) return { l: -34 * k, r: 36 * k, t: -60 * k, b: 12 * k };
   return { l: -26 * k, r: 28 * k, t: -58 * k, b: 6 * k };
 }
@@ -85,16 +84,27 @@ const STYLE: Record<EraId, EraStyle> = {
   stone: { legs: null, boot: '#5a3b24', head: 'hair', weapon: 'club', shield: 'hide', heavyW: 'log', item: 'torch', hull: 'raft' },
   bronze: { legs: null, boot: '#6b4a2c', head: 'cap', weapon: 'spear', shield: 'round', heavyW: 'axe', item: 'torch', hull: 'reed' },
   ancient: { legs: null, boot: '#6b4a2c', head: 'crest', weapon: 'sword', shield: 'scutum', heavyW: 'hammer', item: 'torch', hull: 'galley' },
+  norse: { legs: '#8a7656', boot: '#5a3b24', head: 'norse', weapon: 'handaxe', shield: 'viking', heavyW: 'beardaxe', item: 'warhorn', hull: 'longship' },
   middle: { legs: '#6c7280', boot: '#3a2a22', head: 'kettle', weapon: 'sword', shield: 'heater', heavyW: 'mace', item: 'torch', hull: 'cog' },
+  renaissance: { legs: '#e9dcc0', boot: '#3a2a22', head: 'morion', weapon: 'rapier', shield: 'pavise', heavyW: 'halberd', item: 'lantern', hull: 'gondola' },
   sail: { legs: '#e9e1cf', boot: '#2e2622', head: 'bandana', weapon: 'cutlass', shield: 'buckler', heavyW: 'anchor', item: 'spyglass', stripes: true, hull: 'sloop' },
   steam: { legs: '#3b3532', boot: '#221c1a', head: 'bowler', weapon: 'wrench', shield: 'plate', heavyW: 'bigwrench', item: 'lamp', hull: 'launch' },
+  jazz: { legs: '#3d3b44', boot: '#1e1a1a', head: 'flatcap', weapon: 'cane', shield: 'trashlid', heavyW: 'drum', item: 'camera', hull: 'motor' },
   modern: { legs: '#4b5444', boot: '#22252a', head: 'helmet', weapon: 'baton', shield: 'riot', heavyW: 'ram', item: 'radio', hull: 'speed' },
   future: { legs: '#3d4450', boot: '#2a2f38', head: 'visor', weapon: 'blade', shield: 'hex', heavyW: 'cannon', item: 'visor', glow: '#ff7a3a', hull: 'hover' },
 };
+/**
+ * How "late" an era looks (materials: wood, iron, steel), on the original eight-era scale. The position in ERA_ORDER
+ * moved when the Norse Age, Renaissance and Jazz Age were inserted, so looks are keyed here instead.
+ */
+const LOOK: Record<EraId, number> = { stone: 0, bronze: 1, ancient: 2, norse: 2, middle: 3, renaissance: 4, sail: 4, steam: 5, jazz: 5, modern: 6, future: 7 };
+/** Hulls rowed with a single paddle by the rider. */
+const PADDLE = new Set(['raft', 'reed', 'cog', 'sloop']);
 
 export interface PaintOpts {
   role: FigRole; era: EraId; variant: number; ph: number; moving: boolean; boat?: boolean;
   col?: string; col2?: string; /** stunned pose */ dazed?: boolean;
+  /** boss only: the era's alternative finale vehicle (Renaissance carnival float, Jazz Age airship) */ alt?: boolean;
 }
 
 // ── two-bone leg ─────────────────────────────────────────────────────────────
@@ -114,7 +124,7 @@ function leg(c: Ctx, hx: number, hy: number, fx: number, fy: number, len: number
 // ── humans ───────────────────────────────────────────────────────────────────
 function paintHuman(c: Ctx, o: PaintOpts) {
   const P = PROPS[o.role] || PROPS.runner;
-  const ei = ERA_ORDER.indexOf(o.era);
+  const ei = LOOK[o.era];
   const S = STYLE[o.era];
   const pal = ERA_COLOR[o.era];
   const friendly = o.role === 'crew' || o.role === 'villager' || o.role === 'flag';
@@ -185,6 +195,12 @@ function paintHuman(c: Ctx, o: PaintOpts) {
   if (!friendly && o.era === 'steam') { c.fillStyle = shade(body, 0.25); c.fillRect(-1, topY, 2, P.tor + 2); c.fillStyle = '#d9b25a'; for (let y = topY + 3; y < hipY; y += 3.5) c.fillRect(1.6, y, 1.4, 1.4); }
   if (!friendly && o.era === 'future') { c.fillStyle = S.glow!; c.fillRect(-12, mid - 0.6, 24, 1.2); c.fillRect(P.tw - 2.6, topY, 1.2, P.tor); }
   if (!friendly && o.era === 'modern') { c.fillStyle = shade(body, -0.25); c.fillRect(-12, topY + 2, 24, 4.6); }
+  if (!friendly && o.era === 'norse') { c.fillStyle = trim; c.fillRect(-12, hipY - 5, 24, 2.6); c.fillStyle = '#e6c25a'; for (let x = -P.bw; x < P.bw; x += 3) c.fillRect(x, hipY - 4.3, 1.4, 1.2); }
+  if (!friendly && o.era === 'renaissance') { c.fillStyle = '#f3d27a'; for (let x = -P.tw + 1.6; x < P.tw; x += 3.6) c.fillRect(x, topY + 3, 1.5, P.tor - 3); }
+  if (!friendly && o.era === 'jazz') { // white shirt collar, red suspenders and a bow tie
+    c.fillStyle = '#f3ead8'; c.fillRect(-1.6, topY, 4.4, P.tor * 0.6);
+    c.fillStyle = '#c2372f'; c.fillRect(-P.tw * 0.55, topY, 1.5, P.tor + 2); c.fillRect(P.tw * 0.42, topY, 1.5, P.tor + 2);
+  }
   c.fillStyle = 'rgba(30,10,40,0.24)'; c.fillRect(-20, topY - 2, 20 - P.tw * 0.35, P.tor + 6);
   c.fillStyle = 'rgba(255,250,235,0.18)'; c.fillRect(P.tw * 0.2, topY, P.tw, P.tor * 0.45);
   c.restore();
@@ -192,6 +208,12 @@ function paintHuman(c: Ctx, o: PaintOpts) {
   // belt and hem
   c.fillStyle = friendly ? '#5d4630' : trim; c.fillRect(-P.bw - 0.2, hipY - 1.6, P.bw * 2 + 0.4, 2.4);
   c.strokeStyle = OUT; c.lineWidth = 0.8; c.strokeRect(-P.bw - 0.2, hipY - 1.6, P.bw * 2 + 0.4, 2.4);
+  if (o.era === 'norse' && !friendly) { // fur mantle over the shoulders
+    c.fillStyle = '#d9c6a0'; c.strokeStyle = OUT; c.lineWidth = 0.9; c.beginPath();
+    for (let i = 0; i <= 6; i++) { const x = -P.tw - 0.6 + (i / 6) * (P.tw * 2 + 1.2); c.lineTo(x, topY + 3.2 + (i % 2 ? 1.6 : 0)); }
+    c.lineTo(P.tw + 0.6, topY - 0.4); c.quadraticCurveTo(0, topY - 2.6, -P.tw - 0.6, topY - 0.4); c.closePath(); c.fill(); c.stroke();
+  }
+  if (o.era === 'jazz' && !friendly) { c.fillStyle = '#c2372f'; poly(c, [0.6, topY + 1.2, -1.8, topY - 0.2, -1.8, topY + 2.6]); c.fill(); poly(c, [0.6, topY + 1.2, 3, topY - 0.2, 3, topY + 2.6]); c.fill(); }
   if (o.era === 'stone' && !friendly) { c.fillStyle = body; poly(c, [-P.bw, hipY + 1, -P.bw + 2, hipY + 4, -P.bw + 4, hipY + 1.5, -0.5, hipY + 4.2, 1.5, hipY + 1.5, 3.6, hipY + 4, P.bw, hipY + 1]); c.fill(); c.strokeStyle = OUT; c.lineWidth = 0.9; c.stroke(); }
   if (o.role === 'heavy') { // shoulder plates and a broad belly band
     for (const sx of [-P.tw + 1, P.tw - 2.5]) { c.beginPath(); c.ellipse(sx, topY + 2.4, 3.8, 3, 0, 0, TAU); solid(c, ei >= 6 ? '#59606a' : ei >= 2 ? '#a9b1bc' : '#8a6a45'); }
@@ -211,6 +233,11 @@ function paintHuman(c: Ctx, o: PaintOpts) {
   else { c.fillStyle = OUT; c.beginPath(); c.ellipse(hx + 2.7, hy - 0.6, 0.9, 1.25, 0, 0, TAU); c.fill(); if (!friendly) { c.strokeStyle = OUT; c.lineWidth = 0.9; c.beginPath(); c.moveTo(hx + 1.3, hy - 2.7); c.lineTo(hx + 4, hy - 1.9); c.stroke(); } }
   c.fillStyle = shade(skin, -0.12); c.beginPath(); c.arc(hx + P.hr - 0.2, hy + 0.8, 1.1, 0, TAU); c.fill();
   if (o.era === 'stone' && !friendly) { c.fillStyle = '#c2372f'; c.fillRect(hx + 0.6, hy + 1.4, 3.6, 0.9); }
+  if (o.era === 'norse' && !friendly && o.role !== 'scout') { // a braided beard
+    const bc = ['#c46a2a', '#e0b050', '#7a4a26'][o.variant % 3];
+    c.beginPath(); c.moveTo(hx - 2.6, hy + 1); c.quadraticCurveTo(hx - 1.5, hy + P.hr + 3.5, hx + 2.2, hy + P.hr + 4.2); c.quadraticCurveTo(hx + P.hr + 0.6, hy + 3, hx + P.hr - 0.4, hy + 0.6); c.quadraticCurveTo(hx + 2, hy + 2.4, hx - 2.6, hy + 1); solid(c, bc, 0, false);
+    c.fillStyle = '#e6c25a'; c.fillRect(hx + 1.4, hy + P.hr + 1.8, 1.8, 1.2);
+  }
   headgear(c, o, S, hx, hy, P.hr, body, trim, ei, friendly);
   // front arm, weapon, shield
   frontGear(c, o, S, P, shX, shY, hipY, topY, swing, body, trim, skin, ei, friendly, a);
@@ -241,6 +268,42 @@ function headgear(c: Ctx, o: PaintOpts, S: EraStyle, hx: number, hy: number, r: 
     case 'crest': {
       c.beginPath(); c.arc(hx, hy - 0.5, r + 0.9, Math.PI, Math.PI * 2); c.lineTo(hx + r + 0.9, hy + 1); c.lineTo(hx - r - 0.9, hy + 2.5); c.closePath(); solid(c, '#b7bfca');
       c.beginPath(); c.moveTo(hx - r, hy - r + 1); c.quadraticCurveTo(hx - 1, hy - r - (tough ? 7 : 5), hx + r - 0.5, hy - r + 0.5); c.quadraticCurveTo(hx, hy - r - 1.5, hx - r, hy - r + 1); solid(c, '#c2372f', 0, false);
+      break;
+    }
+    case 'norse': {
+      if (tough) { // round iron helmet with a nose guard
+        c.beginPath(); c.arc(hx, hy - 0.6, r + 0.8, Math.PI * 1.02, Math.PI * 1.98); c.closePath(); solid(c, '#9aa1ab');
+        c.fillStyle = '#6c7280'; c.fillRect(hx - r - 0.6, hy - 1.6, r * 2 + 1.4, 1.4); c.fillRect(hx - 0.4, hy - r - 0.6, 1.2, r);
+        limb(c, [hx + r - 0.6, hy - 1.2, hx + r - 0.2, hy + 1.6], 1.2, '#6c7280');
+      } else { // hair with a braid down the back and a cloth headband
+        const hc = ['#c46a2a', '#e0b050', '#7a4a26'][o.variant % 3];
+        c.beginPath(); c.arc(hx - 0.5, hy - 0.8, r + 0.4, Math.PI * 0.9, Math.PI * 2.02); c.closePath(); solid(c, hc, 0, false);
+        limb(c, [hx - r, hy, hx - r - 1.6, hy + 4, hx - r - 1, hy + 7.5], 1.8, hc);
+        c.fillStyle = trim; c.fillRect(hx - r + 0.2, hy - 2.8, r * 2 - 0.2, 1.4);
+      }
+      break;
+    }
+    case 'morion': {
+      if (tough) { // morion: a combed steel helmet with an upturned brim
+        c.beginPath(); c.moveTo(hx - r - 4, hy - 2.6); c.quadraticCurveTo(hx, hy - 0.4, hx + r + 4, hy - 2.6); c.quadraticCurveTo(hx, hy - 1.8, hx - r - 4, hy - 2.6); solid(c, '#c9ced6', 0, false);
+        c.beginPath(); c.arc(hx, hy - 1.8, r - 0.2, Math.PI, 0); c.closePath(); solid(c, '#d9dde2');
+        c.beginPath(); c.moveTo(hx - r + 1, hy - r + 0.6); c.quadraticCurveTo(hx, hy - r - 4.6, hx + r - 1, hy - r + 0.6); c.closePath(); solid(c, '#b7bfca', 0, false);
+        c.fillStyle = '#e6c25a'; c.beginPath(); c.arc(hx - r + 1.2, hy - 2.4, 0.8, 0, TAU); c.arc(hx + r - 1.2, hy - 2.4, 0.8, 0, TAU); c.fill();
+      } else { // floppy beret with a feather
+        c.beginPath(); c.ellipse(hx - 0.6, hy - r + 0.8, r + 2.4, 2.6, -0.15, 0, TAU); solid(c, trim, 0, false);
+        c.beginPath(); c.moveTo(hx - 2, hy - r - 0.6); c.quadraticCurveTo(hx - 7, hy - r - 7, hx - 9, hy - r - 3); c.quadraticCurveTo(hx - 6, hy - r - 2.5, hx - 2, hy - r + 0.6); c.closePath(); solid(c, '#f3ead8', 0, false);
+      }
+      break;
+    }
+    case 'flatcap': {
+      if (tough) { // fedora with a band
+        c.beginPath(); c.ellipse(hx, hy - r + 1.4, r + 3, 1.4, 0, 0, TAU); solid(c, '#2f2b30', 0, false);
+        c.beginPath(); c.moveTo(hx - r + 0.6, hy - r + 1.2); c.lineTo(hx - r + 1.4, hy - r - 4.6); c.quadraticCurveTo(hx, hy - r - 3, hx + r - 1.4, hy - r - 4.6); c.lineTo(hx + r - 0.6, hy - r + 1.2); c.closePath(); solid(c, '#3a3540');
+        c.fillStyle = '#c2372f'; c.fillRect(hx - r + 0.8, hy - r - 0.6, r * 2 - 1.6, 1.4);
+      } else { // flat cap with a short peak
+        c.beginPath(); c.moveTo(hx - r - 0.6, hy - 1); c.quadraticCurveTo(hx - r, hy - r - 2.6, hx + 1, hy - r - 2.2); c.quadraticCurveTo(hx + r + 1.6, hy - r - 1.4, hx + r + 1, hy - 1.6); c.closePath(); solid(c, ['#8a7a62', '#5f6a7a', '#6b5a4a'][o.variant % 3]);
+        c.beginPath(); c.ellipse(hx + r, hy - 1.6, 3.2, 1, 0.1, 0, TAU); solid(c, '#4a4040', 0, false);
+      }
       break;
     }
     case 'kettle': {
@@ -291,6 +354,13 @@ function weapon(c: Ctx, kind: string, x: number, y: number, ang: number, len: nu
     case 'sword': case 'cutlass': limb(c, [-1.5, 0, 2, 0], 1.8, '#5d4630'); limb(c, [1.6, -2.2, 1.6, 2.2], 1.2, '#c9a56b');
       c.beginPath(); c.moveTo(2, -1.1); c.lineTo(len * 0.8, -1); if (kind === 'cutlass') c.quadraticCurveTo(len * 0.9, 1.6, len * 0.7, 1.4); else c.lineTo(len * 0.86, 0.1); c.lineTo(2, 1.1); c.closePath(); solid(c, '#dfe4ea', 0, false); break;
     case 'wrench': limb(c, [-1, 0, len * 0.72, 0], 1.8, '#7d8590'); c.beginPath(); c.arc(len * 0.74, 0, 2.6, 0.7, TAU - 0.7); c.lineWidth = 1.8; c.strokeStyle = OUT; c.stroke(); c.strokeStyle = '#9aa1ab'; c.lineWidth = 1; c.stroke(); break;
+    case 'handaxe': limb(c, [-1, 0, len * 0.82, 0], 1.7, '#7a5230'); c.beginPath(); c.moveTo(len * 0.62, -0.8); c.quadraticCurveTo(len * 0.66, -5.6, len * 0.88, -5.4); c.lineTo(len * 0.86, 1.2); c.closePath(); solid(c, '#c9ced6', 0, false); break;
+    case 'rapier': limb(c, [-1.5, 0, 1.6, 0], 1.6, '#5d4630'); c.beginPath(); c.arc(1.4, 0, 2.4, -1.4, 1.4); c.strokeStyle = OUT; c.lineWidth = 1.6; c.stroke(); c.strokeStyle = '#e6c25a'; c.lineWidth = 0.8; c.stroke();
+      c.strokeStyle = OUT; c.lineWidth = 2.2; c.beginPath(); c.moveTo(2, 0); c.lineTo(len * 1.05, 0); c.stroke(); c.strokeStyle = '#eef1f4'; c.lineWidth = 1; c.stroke(); break;
+    case 'cane': limb(c, [-2, 0, len * 0.86, 0], 1.6, '#3a2a22'); c.beginPath(); c.arc(len * 0.86, -2.2, 2.2, Math.PI / 2, -Math.PI * 0.9, true); c.strokeStyle = OUT; c.lineWidth = 3.2; c.stroke(); c.strokeStyle = '#3a2a22'; c.lineWidth = 1.6; c.stroke(); c.fillStyle = '#e6c25a'; c.fillRect(-2.6, -1, 1.4, 2); break;
+    case 'warhorn': c.beginPath(); c.moveTo(-1, -1); c.quadraticCurveTo(len * 0.5, -3.5, len * 0.8, -1.5); c.lineTo(len * 0.86, 3.6); c.quadraticCurveTo(len * 0.5, 1.6, -1, 1); c.closePath(); solid(c, '#efe2c4', 0, false); c.fillStyle = '#c9a56b'; c.fillRect(len * 0.3, -2.4, 1.4, 4); break;
+    case 'lantern': limb(c, [-1, 0, len * 0.8, 0], 1.2, '#7a5230'); limb(c, [len * 0.8, 0, len * 0.8, 3], 0.6, '#3a2a22', false); ell(c, len * 0.8, 6, 3.2, 3.6, '#e8463a'); c.fillStyle = 'rgba(255,230,140,0.9)'; c.beginPath(); c.arc(len * 0.8 - 0.8, 5.4, 1.2, 0, TAU); c.fill(); break;
+    case 'camera': c.beginPath(); c.roundRect(-1, -3, 6, 5, 1); solid(c, '#2b2328', 0, false); ell(c, 5.6, -0.5, 1.6, 1.6, '#9aa1ab'); limb(c, [1, -3, 1, -6.5], 0.8, '#59606a', false); ell(c, 1, -7.6, 2, 1.4, '#f4f1ea'); break;
     case 'baton': limb(c, [-1, 0, len * 0.66, 0], 2, '#2b2f36'); limb(c, [1.5, 0, 1.5, 2.6], 1.2, '#2b2f36'); break;
     case 'blade': limb(c, [-1, 0, 2.4, 0], 2.2, '#59606a'); c.globalAlpha = 0.9; limb(c, [3, 0, len * 0.86, 0], 1.8, glow || '#ff7a3a', false); c.globalAlpha = 1; c.strokeStyle = '#fff5e0'; c.lineWidth = 0.7; c.beginPath(); c.moveTo(3, 0); c.lineTo(len * 0.84, 0); c.stroke(); break;
     case 'torch': limb(c, [-1, 0, len * 0.5, 0], 1.6, '#7a5230'); c.fillStyle = '#ffb040'; c.beginPath(); c.ellipse(len * 0.56, 0, 2.6, 1.8, 0, 0, TAU); c.fill(); c.fillStyle = '#fff1a0'; c.beginPath(); c.arc(len * 0.56, 0, 1, 0, TAU); c.fill(); break;
@@ -309,6 +379,11 @@ function shieldShape(c: Ctx, kind: string, x: number, y: number, k: number, face
     case 'scutum': c.beginPath(); c.roundRect(-4.6, -8.4, 9.2, 16.8, 2.6); solid(c, '#c2372f'); c.strokeStyle = '#e6c25a'; c.lineWidth = 0.9; c.strokeRect(-3.2, -7, 6.4, 14); ell(c, 0, 0, 1.8, 1.8, '#e6c25a'); break;
     case 'heater': c.beginPath(); c.moveTo(-5.6, -7); c.lineTo(5.6, -7); c.lineTo(5.6, -1); c.quadraticCurveTo(5, 5, 0, 8.4); c.quadraticCurveTo(-5, 5, -5.6, -1); c.closePath(); solid(c, face);
       c.save(); c.clip(); c.fillStyle = rim; c.fillRect(-1.4, -8, 2.8, 17); c.fillRect(-6, -2.4, 12, 2.6); c.restore(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke(); break;
+    case 'viking': { c.beginPath(); c.arc(0, 0, 7, 0, TAU); c.fillStyle = face; c.fill(); c.save(); c.clip(); c.fillStyle = '#f3ead8'; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 8, -Math.PI / 2, 0); c.closePath(); c.fill(); c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 8, Math.PI / 2, Math.PI); c.closePath(); c.fill(); c.restore();
+      c.strokeStyle = OUT; c.lineWidth = LW; c.beginPath(); c.arc(0, 0, 7, 0, TAU); c.stroke(); c.strokeStyle = '#8a6a45'; c.lineWidth = 1; c.beginPath(); c.arc(0, 0, 6.2, 0, TAU); c.stroke(); ell(c, 0, 0, 2, 2, '#c9ced6'); break; }
+    case 'pavise': c.beginPath(); c.moveTo(-5, 9); c.lineTo(-5, -7); c.quadraticCurveTo(0, -11, 5, -7); c.lineTo(5, 9); c.closePath(); solid(c, '#f3ead8');
+      c.save(); c.clip(); c.fillStyle = face; c.fillRect(-6, -12, 6, 22); c.restore(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke(); ell(c, 0, -1, 2, 2, '#e6c25a'); break;
+    case 'trashlid': c.beginPath(); c.arc(0, 0, 6.8, 0, TAU); solid(c, '#a9b1bc'); c.strokeStyle = '#7d8590'; c.lineWidth = 0.8; for (const r of [2.6, 4.8]) { c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke(); } ell(c, 0, 0, 1.4, 1.4, '#59606a'); break;
     case 'buckler': c.beginPath(); c.arc(0, 0, 5, 0, TAU); solid(c, '#9aa1ab'); ell(c, 0, 0, 2, 2, '#d9dde2'); break;
     case 'plate': c.beginPath(); c.roundRect(-5.4, -7.6, 10.8, 15.2, 1.6); solid(c, '#7d6a52'); c.fillStyle = '#d9b25a'; for (const [px, py] of [[-3.6, -5.8], [3.6, -5.8], [-3.6, 5.8], [3.6, 5.8]]) { c.beginPath(); c.arc(px, py, 0.8, 0, TAU); c.fill(); } c.fillStyle = OUT; c.fillRect(-3, -2, 6, 1.1); break;
     case 'riot': c.beginPath(); c.roundRect(-4.4, -10.5, 8.8, 19, 2); c.fillStyle = 'rgba(180,215,230,0.55)'; c.fill(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke(); c.fillStyle = 'rgba(255,255,255,0.6)'; c.fillRect(-3, -9, 1.4, 12); c.fillStyle = '#2b2f36'; c.fillRect(-4.4, -2, 8.8, 1.8); break;
@@ -320,7 +395,15 @@ function shieldShape(c: Ctx, kind: string, x: number, y: number, k: number, face
 }
 
 function frontGear(c: Ctx, o: PaintOpts, S: EraStyle, P: Props, shX: number, shY: number, hipY: number, topY: number, swing: number, body: string, trim: string, skin: string, ei: number, friendly: boolean, a: number) {
-  const arm = (hx: number, hy: number) => { limb(c, [shX + 1, shY, (shX + hx) / 2 + 0.6, (shY + hy) / 2 + 1.6, hx, hy], P.aw, body); ell(c, hx, hy, P.aw * 0.58, P.aw * 0.58, skin); };
+  const puff = o.era === 'renaissance' && !friendly;
+  const arm = (hx: number, hy: number) => {
+    limb(c, [shX + 1, shY, (shX + hx) / 2 + 0.6, (shY + hy) / 2 + 1.6, hx, hy], P.aw, body); ell(c, hx, hy, P.aw * 0.58, P.aw * 0.58, skin);
+    if (puff) { // a puffed, slashed sleeve at the shoulder
+      c.beginPath(); c.ellipse(shX + 1.4, shY + 1.6, P.aw * 1.1, P.aw * 1.3, 0.3, 0, TAU); c.fillStyle = trim; c.fill();
+      c.save(); c.clip(); c.fillStyle = '#f3d27a'; for (let k = -4; k <= 4; k += 2.4) c.fillRect(shX + 1 + k, shY - 3, 1, 9); c.restore();
+      c.strokeStyle = OUT; c.lineWidth = LW; c.stroke();
+    }
+  };
   const mid = (hipY + topY) / 2;
   switch (o.role) {
     case 'runner': {
@@ -331,7 +414,7 @@ function frontGear(c: Ctx, o: PaintOpts, S: EraStyle, P: Props, shX: number, shY
     }
     case 'scout': {
       const hx = shX + 4.8, hy = shY + 4.8;
-      weapon(c, S.item, hx, hy, S.item === 'lamp' ? 0 : S.item === 'spyglass' ? -0.25 : -0.9, 9, S.glow);
+      weapon(c, S.item, hx, hy, S.item === 'lamp' || S.item === 'camera' ? 0 : S.item === 'spyglass' || S.item === 'warhorn' ? -0.25 : S.item === 'lantern' ? -0.7 : -0.9, 9, S.glow);
       arm(hx, hy);
       break;
     }
@@ -381,6 +464,9 @@ function heavyWeapon(c: Ctx, kind: string, hx: number, hy: number, ei: number, g
     case 'hammer': limb(c, [-4, 0, L, 0], 1.9, wood); c.beginPath(); c.roundRect(L - 3, -5.5, 6.5, 11, 1.4); solid(c, '#a9b1bc'); break;
     case 'mace': limb(c, [-4, 0, L - 2, 0], 1.9, wood); ell(c, L, 0, 4.4, 4.4, '#8d95a1'); c.fillStyle = OUT; for (let i = 0; i < 6; i++) { const aa = i * 1.05; c.beginPath(); c.arc(L + Math.cos(aa) * 4.8, Math.sin(aa) * 4.8, 1, 0, TAU); c.fill(); } break;
     case 'anchor': limb(c, [-2, 0, L, 0], 2, '#59606a'); c.beginPath(); c.arc(L - 3, 0, 6, -1.3, 1.3); c.strokeStyle = OUT; c.lineWidth = 4; c.stroke(); c.strokeStyle = '#7d8590'; c.lineWidth = 2; c.stroke(); limb(c, [L - 1, -4.5, L - 1, 4.5], 1.6, '#7d8590'); ell(c, -3, 0, 2, 2, '#7d8590'); break;
+    case 'beardaxe': limb(c, [-4, 0, L + 1, 0], 2, wood); c.beginPath(); c.moveTo(L - 7, -1); c.quadraticCurveTo(L - 4, -6, L - 6, -11); c.quadraticCurveTo(L + 2, -10, L + 1.5, 1); c.closePath(); solid(c, '#c9ced6', 0, false); break;
+    case 'halberd': limb(c, [-6, 0, L + 6, 0], 1.6, wood); c.beginPath(); c.moveTo(L - 2, -0.8); c.quadraticCurveTo(L, -7, L + 3.5, -7.4); c.lineTo(L + 3, 0.8); c.closePath(); solid(c, '#d9dde2', 0, false); poly(c, [L + 5, -1.4, L + 11, 0, L + 5, 1.4]); solid(c, '#d9dde2', 0, false); poly(c, [L - 2, 0.8, L - 4.5, 4.5, L, 1]); solid(c, '#b7bfca', 0, false); break;
+    case 'drum': c.beginPath(); c.roundRect(L - 13, -6.5, 14, 13, 2.4); solid(c, '#c2372f'); c.fillStyle = '#8a2a24'; c.fillRect(L - 9.5, -6.5, 1.4, 13); c.fillRect(L - 4.5, -6.5, 1.4, 13); c.fillStyle = '#f3ead8'; c.fillRect(L - 12, -1, 3, 2); break;
     case 'bigwrench': limb(c, [-4, 0, L - 2, 0], 3, '#7d8590'); c.beginPath(); c.arc(L, 0, 4.6, 0.8, TAU - 0.8); c.strokeStyle = OUT; c.lineWidth = 4.4; c.stroke(); c.strokeStyle = '#9aa1ab'; c.lineWidth = 2.6; c.stroke(); break;
     case 'ram': c.beginPath(); c.roundRect(-4, -3.4, L + 4, 6.8, 2.4); solid(c, '#2b2f36'); limb(c, [4, -3.4, 4, -6], 1.2, '#59606a'); limb(c, [12, -3.4, 12, -6], 1.2, '#59606a'); c.fillStyle = '#f0c23a'; c.fillRect(L - 3, -3.4, 2, 6.8); break;
     case 'cannon': c.beginPath(); c.roundRect(-4, -4, L, 8, 3); solid(c, '#59606a'); c.fillStyle = glow || '#ff7a3a'; c.beginPath(); c.arc(L - 4, 0, 2.4, 0, TAU); c.fill(); c.fillStyle = '#fff1d8'; c.beginPath(); c.arc(L - 4, 0, 1, 0, TAU); c.fill(); break;
@@ -400,6 +486,15 @@ function hull(c: Ctx, kind: string, front: boolean, ph: number) {
       if (kind === 'galley') { c.fillStyle = '#c2372f'; c.fillRect(-2, -38, 4, 16); }
       c.fillStyle = '#2b2328'; c.beginPath(); c.moveTo(-4, -46); c.lineTo(-12, -44); c.lineTo(-4, -42); c.fill();
     }
+    if (kind === 'longship') { // mast with a striped square sail
+      limb(c, [-2, -4, -2, -46], 1.8, '#6b4a2c');
+      const bil = Math.sin(a) * 1.4;
+      c.beginPath(); c.moveTo(-14, -42); c.lineTo(10, -42); c.quadraticCurveTo(12 + bil, -28, 9, -16); c.lineTo(-13, -16); c.quadraticCurveTo(-10 + bil, -28, -14, -42); c.closePath();
+      c.fillStyle = '#f3ead8'; c.fill(); c.save(); c.clip(); c.fillStyle = '#c2372f'; for (let x = -14; x < 12; x += 8) c.fillRect(x, -44, 4, 30); c.restore(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke();
+      limb(c, [-16, -42, 12, -42], 1.4, '#6b4a2c');
+    }
+    if (kind === 'gondola') { c.beginPath(); c.roundRect(-16, -15, 11, 10, 3); solid(c, '#8a2a33'); c.fillStyle = '#e6c25a'; c.fillRect(-16, -15, 11, 1.6); }
+    if (kind === 'motor') { c.fillStyle = 'rgba(190,225,240,0.75)'; poly(c, [5, -13, 9, -6, 2, -6]); c.fill(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke(); limb(c, [-19, -6, -19, -16], 0.9, '#3a2a22'); c.fillStyle = '#2a9d8f'; poly(c, [-19, -16, -12, -14, -19, -12]); c.fill(); }
     if (kind === 'launch') { c.beginPath(); c.roundRect(-14, -18, 6, 14, 1.2); solid(c, '#3b3532'); c.fillStyle = '#c2372f'; c.fillRect(-14, -18, 6, 2.4); }
     if (kind === 'speed') { c.fillStyle = 'rgba(170,220,240,0.7)'; poly(c, [6, -12, 12, -4, 4, -4]); c.fill(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke(); }
     c.fillStyle = dark; c.beginPath(); c.ellipse(0, -3, 16, 3, 0, 0, TAU); c.fill();
@@ -422,6 +517,26 @@ function hull(c: Ctx, kind: string, front: boolean, ph: number) {
       else { c.fillStyle = OUT; for (let x = -12; x <= 12; x += 8) { c.beginPath(); c.arc(x, -1, 1.1, 0, TAU); c.fill(); } }
       break;
     }
+    case 'longship': { // dragon prow, curled stern and a row of round shields
+      const col = '#7a4a2a';
+      c.beginPath(); c.moveTo(-24, -12); c.quadraticCurveTo(-20, 4, -6, 5); c.lineTo(10, 5); c.quadraticCurveTo(22, 4, 24, -10); c.lineTo(20, -7); c.lineTo(-20, -7); c.closePath(); solid(c, col);
+      // prow: a friendly dragon head on a curved neck
+      limb(c, [22, -8, 26, -16, 25, -22], 3, col); ell(c, 27, -23, 3.8, 2.6, '#c8913a'); c.fillStyle = OUT; c.beginPath(); c.arc(28, -24, 0.7, 0, TAU); c.fill(); c.fillStyle = '#c2372f'; poly(c, [30, -22, 33, -21, 30, -21.2]); c.fill();
+      limb(c, [-22, -8, -26, -15, -23, -18], 2.6, col); // stern curl
+      for (let i = 0; i < 4; i++) { const sx = -13 + i * 8; ell(c, sx, -5, 3.2, 3.2, i % 2 ? '#f3ead8' : '#c2372f'); ell(c, sx, -5, 0.9, 0.9, '#c9ced6', false); }
+      for (let i = 0; i < 3; i++) { const ox = -9 + i * 9, sw = Math.sin(a + i * 0.6) * 3; limb(c, [ox, -1, ox - 7 - sw, 5], 1.1, '#c9a56b'); }
+      break;
+    }
+    case 'gondola':
+      c.beginPath(); c.moveTo(-26, -13); c.quadraticCurveTo(-20, 3, -4, 4); c.lineTo(8, 4); c.quadraticCurveTo(22, 3, 26, -14); c.quadraticCurveTo(18, -4, 8, -4); c.lineTo(-6, -4); c.quadraticCurveTo(-18, -4, -26, -13); c.closePath(); solid(c, '#2b2328');
+      c.fillStyle = '#e6c25a'; c.fillRect(-14, -3.4, 26, 1.4);
+      c.beginPath(); c.moveTo(24, -13); c.lineTo(29, -17); c.lineTo(28, -12); c.lineTo(30, -10); c.lineTo(25, -10); c.closePath(); solid(c, '#d9dde2', 0, false); // the silver prow comb
+      break;
+    case 'motor':
+      c.beginPath(); c.moveTo(-19, -7); c.lineTo(15, -7); c.quadraticCurveTo(24, -6, 21, -1); c.quadraticCurveTo(13, 5, -13, 5); c.quadraticCurveTo(-19, 3, -19, -7); c.closePath(); solid(c, '#9a5a32');
+      c.fillStyle = '#f3ead8'; c.fillRect(-19, -2.6, 38, 1.6); c.strokeStyle = shade('#9a5a32', -0.3); c.lineWidth = 0.7; for (let x = -14; x <= 12; x += 6.5) { c.beginPath(); c.moveTo(x, -6.6); c.lineTo(x, -3); c.stroke(); }
+      c.fillStyle = '#d9b25a'; c.fillRect(-19, -7.6, 36, 1.4);
+      break;
     case 'launch':
       c.beginPath(); c.moveTo(-18, -7); c.lineTo(17, -7); c.quadraticCurveTo(22, -6, 19, 0); c.quadraticCurveTo(12, 5, -12, 5); c.quadraticCurveTo(-18, 3, -18, -7); c.closePath(); solid(c, '#3b3532');
       c.fillStyle = '#c9a56b'; c.fillRect(-18, -7, 36, 2); c.fillStyle = '#d9b25a'; for (let x = -12; x <= 12; x += 6) { c.beginPath(); c.arc(x, -1.6, 0.9, 0, TAU); c.fill(); }
@@ -450,7 +565,11 @@ export function paintFigure(c: Ctx, o: PaintOpts) {
     const S = STYLE[o.era];
     hull(c, S.hull, false, o.ph);
     c.save(); c.translate(0, -5); paintHuman(c, { ...o, moving: false }); c.restore();
-    if (ERA_ORDER.indexOf(o.era) <= 4 && S.hull !== 'galley') { // paddle stroke
+    if (S.hull === 'gondola') { // standing oarsman's long pole
+      const sw = Math.sin(o.ph * TAU);
+      limb(c, [6 + sw * 2, -30, -6 - sw * 6, 8], 1.2, '#7a5230');
+    }
+    if (PADDLE.has(S.hull)) { // paddle stroke
       const a = o.ph * TAU, sw = Math.sin(a);
       limb(c, [4 + sw * 2, -22, -2 - sw * 7, 6], 1.3, '#7a5230');
       c.beginPath(); c.ellipse(-2 - sw * 7, 6, 1.6, 3.4, 0.3, 0, TAU); solid(c, '#8f6a3e', 0, false);
@@ -467,8 +586,108 @@ function wheel(c: Ctx, x: number, y: number, r: number, roll: number, rim: strin
   c.beginPath(); for (let i = 0; i < spokes; i++) { const aa = roll + (i * Math.PI) / spokes; c.moveTo(x + Math.cos(aa) * (r - 1.5), y + Math.sin(aa) * (r - 1.5)); c.lineTo(x - Math.cos(aa) * (r - 1.5), y - Math.sin(aa) * (r - 1.5)); } c.stroke();
   ell(c, x, y, r * 0.3, r * 0.3, hub);
 }
+// The inserted eras' finale vehicles: drawn facing right, wheels / keel at y = 0, inside figureBox('boss').
+function bossLongship(c: Ctx, o: PaintOpts, a: number) {
+  const bob = o.moving ? Math.sin(a * 2) * 1.2 : 0;
+  if (!o.boat) { // hauled over the land on log rollers
+    for (const rx of [-30, -6, 18, 40]) { ell(c, rx, -5, 5, 5, '#8f6a3e'); c.strokeStyle = shade('#8f6a3e', -0.35); c.lineWidth = 1; c.beginPath(); c.arc(rx, -5, 2.6, a * 2, a * 2 + 2); c.stroke(); }
+    c.translate(0, -9 - Math.abs(bob));
+  } else c.translate(0, bob);
+  // mast and the big striped sail
+  limb(c, [2, -14, 2, -86], 2.6, '#6b4a2c');
+  const bil = o.moving ? Math.sin(a) * 2 : 0;
+  c.beginPath(); c.moveTo(-26, -82); c.lineTo(28, -82); c.quadraticCurveTo(32 + bil, -58, 27, -36); c.lineTo(-23, -36); c.quadraticCurveTo(-19 + bil, -58, -26, -84); c.closePath();
+  c.fillStyle = '#f3ead8'; c.fill(); c.save(); c.clip(); c.fillStyle = '#c2372f'; for (let x = -26; x < 32; x += 12) c.fillRect(x, -86, 6, 52); c.restore(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke();
+  limb(c, [-30, -82, 32, -82], 2, '#6b4a2c');
+  c.fillStyle = '#e6c25a'; c.beginPath(); c.arc(2, -60, 5, 0, TAU); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1; c.stroke();
+  // hull
+  const col = '#7a4a2a';
+  c.beginPath(); c.moveTo(-50, -30); c.quadraticCurveTo(-44, 0, -16, 0); c.lineTo(26, 0); c.quadraticCurveTo(50, -2, 54, -26); c.lineTo(46, -20); c.lineTo(-42, -20); c.closePath(); solid(c, col);
+  c.strokeStyle = shade(col, -0.35); c.lineWidth = 1; for (const y of [-14, -8]) { c.beginPath(); c.moveTo(-40, y); c.quadraticCurveTo(0, y + 3, 44, y); c.stroke(); }
+  // a grinning dragon head and a curled tail
+  limb(c, [50, -22, 58, -38, 56, -52], 6, col);
+  c.beginPath(); c.ellipse(60, -54, 8, 5.4, -0.2, 0, TAU); solid(c, '#c8913a');
+  c.fillStyle = '#f3ead8'; c.beginPath(); c.arc(60, -56.5, 2.2, 0, TAU); c.fill(); c.fillStyle = OUT; c.beginPath(); c.arc(60.8, -56.5, 1, 0, TAU); c.fill();
+  poly(c, [55, -59, 52, -66, 58, -60]); solid(c, '#c2372f', 0, false);
+  limb(c, [-46, -24, -56, -38, -48, -46, -44, -40], 4.6, col);
+  // shields along the side, crew peeking over
+  for (let i = 0; i < 6; i++) { const sx = -34 + i * 13; c.fillStyle = SKIN[(o.variant + i) % 4]; c.beginPath(); c.arc(sx, -22, 3, Math.PI, 0); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1; c.stroke(); }
+  for (let i = 0; i < 6; i++) { const sx = -34 + i * 13; c.beginPath(); c.arc(sx, -16, 5.4, 0, TAU); c.fillStyle = i % 2 ? '#f3ead8' : '#2f6fa8'; c.fill(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke(); ell(c, sx, -16, 1.6, 1.6, '#c9ced6', false); }
+  if (o.boat) for (let i = 0; i < 4; i++) { const ox = -24 + i * 16, sw = o.moving ? Math.sin(a + i * 0.7) * 4 : 0; limb(c, [ox, -8, ox - 6 - sw, 10], 1.6, '#c9a56b'); }
+}
+function bossWarWagon(c: Ctx, o: PaintOpts, a: number) {
+  // a round wooden war wagon: a planked cone on four wheels, little cannons peeking out, a banner on top
+  const bump = o.moving ? Math.abs(Math.sin(a * 2)) * 1.2 : 0;
+  c.save(); c.translate(0, -bump);
+  c.beginPath(); c.moveTo(-50, -16); c.quadraticCurveTo(-46, -54, 2, -62); c.quadraticCurveTo(50, -54, 54, -16); c.quadraticCurveTo(2, -10, -50, -16); c.closePath(); solid(c, '#a0703f');
+  c.save(); c.clip(); c.strokeStyle = 'rgba(70,40,20,0.45)'; c.lineWidth = 1.2; c.beginPath(); for (let i = -5; i <= 5; i++) { c.moveTo(2, -62); c.lineTo(2 + i * 11, -10); } c.stroke();
+  c.fillStyle = '#d9b25a'; c.fillRect(-60, -30, 120, 3); c.restore();
+  for (const [x, y] of [[-34, -24], [-8, -21], [18, -21], [42, -24]] as [number, number][]) { c.beginPath(); c.roundRect(x - 3, y - 3, 7, 6, 1.5); solid(c, '#2b2b30', 0, false); }
+  c.beginPath(); c.roundRect(-8, -74, 20, 14, 4); solid(c, '#7a4a2a'); c.fillStyle = '#e6c25a'; c.fillRect(-8, -74, 20, 2.4);
+  const fw = o.moving ? Math.sin(a * 2) * 2 : 0;
+  limb(c, [2, -74, 2, -96], 1.6, '#3a2a1c');
+  c.beginPath(); c.moveTo(2, -96); c.quadraticCurveTo(12, -94 + fw, 22, -95 - fw); c.lineTo(20, -86 - fw); c.quadraticCurveTo(12, -85 + fw, 2, -86); c.closePath(); c.fillStyle = '#2f5fd0'; c.fill(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke();
+  c.fillStyle = '#e6c25a'; c.beginPath(); c.arc(12, -90.5, 2, 0, TAU); c.fill();
+  c.fillStyle = SKIN[o.variant % 4]; c.beginPath(); c.arc(2, -74, 3.6, Math.PI, 0); c.fill(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke();
+  c.restore();
+  for (const wx of [-34, -10, 16, 40]) wheel(c, wx, -8, 8, a, '#4a3222', '#c9a56b', 4);
+}
+function bossFloat(c: Ctx, o: PaintOpts, a: number) {
+  // a carnival float: a festooned cart carrying a giant smiling sun mask, ribbons and flowers
+  const bump = o.moving ? Math.abs(Math.sin(a * 2)) * 1.4 : 0;
+  c.save(); c.translate(0, -bump);
+  c.beginPath(); c.roundRect(-50, -24, 102, 16, 3); solid(c, '#2f5fd0');
+  c.fillStyle = '#e6c25a'; for (let x = -46; x < 50; x += 10) { c.beginPath(); c.arc(x, -8, 4, 0, Math.PI); c.fill(); }
+  for (let i = 0; i < 9; i++) { c.fillStyle = ['#e8463a', '#f6c12e', '#f4f1ea', '#d98a7a'][i % 4]; c.beginPath(); c.arc(-44 + i * 11, -25, 3, 0, TAU); c.fill(); }
+  const sway = o.moving ? Math.sin(a) * 0.06 : 0;
+  c.save(); c.translate(2, -28); c.rotate(sway);
+  c.fillStyle = '#f6c12e'; c.beginPath(); for (let i = 0; i < 16; i++) { const q = (i / 16) * TAU, r = i % 2 ? 26 : 36; c.lineTo(Math.cos(q) * r, -38 + Math.sin(q) * r); } c.closePath(); c.fill(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke();
+  ell(c, 0, -38, 22, 22, '#ffd36a');
+  c.fillStyle = OUT; c.beginPath(); c.ellipse(-8, -42, 2.2, 3, 0, 0, TAU); c.ellipse(8, -42, 2.2, 3, 0, 0, TAU); c.fill();
+  c.strokeStyle = OUT; c.lineWidth = 2; c.beginPath(); c.arc(0, -36, 10, 0.3, Math.PI - 0.3); c.stroke();
+  c.fillStyle = 'rgba(232,90,90,0.45)'; c.beginPath(); c.arc(-13, -33, 3.4, 0, TAU); c.arc(13, -33, 3.4, 0, TAU); c.fill();
+  c.restore();
+  for (const [x, col] of [[-40, '#e8463a'], [44, '#2a9d8f']] as [number, string][]) { limb(c, [x, -24, x, -64], 1.4, '#6b4a2c'); const wv = o.moving ? Math.sin(a * 2 + x) * 2 : 0; c.beginPath(); c.moveTo(x, -64); c.quadraticCurveTo(x + 6, -56 + wv, x + 3, -44); c.lineTo(x + 1, -44); c.quadraticCurveTo(x + 3, -56 - wv, x, -60); c.closePath(); c.fillStyle = col; c.fill(); }
+  c.restore();
+  for (const wx of [-34, 38]) wheel(c, wx, -7, 8, a, '#4a3222', '#e6c25a', 4);
+}
+function bossTruck(c: Ctx, o: PaintOpts, a: number) {
+  // a 1920s armoured truck: rounded cab, long riveted box, white-wall spoked wheels
+  const bump = o.moving ? Math.abs(Math.sin(a * 2)) * 1 : 0;
+  c.save(); c.translate(0, -bump);
+  const body = '#3f5a4a', dark = '#2c4034';
+  c.beginPath(); c.moveTo(-52, -12); c.lineTo(-52, -54); c.quadraticCurveTo(-52, -58, -46, -58); c.lineTo(14, -58); c.quadraticCurveTo(18, -58, 18, -54); c.lineTo(18, -12); c.closePath(); solid(c, body);
+  c.fillStyle = '#e6c25a'; c.fillRect(-50, -40, 66, 4); c.fillStyle = '#d9b25a'; for (let x = -46; x <= 12; x += 9) { c.beginPath(); c.arc(x, -52, 1, 0, TAU); c.arc(x, -17, 1, 0, TAU); c.fill(); }
+  c.fillStyle = dark; c.beginPath(); c.roundRect(-40, -34, 10, 6, 1.5); c.roundRect(-14, -34, 10, 6, 1.5); c.fill();
+  c.beginPath(); c.moveTo(18, -12); c.lineTo(18, -46); c.quadraticCurveTo(20, -50, 30, -50); c.lineTo(38, -50); c.quadraticCurveTo(44, -48, 46, -34); c.lineTo(58, -30); c.quadraticCurveTo(62, -28, 62, -20); c.lineTo(62, -12); c.closePath(); solid(c, body);
+  c.fillStyle = 'rgba(170,215,230,0.85)'; c.beginPath(); c.roundRect(25, -46, 15, 10, 2); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1; c.stroke();
+  c.fillStyle = SKIN[o.variant % 4]; c.beginPath(); c.arc(33, -39, 3, Math.PI, 0); c.fill(); c.fillStyle = '#2f2b30'; c.fillRect(29.5, -43.5, 7, 2);
+  c.fillStyle = '#9aa1ab'; c.beginPath(); c.roundRect(58, -28, 5, 14, 1.5); c.fill(); c.strokeStyle = OUT; c.stroke();
+  ell(c, 54, -32, 3.4, 3.4, '#ffe08a');
+  c.fillStyle = dark; c.beginPath(); c.ellipse(-30, -10, 16, 6, 0, Math.PI, 0); c.ellipse(40, -10, 16, 6, 0, Math.PI, 0); c.fill();
+  c.fillStyle = '#c9ced6'; c.fillRect(-52, -13, 116, 2.4);
+  c.restore();
+  for (const wx of [-30, 40]) { wheel(c, wx, -8, 9, a, '#22252a', '#c9ced6', 6); c.strokeStyle = '#f4f1ea'; c.lineWidth = 1.6; c.beginPath(); c.arc(wx, -8, 6.2, 0, TAU); c.stroke(); }
+}
+function bossAirship(c: Ctx, o: PaintOpts, a: number) {
+  // a silver airship cruising above the road, a gondola underneath with a propeller
+  const bob = o.moving ? Math.sin(a) * 2 : 0;
+  c.translate(0, bob);
+  limb(c, [-30, -40, -24, -30], 1, '#59606a'); limb(c, [20, -40, 14, -30], 1, '#59606a');
+  c.beginPath(); c.roundRect(-30, -32, 46, 12, 4); solid(c, '#3f5a4a'); c.fillStyle = 'rgba(255,224,130,0.9)'; for (let x = -24; x < 12; x += 8) c.fillRect(x, -29, 4.4, 4);
+  c.fillStyle = SKIN[o.variant % 4]; c.beginPath(); c.arc(-14, -32, 3, Math.PI, 0); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1; c.stroke();
+  c.beginPath(); c.moveTo(-60, -60); c.quadraticCurveTo(-60, -94, 0, -94); c.quadraticCurveTo(66, -94, 68, -64); c.quadraticCurveTo(66, -38, 0, -38); c.quadraticCurveTo(-60, -38, -60, -60); c.closePath(); solid(c, '#d9dde2');
+  c.save(); c.clip(); c.strokeStyle = 'rgba(90,100,115,0.35)'; c.lineWidth = 1; for (let x = -40; x <= 50; x += 15) { c.beginPath(); c.moveTo(x, -96); c.quadraticCurveTo(x + 4, -66, x, -36); c.stroke(); } c.fillStyle = '#c2372f'; c.fillRect(-62, -68, 132, 5); c.restore();
+  for (const dy of [-1, 1]) { c.beginPath(); c.moveTo(-50, -66 + dy * 6); c.lineTo(-62, -66 + dy * 20); c.lineTo(-56, -66 + dy * 4); c.closePath(); solid(c, '#c2372f', 0, false); }
+  const sp = o.moving ? Math.abs(Math.sin(a * 6)) : 0.6;
+  c.fillStyle = 'rgba(220,230,236,0.8)'; c.beginPath(); c.ellipse(-34, -26, 1.4, 7 * sp + 1, 0, 0, TAU); c.fill();
+}
 function paintBoss(c: Ctx, o: PaintOpts) {
-  const ei = ERA_ORDER.indexOf(o.era);
+  const a0 = o.ph * TAU;
+  if (o.era === 'norse') { bossLongship(c, o, a0); return; }
+  if (o.era === 'renaissance') { if (o.alt) bossFloat(c, o, a0); else bossWarWagon(c, o, a0); return; }
+  if (o.era === 'jazz') { if (o.alt) bossAirship(c, o, a0); else bossTruck(c, o, a0); return; }
+  const ei = LOOK[o.era];
   const pal = ERA_COLOR[o.era];
   const a = o.ph * TAU;
   const roll = a; // wheels turn once per cycle
@@ -526,7 +745,7 @@ function paintBoss(c: Ctx, o: PaintOpts) {
 }
 
 // ── simple direct drawing (UI cards, valley, crews) ─────────────────────────
-export interface FigureOpts { role: FigRole; era: EraId; t: number; id: number; dir: number; moving: boolean; boat?: boolean; col?: string; col2?: string; hit?: boolean; scale?: number; ph?: number }
+export interface FigureOpts { role: FigRole; era: EraId; t: number; id: number; dir: number; moving: boolean; boat?: boolean; col?: string; col2?: string; hit?: boolean; scale?: number; ph?: number; /** boss only: the alternative finale vehicle */ alt?: boolean }
 
 /** A figure drawn directly. (x, y) is the point on the ground between the feet. */
 export function drawFigure(c: Ctx, x: number, y: number, o: FigureOpts) {
@@ -538,7 +757,7 @@ export function drawFigure(c: Ctx, x: number, y: number, o: FigureOpts) {
   c.fillStyle = 'rgba(30,20,40,0.26)'; c.beginPath(); c.ellipse(0, 1, (o.role === 'boss' ? 38 : 9) * s * k, (o.role === 'boss' ? 8 : 3.2) * s * k, 0, 0, TAU); c.fill();
   const bk = o.role === 'boss' ? 0.85 : 1; // bosses are shown smaller in cards and chips than on the map
   c.scale((o.dir < 0 ? -s : s) * bk, s * bk);
-  paintFigure(c, { role: o.role, era: o.era, variant: o.id, ph, moving: o.moving, boat: o.boat, col: o.col, col2: o.col2 });
+  paintFigure(c, { role: o.role, era: o.era, variant: o.id, ph, moving: o.moving, boat: o.boat, col: o.col, col2: o.col2, alt: o.alt });
   c.restore();
 }
 
@@ -547,7 +766,32 @@ export function drawPatrol(c: Ctx, kind: string, x: number, y: number, a: number
   c.save();
   c.translate(x, y);
   const d = dir !== undefined ? dir : Math.cos(a) < 0 ? -1 : 1;
-  if (kind === 'drone') {
+  if (kind === 'plane' || kind === 'plane2') { // Jazz Age hangar: a red-and-cream biplane (or a sleek racer) looping over the road
+    ell(c, 0, 4, 14, 3.4, 'rgba(30,20,40,0.22)', false);
+    c.translate(0, -40 + Math.sin(t * 3 + id) * 3);
+    c.scale(d, 1);
+    c.rotate(Math.sin(t * 2.2 + id) * 0.12);
+    const red = kind === 'plane' ? '#c8432e' : '#c9ced6', cream = kind === 'plane' ? '#f1e6c8' : '#c8432e';
+    if (kind === 'plane') { c.beginPath(); c.roundRect(-9, -11, 20, 3.4, 1.6); solid(c, cream); limb(c, [-4, -8, -4, -2], 0.8, '#5d4630', false); limb(c, [6, -8, 6, -2], 0.8, '#5d4630', false); }
+    c.beginPath(); c.moveTo(-17, -3); c.quadraticCurveTo(-16, -6, -8, -5); c.lineTo(10, -5); c.quadraticCurveTo(15, -4, 15, -1); c.quadraticCurveTo(14, 2, 9, 2); c.lineTo(-8, 1); c.quadraticCurveTo(-15, 0, -17, -3); c.closePath(); solid(c, red);
+    poly(c, [-17, -3, -20, -10, -14, -5]); solid(c, red, 0, false); // tail fin
+    c.beginPath(); c.roundRect(-8, -1, kind === 'plane' ? 22 : 18, 3, 1.4); solid(c, cream, 0, false); // lower wing
+    c.fillStyle = cream; c.fillRect(-12, -4.4, 4, 1.4);
+    ell(c, 2, -6, 2.6, 2, '#5d4630'); // the pilot's head
+    c.fillStyle = 'rgba(230,236,240,0.75)'; c.beginPath(); c.ellipse(16, -1.5, 1.4, 6 * Math.abs(Math.sin(t * 40 + id)) + 1.5, 0, 0, TAU); c.fill();
+    ell(c, 15.4, -1.5, 1.2, 1.2, '#59606a', false);
+    if (kind === 'plane') { c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(-18, -3); c.lineTo(-30, -2 + Math.sin(t * 6) * 1.5); c.stroke(); }
+  } else if (kind === 'longship') { // Norse jetty boat: a dragon-prow rowing boat with a striped sail
+    ell(c, 0, 2, 16, 4, 'rgba(30,20,40,0.25)', false);
+    c.translate(0, Math.sin(t * 2.4 + id) * 1.2);
+    c.scale(d, 1);
+    limb(c, [0, -8, 0, -30], 1.5, '#5d4630');
+    c.beginPath(); c.moveTo(-8, -29); c.lineTo(8, -29); c.lineTo(7, -13); c.lineTo(-7, -13); c.closePath(); c.fillStyle = '#f3ead8'; c.fill(); c.save(); c.clip(); c.fillStyle = '#c2372f'; for (let x = -8; x < 9; x += 5) c.fillRect(x, -30, 2.5, 18); c.restore(); c.strokeStyle = OUT; c.lineWidth = LW; c.stroke();
+    c.beginPath(); c.moveTo(-17, -10); c.quadraticCurveTo(-14, 2, -4, 2); c.lineTo(6, 2); c.quadraticCurveTo(15, 1, 17, -9); c.lineTo(-17, -9); c.closePath(); solid(c, '#7a4a2a');
+    limb(c, [16, -8, 19, -14, 18, -18], 2.2, '#7a4a2a'); ell(c, 19.5, -18.5, 2.6, 1.8, '#c8913a');
+    for (let i = 0; i < 3; i++) { ell(c, -8 + i * 7, -6, 2.4, 2.4, i % 2 ? '#f3ead8' : col); }
+    const sw = Math.sin(t * 4 + id) * 3; limb(c, [-2, -3, -6 - sw, 6], 1, '#c9a56b'); limb(c, [6, -3, 2 - sw, 6], 1, '#c9a56b');
+  } else if (kind === 'drone') {
     ell(c, 0, 4, 9, 3, 'rgba(30,20,40,0.22)', false);
     c.translate(0, -34 + Math.sin(t * 5 + id) * 2.5);
     c.scale(d, 1);

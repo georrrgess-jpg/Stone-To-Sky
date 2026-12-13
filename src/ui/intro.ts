@@ -1,12 +1,12 @@
-// Opening sequence: the valley painting fades in through morning mist, the camera slides across the river, the eight
+// Opening sequence: the valley painting fades in through morning mist, the camera slides across the river, the eleven
 // ages sweep past while a tower from each age rises along the bottom, and the title assembles from carved stone to
 // glowing sky. Then "Tap to begin" (which also starts the audio). Loading progress stays visible underneath.
 //
 // Timeline (first launch, seconds from the first painting being ready):
 //   0.0-1.4  valley fades in, mist thins          0.0-5.6  camera pans across the river, slow push out
-//   1.6-3.9  seven wipes: Bronze Age ... Future (a tower from each age rises as its age passes)
+//   1.6-4.25 ten wipes, 0.25 s apart: Bronze Age ... Future (a tower from each age rises as its age passes)
 //   2.1-2.6  "Stone" letters drop in               2.6 "to" + rising sun     2.8-3.3 "Sky" letters rise and glow
-//   4.0-4.7  painting settles back on your age     4.0 tagline     4.5-5.3 light sweep and logo shine
+//   4.25-4.95 painting settles back on your age    4.0 tagline     4.5-5.3 light sweep and logo shine
 //   5.3      "Tap to begin" (or as soon as loading finishes, if later)
 // Later launches play a 2.4 s version (no age sweep); reduced motion shows the final frame at once.
 // A tap or key during the sequence skips straight into the game once loading is done.
@@ -21,7 +21,9 @@ import { h } from './dom';
 export interface IntroOpts { era: EraId; reduced: boolean; short: boolean; instant: boolean; onBegin: () => void }
 export interface Intro { progress(done: number, total: number): void; loaded(): void }
 
-const LINEUP: string[] = ['lookout', 'bow', 'bolt', 'archer', 'cannon', 'signalbox', 'skyguard', 'laser'];
+/** The tower that rises for each age, in timeline order (one recognisable silhouette per age). */
+const LINEUP_BY_ERA: Record<EraId, string> = { stone: 'lookout', bronze: 'bow', ancient: 'bolt', norse: 'axethrower', middle: 'archer', renaissance: 'loggia', sail: 'cannon', steam: 'signalbox', jazz: 'hangar', modern: 'skyguard', future: 'laser' };
+const LINEUP: string[] = ERA_ORDER.map((e) => LINEUP_BY_ERA[e]);
 const ease = {
   outCubic: (x: number) => 1 - Math.pow(1 - x, 3),
   inOutSine: (x: number) => -(Math.cos(Math.PI * x) - 1) / 2,
@@ -90,7 +92,8 @@ export function startIntro(ui: HTMLElement, o: IntroOpts): Intro {
   const motes = o.reduced ? [] : Array.from({ length: 64 }, (_, i) => ({ x: Math.random(), y: 0.35 + Math.random() * 0.65, s: 0.6 + Math.random() * 1.8, v: 0.008 + Math.random() * 0.02, p: Math.random() * 6.28, ember: i % 4 === 0, z: 0.4 + Math.random() * 0.9 }));
 
   const order: EraId[] = full ? [...ERA_ORDER] : [o.era];
-  const WIPE0 = 1.6, WIPE_GAP = 0.33, WIPE_DUR = 0.46, SETTLE = 4.0;
+  // the ten wipes end at the same moment for any number of ages (eleven ages: 0.25 s apart)
+  const WIPE0 = 1.6, WIPE_DUR = 0.4, WIPE_GAP = (4.25 - WIPE0 - WIPE_DUR) / Math.max(1, ERA_ORDER.length - 2), SETTLE = WIPE0 + (ERA_ORDER.length - 2) * WIPE_GAP + WIPE_DUR;
   const pan = (tt: number) => (full ? 0.1 + 0.78 * ease.inOutSine(clamp01(tt / 5.6)) : 0.42 + 0.12 * ease.inOutSine(clamp01(tt / 2.6)));
   const zoom = (tt: number) => (full ? 1.3 - 0.17 * ease.outCubic(clamp01(tt / 4.6)) : 1.18 - 0.05 * ease.outCubic(clamp01(tt / 2.4)));
   const paint = (era: EraId, tt: number, alpha: number) => {
@@ -123,7 +126,14 @@ export function startIntro(ui: HTMLElement, o: IntroOpts): Intro {
     const s = e ? ERAS[e].year + '  ·  ' + ERA_NAME[e] : '';
     if (s === lastEraLabel) return;
     lastEraLabel = s;
-    eraChip.textContent = s; eraChip.classList.remove('on'); void eraChip.offsetWidth; if (s) eraChip.classList.add('on');
+    const swap = !!s && eraChip.classList.contains('on');
+    eraChip.textContent = s;
+    if (swap) { // ages change every 0.25 s: swap the text with a small nudge at full opacity instead of fading in again
+      const odd = eraChip.classList.contains('ta');
+      eraChip.classList.toggle('ta', !odd); eraChip.classList.toggle('tb', odd);
+      return;
+    }
+    eraChip.classList.remove('on', 'ta', 'tb'); void eraChip.offsetWidth; if (s) eraChip.classList.add('on');
   };
   function draw(tt: number) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -155,9 +165,9 @@ export function startIntro(ui: HTMLElement, o: IntroOpts): Intro {
       ctx.globalAlpha = 1;
     }
     // a tower from each age rises along the bottom as its age passes
-    const th = Math.min(H * 0.2, 96), gap = Math.min(W / 8.6, th * 1.25), row0 = W / 2 - gap * 3.5, px = o.reduced ? 0 : -(pan(tt) - 0.5) * 36;
-    for (let i = 0; i < 8; i++) {
-      const at = full ? WIPE0 - 0.25 + (i - 1) * WIPE_GAP + (i === 0 ? 0.05 : 0) : 0.3 + i * 0.07;
+    const n = LINEUP.length, gap0 = W / (n + 1.8), th = Math.min(H * 0.2, 96, gap0 * 1.05), gap = Math.min(gap0, th * 1.25), row0 = W / 2 - gap * (n - 1) / 2, px = o.reduced ? 0 : -(pan(tt) - 0.5) * 36;
+    for (let i = 0; i < n; i++) {
+      const at = full ? WIPE0 - 0.25 + (i - 1) * WIPE_GAP + (i === 0 ? 0.05 : 0) : 0.3 + i * (0.49 / (n - 1));
       const p = o.reduced ? 1 : clamp01((tt - at) / 0.55);
       if (p <= 0) continue;
       const x = row0 + gap * i + px, y = H - 6 + (1 - ease.outBack(p)) * th * 0.9;

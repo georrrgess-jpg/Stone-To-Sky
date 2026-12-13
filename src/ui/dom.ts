@@ -70,12 +70,15 @@ export function btn(label: string | null, cls: string, onclick: (e: Event) => vo
   return h('button', { class: 'btn ' + cls, type: 'button', onclick, ...attrs }, ic ? icon(ic, 18) : null, label ? h('span', null, label) : null);
 }
 /** A small canvas showing one enemy role in the era's colours. */
-export function roleChip(role: Role, era: EraId, size = 30): HTMLCanvasElement {
+/** A map whose boss is the era's alternative finale vehicle (carnival float, airship). Keep in step with world.ts. */
+export function altBoss(rule?: string): boolean { return rule === 'float' || rule === 'airship'; }
+export function roleChip(role: Role, era: EraId, size = 30, alt = false): HTMLCanvasElement {
   const cv = h('canvas', { class: 'role-chip', width: size * 2, height: size * 2, style: `width:${size}px;height:${size}px` });
   const c = cv.getContext('2d')!;
-  const k = (size * 2) / (role === 'boss' ? 100 : role === 'heavy' ? 58 : 44);
+  const tall = role === 'boss' && alt; // the float's sun mask and the airship's balloon need a taller box
+  const k = (size * 2) / (tall ? 124 : role === 'boss' ? 100 : role === 'heavy' ? 58 : 44);
   c.scale(k, k);
-  drawFigure(c, role === 'boss' ? 46 : role === 'heavy' ? 26 : 20, role === 'boss' ? 82 : role === 'heavy' ? 54 : 40, { role, era, t: 0.2, id: 1, dir: 1, moving: false });
+  drawFigure(c, tall ? 60 : role === 'boss' ? 46 : role === 'heavy' ? 26 : 20, tall ? 112 : role === 'boss' ? 82 : role === 'heavy' ? 54 : 40, { role, era, t: 0.2, id: 1, dir: 1, moving: false, alt: tall });
   return cv;
 }
 /** Small icons for forecast badges (armored, fast, boss, boat), each with its name as a tooltip. */

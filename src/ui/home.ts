@@ -6,12 +6,13 @@ import { ERAS, ENEMY, ITEM, MAP_ERA, itemsOfEra } from '../data/eras';
 import { MAPS, WORLD_H, WORLD_W, isOpenGround } from '../data/maps';
 import { STAMP_DECOR } from '../data/challenges';
 import { TOWER } from '../data/towers';
-import { chestSources, chestsReady, cleared, eraOpen, eraStars, hasBadge, isEquipped, mapOpen, nextStoryMap, rosterFor } from '../meta/save';
+import { chestSources, chestsReady, cleared, eraIsNew, eraOpen, eraStars, hasBadge, isEquipped, mapOpen, markEraSeen, nextStoryMap, rosterFor } from '../meta/save';
+import { ruleKeys } from './battle';
 import { ValleyProp, ValleyView } from '../render/world';
 import { spriteEl } from '../render/assets';
 import { roleBadges } from '../sim/battle';
-import { ERA_DECISION, ERA_NAME, MAP_BUILDING, mapName, projectName, roleName, t, towerName } from '../strings';
-import { badgeIcons, btn, clear, h, icon, roleChip, stars } from './dom';
+import { ERA_DECISION, ERA_NAME, MAP_BUILDING, eraRoleName, mapName, projectName, t, towerName } from '../strings';
+import { badgeIcons, btn, clear, h, icon, altBoss, roleChip, stars } from './dom';
 import { openChallenges, openChests, openSettings, openTimeline, openTowers } from './menus';
 import { eraPerkLines, harvestIcon, openBuilder, vbIcon } from './builder';
 import { PLOTS, PlotId, builderNews, dayKey, plotKey, plotLevel, withPerks } from '../meta/valley';
@@ -32,6 +33,14 @@ const PATH_PTS: [number, number][] = EDGES.flatMap(([i, j]) => {
   const mx = (a[0] + b[0]) / 2, my = (ay + by) / 2, dx = b[0] - a[0], dy = by - ay, cx = mx - dy * 0.14, cy = my + dx * 0.14;
   return Array.from({ length: 25 }, (_, k): [number, number] => { const u = k / 24, v = 1 - u; return [v * v * a[0] + 2 * u * v * cx + u * u * b[0], v * v * ay + 2 * u * v * cy + u * u * by]; });
 });
+/** Painted dressing the ground mask reads as open grass (fences, hay racks, formal gardens, a bandstand), in world
+ *  units [left, top, right, bottom]: no plot or find stands on it. Checked against each era's painting. */
+const PAINTED: Partial<Record<EraId, [number, number, number, number][]>> = {
+  norse: [[170, 515, 320, 745], [300, 570, 475, 745]], // hay rack and the barley field fence
+  renaissance: [[0, 480, 300, 760], [300, 565, 475, 760], [140, 715, 580, 900]], // formal lemon garden and the vineyard
+  jazz: [[0, 470, 395, 745], [395, 570, 475, 745], [0, 360, 225, 470]], // bandstand, greenhouse, picket fence and the park trees
+};
+const onPainted = (era: EraId, l: number, t: number, r: number, b: number) => (PAINTED[era] || []).some((q) => l < q[2] && r > q[0] && t < q[3] && b > q[1]);
 /** Whether a building standing on (x, y) would cover a district marker (circle and name) or the story path. */
 function plotClear(x: number, y: number, path = true): boolean {
   const l = x - 50, r = x + 50, t = y - 100, b = y + 14;
@@ -50,7 +59,7 @@ export function plotSpots(era: EraId): [number, number][] {
     for (let py = 320; py <= 740; py += 10) for (let px = 270; px <= 1340; px += 10) {
       if (px > 1080 && py > 640) continue;
       const d = Math.hypot(px - x, (py - y) * 1.3);
-      if (d >= bd || !apart(px, py) || !plotClear(px, py, path) || !isOpenGround(era, px, py, ground)) continue;
+      if (d >= bd || !apart(px, py) || !plotClear(px, py, path) || !isOpenGround(era, px, py, ground) || onPainted(era, px - 50, py - 100, px + 50, py + 14)) continue;
       best = [px, py]; bd = d;
     }
     return best;
@@ -60,12 +69,12 @@ export function plotSpots(era: EraId): [number, number][] {
 }
 const spotCache: Record<string, [number, number][]> = {};
 /** Open-meadow display spots for collection finds, clear of district markers and building plots, the same every visit. */
-function spots(era: EraId): [number, number][] {
+export function findSpots(era: EraId): [number, number][] {
   if (spotCache[era]) return spotCache[era];
   const plots = plotSpots(era);
   const cand: [number, number][] = [];
   for (let y = 322; y <= 680; y += 23) for (let x = 190; x <= 1150; x += 26) {
-    if (!isOpenGround(era, x, y, 26)) continue;
+    if (!isOpenGround(era, x, y, 26) || onPainted(era, x - 40, y - 80, x + 40, y + 10)) continue;
     if (NODE.some((n) => Math.hypot(n[0] - x, n[1] - 30 - y) < 104)) continue;
     if (plots.some((p) => Math.hypot(p[0] - x, (p[1] - y) * 1.25) < 105)) continue;
     cand.push([x, y]);
@@ -126,7 +135,13 @@ export class HomeScreen implements Screen {
     if (sheet) { sheet.remove(); this.app.sfx('back'); return; }
     if (!this.host.classList.contains('hidden')) { this.close(); this.app.sfx('back'); }
   }
-  setEra(era: EraId) { this.era = era; this.app.save.era = era; this.app.persist(); this.render(); this.resize(); }
+  setEra(era: EraId) {
+    const s = this.app.save, fresh = eraIsNew(s, era);
+    // an inserted age the player was already past is marked new until they first open it
+    if (fresh) markEraSeen(s, era);
+    this.era = era; s.era = era; this.app.persist(); this.render(); this.resize();
+    if (fresh) this.app.toast(t('tl.newAge') + ': ' + ERA_NAME[era] + ' · ' + ERAS[era].year);
+  }
   resize() {
     const dock = this.E.dock.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
     const side = dock.height > dock.width;
@@ -201,8 +216,9 @@ export class HomeScreen implements Screen {
     // valley props: buildings for cleared maps, then collection finds on display
     const props: ValleyProp[] = [];
     const sprites = BUILDING(era);
-    e.maps.forEach((id, i) => { if (cleared(s, id)) props.push({ key: sprites[i], x: NODE[i][0], y: NODE[i][1] - 6, w: i === 4 ? 170 : 124, h: i === 4 ? 160 : 118, glow: i === 4 }); });
-    const sp = spots(era);
+    // the third district's building stands just below the Houses plot: tall ones (Sun Mirror, Sky Guard) are kept lower so they stay clear
+    e.maps.forEach((id, i) => { if (cleared(s, id)) props.push({ key: sprites[i], x: NODE[i][0], y: NODE[i][1] - 6, w: i === 4 ? 170 : 124, h: i === 4 ? 160 : i === 2 ? 92 : 118, glow: i === 4 }); });
+    const sp = findSpots(era);
     const owned = s.chests[era].owned;
     let slot = 0; // finds on display take the spots in order
     itemsOfEra(era).forEach((it) => {
@@ -225,6 +241,9 @@ export class HomeScreen implements Screen {
     this.view = { era, props, villagers: 2 + e.maps.filter((m) => cleared(s, m)).length * 2 + plotLevel(s, era, 'homes'), decor, reduced: s.settings.reduced, trim: app.trim(era), plots };
     // top pills
     clear(E.era); E.era.append(icon('timeline', 18), h('span', null, h('b', null, ERA_NAME[era]), h('small', null, e.year)));
+    // a new age waiting on the timeline: a dot on the era pill until it is opened
+    if (ERA_ORDER.some((x) => x !== era && eraIsNew(s, x))) E.era.append(h('i', { class: 'badge dot', 'aria-label': t('tl.new') }));
+    if (eraIsNew(s, era)) { markEraSeen(s, era); app.persist(); }
     clear(E.stars); E.stars.append(icon('star', 18), h('b', null, eraStars(s, era) + '/15'));
     if (hasBadge(s, era)) E.stars.append(icon('check', 14));
     clear(E.harvest); E.harvest.append(harvestIcon(20), h('b', null, String(s.valley.harvest)));
@@ -252,7 +271,7 @@ export class HomeScreen implements Screen {
     this.nodes.append(this.paths as unknown as HTMLElement);
     e.maps.forEach((id, i) => {
       const open = mapOpen(s, id), done = cleared(s, id), rec = s.maps[id];
-      const n = h('button', { class: 'node' + (done ? ' done' : open ? ' open' : ' locked') + (id === next ? ' next' : '') + (i === 4 ? ' finale' : ''), type: 'button', 'data-x': NODE[i][0], 'data-y': NODE[i][1] + (done ? 14 : -10), 'data-map': id, 'aria-label': mapName(id), onclick: () => (open ? this.briefing(id) : app.toast(t('tw.lockedBy', { name: mapName(e.maps[i === 4 ? 3 : i === 3 ? 1 : 0]) }))) },
+      const n = h('button', { class: 'node' + (done ? ' done' : open ? ' open' : ' locked') + (id === next ? ' next' : '') + (i === 4 ? ' finale' : ''), type: 'button', 'data-x': NODE[i][0], 'data-y': NODE[i][1] + (done ? 14 : -10), 'data-map': id, 'aria-label': mapName(id), onclick: () => (open ? this.briefing(id) : app.toast(i === 0 && ERA_ORDER.indexOf(era) > 0 ? t('tl.locked', { name: mapName(ERAS[ERA_ORDER[ERA_ORDER.indexOf(era) - 1]].maps[4]) }) : t('tw.lockedBy', { name: mapName(e.maps[i === 4 ? 3 : i === 3 ? 1 : 0]) }))) },
         id === next ? h('span', { class: 'node-flag' }, t('nextUp')) : null,
         h('span', { class: 'node-dot' }, done ? stars(rec.stars, 11) : icon(open ? (i === 4 ? 'flag' : 'play') : 'lock', 16)),
         h('span', { class: 'node-name' }, mapName(id)));
@@ -344,11 +363,12 @@ export class HomeScreen implements Screen {
       h('div', { class: 'brief-grid' },
         h('section', { class: 'brief-col' },
           h('small', { class: 'label' }, t('brief.enemies')),
-          h('div', { class: 'chips' }, roles.map((r) => { const bd = roleBadges(r); return h('span', { class: 'chip foe', title: roleName(r) + (bd.length ? ' · ' + bd.map((x) => t('badge.' + x)).join(', ') : '') }, h('span', { class: 'fc-art' }, roleChip(r, era, 34), bd.length ? badgeIcons(bd, 13) : null), h('small', null, roleName(r, true)), h('em', null, '×' + count[r])); })),
+          h('div', { class: 'chips' }, roles.map((r) => { const bd = roleBadges(r); return h('span', { class: 'chip foe', title: eraRoleName(era, r) + (bd.length ? ' · ' + bd.map((x) => t('badge.' + x)).join(', ') : '') }, h('span', { class: 'fc-art' }, roleChip(r, era, 34, altBoss(m.rule)), bd.length ? badgeIcons(bd, 13) : null), h('small', null, eraRoleName(era, r, count[r] !== 1)), h('em', null, '×' + count[r])); })),
           h('p', { class: 'muted brief-decide' }, ERA_DECISION[era]),
           h('small', { class: 'label' }, t('brief.towers')),
           h('div', { class: 'chips' }, roster.map((tid) => h('span', { class: 'chip', title: towerName(tid) }, spriteEl(tid, 38, 34), h('small', null, towerName(tid)))))),
         h('section', { class: 'brief-col' },
+          ruleKeys(m.rule, m.waves.length).map((k, i) => h('div', { class: 'brief-rule' }, icon('info', 18), h('span', null, i === 0 ? h('small', null, t('brief.rule')) : null, t(k)))),
           h('small', { class: 'label' }, t('brief.goals')),
           h('div', { class: 'goals' }, goalRow(!!rec && rec.stars[0], t('res.starWin')), goalRow(!!rec && rec.stars[1], t('res.starFull')), goalRow(!!rec && rec.stars[2], t('star.' + m.challenge.type, { n: m.challenge.n || 0 }))),
           m.projects ? h('small', { class: 'label' }, t('line.project')) : null,

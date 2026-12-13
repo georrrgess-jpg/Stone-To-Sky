@@ -4,7 +4,7 @@
 // The Harvest balance only ever changes through earn() and spend() below.
 import type { EraId } from '../types';
 import { ERA_ORDER } from '../types';
-import { ERAS } from '../data/eras';
+import { ERAS, ERA_STEP } from '../data/eras';
 import type { BattleConfig, BattlePerks } from '../sim/battle';
 import type { Outcome, Save } from './save';
 
@@ -37,16 +37,24 @@ const PLOT_MUL: Record<PlotId, number> = { homes: 1, store: 1, wall: 1.15, forge
 const round5 = (x: number) => Math.max(5, Math.round(x / 5) * 5);
 export function plotCost(era: EraId, plot: PlotId, toLevel: number): number {
   if (toLevel < 1 || toLevel > MAX_LEVEL) return 0;
-  return round5(LEVEL_COST[toLevel] * PLOT_MUL[plot] * (1 + 0.12 * ERA_ORDER.indexOf(era)));
+  // ERA_STEP, not the place in ERA_ORDER: inserting the Norse Age, Renaissance and Jazz Age kept every older price
+  return round5(LEVEL_COST[toLevel] * PLOT_MUL[plot] * (1 + 0.12 * ERA_STEP[era]));
 }
 export const plotKey = (era: EraId, plot: PlotId) => `${era}:${plot}`;
 export const plotLevel = (s: Save, era: EraId, plot: PlotId) => s.valley.plots[plotKey(era, plot)] || 0;
 
 const cleared = (s: Save, map: string) => !!s.maps[map] && s.maps[map].wins > 0;
-function eraIsOpen(s: Save, era: EraId): boolean {
+/**
+ * The one era unlock rule (save.ts eraOpen uses it too): the first era, any era whose previous era's finale is won,
+ * and any era the v5 migration kept open for a player who had reached it before the new eras were inserted
+ * (`eraPass`), so inserting an era never locks anything a player already had.
+ */
+export function eraUnlocked(s: Save, era: EraId): boolean {
   const i = ERA_ORDER.indexOf(era);
-  return i === 0 || cleared(s, ERAS[ERA_ORDER[i - 1]].maps[4]);
+  if (i <= 0) return i === 0;
+  return cleared(s, ERAS[ERA_ORDER[i - 1]].maps[4]) || (Array.isArray(s.eraPass) && s.eraPass.includes(era));
 }
+const eraIsOpen = eraUnlocked;
 /** The map whose first win opens a plot ('' = open with the era). */
 export function plotNeeds(era: EraId, plot: PlotId): string[] {
   const m = ERAS[era].maps;

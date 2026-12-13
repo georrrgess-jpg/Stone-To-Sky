@@ -24,6 +24,8 @@ export const EARLY_AFTER = 12;
 /** Seconds between calling a wave early and its first group setting out. */
 export const EARLY_GAP = 1;
 const PUSH_DECAY = Math.pow(0.5, DT / PUSH_HALF);
+/** Road distance (px) before a streetcar crossing in which units stop while the car passes. */
+export const CROSS_BAND = 34;
 
 export type Mode = 'story' | 'replay' | 'test' | 'run' | 'weekly' | 'preview';
 export interface BattleConfig {
@@ -145,7 +147,7 @@ export function normalizeState(st: State): State {
   return st;
 }
 
-const PROJ_SPEED: Record<string, number> = { stone: 430, arrow: 620, javelin: 520, musket: 1500, ball: 520, shell: 900, net: 560 };
+const PROJ_SPEED: Record<string, number> = { stone: 430, arrow: 620, javelin: 520, musket: 1500, ball: 520, shell: 900, net: 560, axe: 560, firearrow: 620, water: 700 };
 
 function rnd(st: State): number {
   let t = (st.rng = (st.rng + 0x6d2b79f5) | 0);
@@ -422,7 +424,7 @@ export class Battle {
     if (this.st.phase !== 'wave') return false;
     if (t.def !== 'railcart') return false;
     const shed = this.supportOf(t);
-    return (t.lvl === 2 && t.branch === 0 && t.midMove === 0) || (!!shed && shed.def === 'trainshed' && shed.uses === 0);
+    return (t.lvl === 2 && t.branch === 0 && t.midMove === 0) || (!!shed && TOWER[shed.def].support === 'trainshed' && shed.uses === 0);
   }
   move(id: number, siteId: string): boolean {
     const t = this.tower(id), site = this.site(siteId);
@@ -703,7 +705,7 @@ export class Battle {
   }
   private onTide() {
     this.emit({ type: 'tide', n: this.st.tide });
-    for (const s of this.st.towers) if (s.def === 'dockcrane') for (const id of s.links) { const t = this.tower(id); if (t) { t.cd = 0; t.boostT = 2; this.emit({ type: 'boost', x: t.x, y: t.y }); } }
+    for (const s of this.st.towers) if (TOWER[s.def].support === 'dockcrane') for (const id of s.links) { const t = this.tower(id); if (t) { t.cd = 0; t.boostT = 2; this.emit({ type: 'boost', x: t.x, y: t.y }); } }
   }
 
   private cleanHeld() {
@@ -732,7 +734,7 @@ export class Battle {
         const d = Math.min(e.push, 260 * DT); e.push -= d; e.s = Math.max(0, e.s - d);
       } else if (e.stun > 0) e.stun -= DT;
       else if (e.paused > 0) e.paused -= DT;
-      else if (!e.held && !this.jammed(e)) {
+      else if (!e.held && !this.jammed(e) && !this.crossWait(e)) {
         let v = e.spd * Math.max(SLOW_FLOOR, e.slowF);
         if (e.role !== 'boss') for (const b of bosses) if (Math.hypot(b.x - e.x, b.y - e.y) < BOSS_AURA) { v *= BOSS_HASTE; break; }
         if (e.mark > 0 && (e.role === 'runner' || e.role === 'scout' || e.role === 'courier')) v *= 0.8;
@@ -790,6 +792,28 @@ export class Battle {
     return false;
   }
 
+  /** Streetcar crossings (Jazz Age): road distance of each crossing on a route, worked out once. */
+  private crossS: Record<string, number> | null = null;
+  /**
+   * Seconds a unit still has to wait at a streetcar crossing (0 = free to walk). Land units other than bosses that
+   * are within CROSS_BAND px before a crossing wait while the car passes: every `period` s of battle clock the car
+   * takes `dur` s, shifted by `off`. Deterministic: it only reads the wave clock.
+   */
+  crossWait(e: Enemy): number {
+    const cs = this.map.crossings;
+    if (!cs || !cs.length || e.role === 'boss' || e.lane !== 'land') return 0;
+    if (!this.crossS) { this.crossS = {}; for (const c of cs) { const r = this.routes[this.routeIndex(c.route)]; this.crossS[c.id] = c.at * r.len; } }
+    const rid = this.routes[e.r].id;
+    for (const c of cs) {
+      if (c.route !== rid) continue;
+      const at = this.crossS[c.id];
+      if (e.s < at - CROSS_BAND || e.s >= at) continue;
+      const ph = (((this.st.waveT + c.off) % c.period) + c.period) % c.period;
+      if (ph < c.dur) return c.dur - ph;
+    }
+    return 0;
+  }
+
   /** Shield factor from nearby guards or a formation. They never stack: the stronger one applies. Guards do not shield guards. */
   shieldOf(e: Enemy): number {
     let f = 1;
@@ -816,7 +840,7 @@ export class Battle {
     const ap = t ? this.stats(t).ap || 0 : 0;
     let d = mitigate(hit, this.armorOf(e) - ap * this.armorMul) * k;
     d *= this.shieldOf(e);
-    if (e.mark > 0) { d *= MARK_BONUS; if (t) { const sup = this.supportOf(t); if (sup && sup.def === 'controlroom') d *= 1.2; } }
+    if (e.mark > 0) { d *= MARK_BONUS; if (t) { const sup = this.supportOf(t); if (sup && TOWER[sup.def].support === 'controlroom') d *= 1.2; } }
     const removed = Math.min(e.hp, d);
     e.hp -= d; e.hitT = this.st.tick;
     const line = this.entry(key, t ? t.def : key === 'hazard' ? 'hazard' : this.st.dmg[key]?.def || 'other');
@@ -864,6 +888,8 @@ export class Battle {
     if (s.slow && TOWER[t.def].kind !== 'zone') { if (!e.zt.includes(t.id)) { e.zt.push(t.id); this.proof(t, 'slowed'); } e.slowF = Math.max(SLOW_FLOOR, Math.min(e.slowF, s.slow)); e.slowT = Math.max(e.slowT, s.slowT || 1); }
     if (s.push) { const k = e.role === 'boss' ? 0.25 : e.role === 'heavy' ? 0.5 : 1; if (this.pushBack(e, s.push * k) > 0) this.proof(t, 'push'); }
     if (s.mark) { if (e.mark <= 0) this.proof(t, 'marked'); e.mark = Math.max(e.mark, s.mark); }
+    // fire arrows (Norse beacon): a direct hit from a tower with burn and no burning patch sets the unit alight
+    if (s.burn && !s.patch && TOWER[t.def].kind !== 'zone' && e.hp > 0) this.ignite(e, s.burn, s.burnT || 2, t);
   }
   /** Where a unit will be `secs` from now (road position + speed x time, counting stun, holds, pushes and slows). */
   predict(e: Enemy, secs: number): { x: number; y: number } {
@@ -873,6 +899,7 @@ export class Battle {
     t -= e.push / 260;
     if (t > 0 && e.stun > 0) t -= e.stun;
     if (t > 0 && e.paused > 0) t -= e.paused;
+    if (t > 0) t -= this.crossWait(e);
     if (t > 0) {
       const slowed = Math.min(t, Math.max(0, e.slowT));
       s += e.spd * (Math.max(SLOW_FLOOR, e.slowF) * slowed + (t - slowed));
@@ -927,7 +954,7 @@ export class Battle {
   private takeBonus(t: Tower): number {
     if (t.bonus > 0) { t.bonus = 0; this.emit({ type: 'boost', x: t.x, y: t.y }); return 2; }
     const sup = this.supportOf(t);
-    if (sup && sup.def === 'storehouse' && t.idle >= TOWER.storehouse.base.cd) { this.emit({ type: 'boost', x: t.x, y: t.y }); return 2; }
+    if (sup && TOWER[sup.def].support === 'storehouse' && t.idle >= TOWER[sup.def].base.cd) { this.emit({ type: 'boost', x: t.x, y: t.y }); return 2; }
     return 1;
   }
   private vs(s: TStats, e: Enemy, t: Tower): number {

@@ -3,7 +3,7 @@ module.exports = async (page, shot, errs) => {
   const touch = process.env.MOUSE ? false : true;
   const tapEl = async (el) => touch ? el.tap() : el.click();
   const tapSel = async (sel) => tapEl(await page.$(sel));
-  await require('./progress.cjs')(page, 4);
+  await require('./progress.cjs')(page, 5); // through the Middle Ages (fifth era)
   await page.evaluate(() => { const a = window.stoneToSky; a.startBattle({ mapId: 'mill_creek', mode: 'replay', seed: 5, roster: a.dev.meta.rosterFor(a.save, 'mill_creek') }); });
   await page.waitForTimeout(600);
   let s = await L.state(); const sup0 = s.supplies;
