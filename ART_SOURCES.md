@@ -269,3 +269,15 @@ Contents in brief:
 **Sound effects** (mirelo_text_to_audio, 0.5 credits each, 16 generated = 8 credits). Written to `assets/audio/sfx/` at -14 LUFS, 64 kbps mono: arrow, boss, build, cannon, chest, gate, hit, poof, reveal, sell, upgrade, wave, zap. The first sell, click and place clips came back silent (RMS below -50 dB); sell was regenerated (7365339f-da9f-4bfb-8f08-8756af1a4142), click and place stay synthesised in code. Effect job ids: build 452b8d4e, upgrade 19c218a3, wave a44c5688, poof 97bb18c7, boss 1fc89dc4, arrow 0396ed40, cannon f9f10d96, zap eb8bfd09, hit 8288099e, chest f5de0a2f, reveal 9546b3b7, gate ce424107.
 
 Total for this batch: about 73 credits.
+
+### Fourth batch: calm between-wave music
+
+Three 45-second instrumental layers made with elevenlabs_music_v2_5 through Higgsfield, played while you plan between waves so long sessions are easier on the ear. Each asks for D major, 84 BPM, a slow relaxed take on the same climbing four-bar melody, no harsh highs or big build, and a seamless loop ending.
+
+| File | Instruments asked for | Job |
+| --- | --- | --- |
+| `plan_early.mp3` | lute, nylon guitar, hand drum, wooden flute | 43b8628e-8714-4db6-b220-3326e20ff2ac |
+| `plan_mid.mp3` | harp, pizzicato strings, clarinet, brushes, horn pad | 0d0d0bf2-cf24-4eec-8d84-231ee71173d0 |
+| `plan_late.mp3` | electric piano, celesta, brushed kit, upright bass, muted trumpet | 040a64bb-6c6a-4006-be88-da2657cab2c7 |
+
+Processed by `tools/audio/process.sh` to -18 LUFS (about -17.5 measured), 96 kbps. 135 s × 0.145 ≈ 19.6 credits.
