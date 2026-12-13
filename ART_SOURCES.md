@@ -235,3 +235,37 @@ Contents in brief:
 - **renaissance**: crossbow loggia, pike square, sun mirror, fireworks cart, printing house; finals Arbalest Pair / Great Arbalest, More Pikes / Long Pikes, Wide Mirror / Twin Mirrors, Grand Finale / Big Bloom; marble gate; Great Dome. Valley: stucco hill city with a cathedral dome, inventor's water-wheel workshop, arched bridge with shops, formal garden and vineyard.
 - **jazz**: biplane hangar, klaxon tower, fire engine, airship mooring mast, art deco garage; finals Two Planes / Fast Climb, Wide Horn / Twin Horns, Big Tank / Two Hoses, Bigger Blimp / Two Blimps; sunburst gate; Grand Theatre. Valley: cream art deco town, airship on a mast, boathouse, steel arch bridge with a streetcar, bandstand park and victory garden.
 - Collectibles as listed in `src/data` (12 per era, the last of each is the era's legendary).
+
+## Third batch: painted enemies, soundtrack and sound effects
+
+**Enemies.** Same model and settings as the tower sheets (nano_banana_3, 16:9, 2k, PNG, transparent background), with SHEET_MIDDLE as the style reference. One 4 × 2 sheet per era, in this order: runner, guard, scout, heavy, courier, boss, boat, second runner. `tools/art/process.py` slices them into `assets/enemies/<era>.webp` with keys `enemy_<era>_<role>` (people at most 200 px on the long side, boss 300, boat 260). The first Stone Age sheet gave the chief a feathered war bonnet; it was edited (job c4777c33) to a bone-and-horn crown and the scout's feather band to a leather one. 12 images × 0.75 = 9 credits.
+
+| Era | Job id |
+|---|---|
+| stone (edited) | c4777c33-210c-4e2e-8497-f47ee29863d8 (from 0d3cf184-c64a-491b-a79e-a4a2a21e1930) |
+| bronze | d97d64a5-ac46-4c5f-9b46-4cbee5505d44 |
+| ancient | 57220ee2-8e41-4af4-808e-1eee2527c537 |
+| norse | 8bffec4d-85db-4999-8885-307482e0ba61 |
+| middle | 7d5ad2d1-4f43-4c53-b726-87432867887f |
+| renaissance | 4db6b6a3-4366-48ef-9bec-06bb23a192bf |
+| sail | 164912b8-410d-4899-92bd-21f6c95a65a4 |
+| steam | 323af429-1508-4f83-a195-c3cb026669ff |
+| jazz | 1fd6318f-c7cb-4506-9878-5e481c8a9e24 |
+| modern | 0d8ff5b9-f0c2-4316-b501-ff5d1f57c259 |
+| future | 4da1ae9e-c88b-4f40-a6e2-711bf02eb392 |
+
+**Music** (elevenlabs_music_v2_5 through Higgsfield, instrumental, about 0.145 credits a second, 57 credits in all). Every prompt names the same key (D), the same "heroic climbing four-bar melody" and seamless-loop ending so the set reads as one score; the model does not guarantee a shared melody. `tools/audio/process.sh` trims trailing silence, matches loudness to -16 LUFS and writes 96 kbps MP3s to `assets/audio/music/`.
+
+| File | Use | Length | Job id |
+|---|---|---|---|
+| theme.mp3 | home, menus | 90 s | 20c8f52f-5ffc-4823-bb9f-5afc8a34e039 |
+| battle_early.mp3 | Stone, Bronze, Ancient, Norse battles | 75 s | 08701e96-76cb-4b53-9d9a-e12b9d6c6b83 |
+| battle_mid.mp3 | Middle, Renaissance, Sail, Steam battles | 75 s | 1d5dd429-c8b2-42af-93f2-ef45493b1b22 |
+| battle_late.mp3 | Jazz, Modern, Future battles | 72 s | c7fd9116-f218-4aa2-ad57-dbafc1a1e992 |
+| boss.mp3 | boss on the field, finales | 59 s | a5939369-521d-4a2d-ae25-30645e88189c |
+| victory.mp3 | win sting | 9 s | 9c641b48-a5a7-469c-b9e6-4ceff1ffc305 |
+| defeat.mp3 | loss sting | 7 s | a47323ef-b526-4adf-84cc-67d9cc5e33c2 |
+
+**Sound effects** (mirelo_text_to_audio, 0.5 credits each, 16 generated = 8 credits). Written to `assets/audio/sfx/` at -14 LUFS, 64 kbps mono: arrow, boss, build, cannon, chest, gate, hit, poof, reveal, sell, upgrade, wave, zap. The first sell, click and place clips came back silent (RMS below -50 dB); sell was regenerated (7365339f-da9f-4bfb-8f08-8756af1a4142), click and place stay synthesised in code. Effect job ids: build 452b8d4e, upgrade 19c218a3, wave a44c5688, poof 97bb18c7, boss 1fc89dc4, arrow 0396ed40, cannon f9f10d96, zap eb8bfd09, hit 8288099e, chest f5de0a2f, reveal 9546b3b7, gate ce424107.
+
+Total for this batch: about 73 credits.
