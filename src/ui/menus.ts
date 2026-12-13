@@ -1,18 +1,20 @@
 // Towers, Chests, Challenges, Settings and Timeline panels shown over the valley.
-import type { EraId, Tier } from '../types';
+import type { EraId, Role, Tier } from '../types';
 import { ERA_ORDER } from '../types';
 import { audio } from '../audio';
-import { ERAS, ITEM, itemsOfEra } from '../data/eras';
+import { ENEMY, ERAS, ITEM, itemsOfEra } from '../data/eras';
 import { TEST, WEEKLIES, featuredWeekly, previewConfig, testConfig, weeklyConfig } from '../data/challenges';
 import { TOWER } from '../data/towers';
+import { MAPS } from '../data/maps';
 import {
   Pending, Save, chestOdds, chestSources, cleared, equip, eraIsNew, eraOpen, eraseSave, eraStars, hasBadge, hasBanner, interruptedReveal, isEquipped, isPick,
   liveRandom, markViewed, newSave, openChest, runsOpen, startRun, unowned,
 } from '../meta/save';
 import { bgPath, spriteEl, spriteRect, image } from '../render/assets';
-import { ERA_LANDMARK, ERA_NAME, finalLine, finalName, itemName, itemPlace, mapName, t, towerLine, towerName } from '../strings';
+import { ERA_LANDMARK, ERA_NAME, ROLE_TEXT, finalLine, finalName, itemName, itemPlace, mapName, t, towerLine, towerName } from '../strings';
+import { roleBadges } from '../sim/battle';
 import { TIER_COLOR, chestSVG, playReveal, tierSymbol } from './chestart';
-import { btn, clear, h, icon, showOnTab } from './dom';
+import { altBoss, badgeIcons, btn, clear, foeName, h, icon, roleChip, roleTag, scrollTabs, setSkin, showOnTab, towerRoles } from './dom';
 import type { HomeScreen } from './home';
 
 function page(home: HomeScreen, title: string, cls: string, head: (Node | null)[], body: Node[]): HTMLElement {
@@ -27,8 +29,8 @@ function page(home: HomeScreen, title: string, cls: string, head: (Node | null)[
   return el;
 }
 function eraTabs(s: Save, cur: EraId, pick: (e: EraId) => void, note?: (e: EraId) => string): HTMLElement {
-  return h('div', { class: 'tabs', role: 'tablist' }, ERA_ORDER.map((e) => h('button', { class: 'tab' + (e === cur ? ' on' : '') + (eraOpen(s, e) ? '' : ' dim'), type: 'button', role: 'tab', 'aria-selected': String(e === cur), 'data-era': e, onclick: () => pick(e) }, ERA_NAME[e],
-    eraIsNew(s, e) ? h('span', { class: 'new-tag' }, t('tl.new')) : null, note && note(e) ? h('i', { class: 'badge' }, note(e)) : null)));
+  return scrollTabs(h('div', { class: 'tabs era-tabs', role: 'tablist' }, ERA_ORDER.map((e) => h('button', { class: 'tab' + (e === cur ? ' on' : '') + (eraOpen(s, e) ? '' : ' dim'), type: 'button', role: 'tab', 'aria-selected': String(e === cur), 'data-era': e, onclick: () => pick(e) }, ERA_NAME[e],
+    eraIsNew(s, e) ? h('span', { class: 'new-tag' }, t('tl.new')) : null, note && note(e) ? h('i', { class: 'badge' }, note(e)) : null))));
 }
 
 // ── Towers ───────────────────────────────────────────────────────────────────
@@ -36,6 +38,7 @@ export function openTowers(home: HomeScreen, era?: EraId) {
   const app = home.app, s = app.save;
   const cur = era && ERAS[era] ? era : home.era;
   const e = ERAS[cur];
+  setSkin(cur);
   const lockedBy = (id: string) => { const d = TOWER[id]; if (d.slot <= 1) return ERA_ORDER.indexOf(cur) ? ERAS[ERA_ORDER[ERA_ORDER.indexOf(cur) - 1]].maps[4] : ''; return d.slot === 3 ? e.maps[1] : e.maps[0]; };
   const cards = [...e.towers, e.support].map((id) => {
     const d = TOWER[id], has = s.towers.includes(id);
@@ -48,13 +51,13 @@ export function openTowers(home: HomeScreen, era?: EraId) {
       acts.append(btn(s.goal === id ? t('pinned') : t('pin'), 'ghost' + (s.goal === id ? ' on' : ''), () => { s.goal = s.goal === id ? '' : id; app.persist(); openTowers(home, cur); }, 'pin'));
     }
     return h('article', { class: 'tcard' + (has ? '' : ' locked') },
-      h('div', { class: 'tcard-top' }, spriteEl(id, 84, 78), h('div', null, h('h3', null, towerName(id)), h('p', null, towerLine(id)), h('span', { class: 'card-cost' }, icon('supplies', 13), String(d.cost)),
+      h('div', { class: 'tcard-top' }, spriteEl(id, 84, 78), h('div', null, h('h3', null, towerName(id)), h('span', { class: 'rtags' }, towerRoles(id).map((r) => roleTag(r))), h('p', null, towerLine(id)), h('span', { class: 'card-cost' }, icon('supplies', 13), String(d.cost)),
         has ? null : h('small', { class: 'lockline' }, icon('lock', 12), lockedBy(id) ? t('tw.lockedBy', { name: mapName(lockedBy(id)) }) : t('locked')))),
       finals.length ? h('div', { class: 'finals' }, finals) : null,
       d.kind !== 'support' && !hasBanner(s, id) ? h('small', { class: 'muted' }, t('tw.testNeedsBanner')) : null,
       acts);
   });
-  page(home, t('tw.title'), 'towers', [], [eraTabs(s, cur, (x) => openTowers(home, x)), h('div', { class: 'tgrid' }, cards)]);
+  page(home, t('tw.title'), 'towers', [btn(t('nav.guide'), 'ghost head-b', () => openGuide(home, cur), 'book')], [eraTabs(s, cur, (x) => openTowers(home, x)), h('div', { class: 'tgrid' }, cards)]);
 }
 
 // ── Chests ───────────────────────────────────────────────────────────────────
@@ -73,6 +76,7 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
   const cur: EraId = interrupted ? interrupted.era : era && ERAS[era] ? era : ERA_ORDER.find((x) => s.chests[x].unopened > 0) || home.era;
   const c = s.chests[cur];
   const items = itemsOfEra(cur);
+  setSkin(cur);
   let busy = false;
   audio.playMusic('chests');
   const again = () => openChests(home, cur);
@@ -163,6 +167,39 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
   if (interrupted || autoOpen) setTimeout(() => openOne(again), 50);
 }
 
+// ── Field Guide ──────────────────────────────────────────────────────────────
+const FOES: Role[] = ['runner', 'scout', 'guard', 'heavy', 'courier', 'boss'];
+/** How to play, then every tower of an age (painted, name, role, what it does) and its enemies (painted, the age's
+ *  name for them, badges, how to stop them). Reached from the book button on the valley and from the Towers page. */
+export function openGuide(home: HomeScreen, era?: EraId) {
+  const app = home.app, s = app.save;
+  const cur = era && ERAS[era] ? era : home.era;
+  const e = ERAS[cur];
+  setSkin(cur);
+  const how: [string, string][] = [['towers', 'guide.h.build'], ['play', 'guide.h.wave'], ['up', 'guide.h.upgrade'], ['sell', 'guide.h.sell'], ['gate', 'guide.h.gate'], ['flag', 'guide.h.project'], ['star', 'guide.h.stars'], ['info', 'guide.h.hold']];
+  const towers = [...e.towers, e.support].map((id) => {
+    const d = TOWER[id], has = s.towers.includes(id);
+    return h('article', { class: 'gd-card' + (has ? '' : ' locked') },
+      h('div', { class: 'gd-art' }, spriteEl(id, 70, 66)),
+      h('div', { class: 'gd-text' }, h('b', null, towerName(id)), h('span', { class: 'rtags' }, towerRoles(id).map((r) => roleTag(r))), h('p', null, towerLine(id)),
+        h('span', { class: 'gd-meta' }, h('span', { class: 'card-cost' }, icon('supplies', 13), String(d.cost)), has ? null : h('span', { class: 'tag' }, icon('lock', 11), t('guide.locked'))),
+        d.finals.length ? h('small', null, t('guide.finals') + ': ' + finalName(id, 0) + ' · ' + finalName(id, 1)) : null));
+  });
+  const fin = MAPS[e.maps[e.maps.length - 1]], rule = fin ? fin.rule : undefined; // the age's only story boss is on its finale
+  const foes = FOES.map((r) => {
+    const bd = roleBadges(r), leak = ENEMY[r].leak;
+    return h('article', { class: 'gd-card gd-foe' },
+      h('div', { class: 'gd-art' }, roleChip(r, cur, r === 'boss' ? 66 : 56, r === 'boss' && altBoss(rule))),
+      h('div', { class: 'gd-text' }, h('b', null, foeName(cur, r, rule)),
+        h('span', { class: 'gd-meta' }, bd.map((x) => h('span', { class: 'tag' }, badgeIcons([x], 12), t('badge.' + x))), h('span', { class: 'tag' }, icon('gate', 12), t('guide.costsGate', { n: leak }))),
+        h('p', null, ROLE_TEXT[r] ? ROLE_TEXT[r][2] : '')));
+  });
+  page(home, t('guide.title'), 'guide', [], [eraTabs(s, cur, (x) => openGuide(home, x)),
+    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('info', 14), t('guide.how')), h('div', { class: 'gd-how' }, how.map(([ic, k]) => h('div', { class: 'gd-step' }, icon(ic, 18), h('span', null, t(k)))))),
+    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('towers', 14), t('guide.towers') + ' · ' + ERA_NAME[cur]), h('div', { class: 'gd-grid' }, towers)),
+    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('skull', 14), t('guide.enemies') + ' · ' + ERA_NAME[cur]), h('div', { class: 'gd-grid' }, foes), h('small', { class: 'muted' }, t('guide.boat')))]);
+}
+
 // ── Challenges ───────────────────────────────────────────────────────────────
 let challengeTab = 'tests';
 let runPick: string[] = [];
@@ -173,12 +210,21 @@ export function openChallenges(home: HomeScreen, tab?: string) {
   const tabs = h('div', { class: 'tabs' }, [['tests', t('cl.tests')], ['runs', t('cl.runs')], ['weekly', t('weekly')]].map(([id, label]) => h('button', { class: 'tab' + (challengeTab === id ? ' on' : ''), type: 'button', onclick: () => openChallenges(home, id) }, label)));
   let body: Node;
   if (challengeTab === 'tests') {
-    body = h('div', { class: 'list' }, ERA_ORDER.filter((e) => eraOpen(s, e)).flatMap((e) => [h('h3', null, ERA_NAME[e]), ...ERAS[e].towers.map((id) => {
-      const tt = TEST[id], has = s.towers.includes(id), open = has && hasBanner(s, id);
-      return h('div', { class: 'lrow' + (s.tests[id] ? ' done' : '') }, spriteEl(id, 50, 46), h('span', null, h('b', null, towerName(id)), h('small', null, mapName(tt.map) + ' · ' + t('cl.budget', { n: tt.budget }))),
-        s.tests[id] ? h('span', { class: 'tag gold' }, icon('check', 14), t('cl.solved')) : null,
-        open ? btn(s.tests[id] ? t('replay') : t('play'), s.tests[id] ? 'ghost' : 'primary', () => app.startBattle(testConfig(id, seed())), 'play') : h('small', { class: 'muted' }, icon('lock', 12), has ? t('cl.testLocked') : t('locked')));
-    })]));
+    // playable tests get a full row; the locked ones of an age fold into one line with their towers in a small stack
+    body = h('div', { class: 'list' }, ERA_ORDER.filter((e) => eraOpen(s, e)).flatMap((e) => {
+      const ids = ERAS[e].towers, isOpen = (id: string) => s.towers.includes(id) && hasBanner(s, id);
+      const shut = ids.filter((id) => !isOpen(id));
+      const rows: Node[] = ids.filter(isOpen).map((id) => {
+        const tt = TEST[id];
+        return h('div', { class: 'lrow' + (s.tests[id] ? ' done' : ' ready') }, spriteEl(id, 50, 46), h('span', null, h('b', null, towerName(id)), h('small', null, mapName(tt.map) + ' · ' + t('cl.budget', { n: tt.budget }))),
+          s.tests[id] ? h('span', { class: 'tag gold' }, icon('check', 14), t('cl.solved')) : null,
+          btn(s.tests[id] ? t('replay') : t('play'), s.tests[id] ? 'ghost' : 'primary', () => app.startBattle(testConfig(id, seed())), 'play'));
+      });
+      if (shut.length) rows.push(h('div', { class: 'lrow locked-group' }, h('span', { class: 'lg-stack' }, shut.map((id) => spriteEl(id, 34, 30))),
+        h('span', null, h('b', null, t('cl.groupN', { n: shut.length })), h('small', null, shut.map(towerName).join(' · '))),
+        h('small', { class: 'muted' }, icon('lock', 12), shut.every((id) => s.towers.includes(id)) ? t('cl.groupBanner') : t('cl.groupTower'))));
+      return [h('h3', null, ERA_NAME[e]), ...rows];
+    }));
   } else if (challengeTab === 'runs') {
     if (!runsOpen(s)) body = h('p', { class: 'empty' }, icon('lock', 18), t('cl.runLocked'));
     else {
@@ -226,14 +272,29 @@ export function openSettings(home: HomeScreen) {
     const b = h('button', { class: 'switch' + (on() ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(on()), onclick: () => { st[key] = !st[key]; app.applySettings(); app.persist(); b.classList.toggle('on', on()); b.setAttribute('aria-checked', String(on())); app.sfx('tap'); } }, h('i'));
     return h('label', { class: 'srow' }, h('span', null, label), b);
   };
-  const slider = (label: string, key: 'music' | 'sfx', id: string) => h('label', { class: 'srow', for: id }, h('span', null, label), h('input', { type: 'range', id, min: 0, max: 100, value: Math.round(st[key] * 100), oninput: (e: Event) => { st[key] = parseInt((e.target as HTMLInputElement).value, 10) / 100; app.applySettings(); }, onchange: () => { app.persist(); if (key === 'sfx') app.sfx('coin'); } }));
+  // Music and Sounds: each has its own switch and volume slider
+  const audioRow = (label: string, volLabel: string, key: 'music' | 'sfx', onKey: 'musicOn' | 'sfxOn', id: string) => {
+    const on = () => st[onKey] && !st.mute;
+    const range = h('input', { type: 'range', id, min: 0, max: 100, value: Math.round(st[key] * 100), 'aria-label': volLabel, style: 'width:min(170px, 30vw)' + (on() ? '' : ';opacity:.45'),
+      oninput: (e: Event) => { st[key] = parseInt((e.target as HTMLInputElement).value, 10) / 100; app.applySettings(); },
+      onchange: () => { app.persist(); if (key === 'sfx') app.sfx('coin'); } }) as HTMLInputElement;
+    const sw = h('button', { class: 'switch' + (on() ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(on()), 'aria-label': label, 'data-audio': onKey,
+      onclick: () => {
+        const next = !on(); st[onKey] = next;
+        if (next && st.mute) { st.mute = false; } // an old full mute gives way to the switch that was turned on
+        app.applySettings(); app.persist();
+        sw.classList.toggle('on', on()); sw.setAttribute('aria-checked', String(on())); range.style.opacity = on() ? '' : '.45';
+        app.sfx('tap');
+      } }, h('i'));
+    return h('div', { class: 'srow srow-audio' }, h('label', { for: id }, label), h('span', { style: 'display:flex;align-items:center;gap:12px' }, range, sw));
+  };
   const erase = h('div', { class: 'srow' });
   const ask = () => { clear(erase); erase.append(h('span', null, t('set.resetAsk')), h('div', { class: 'row' }, btn(t('set.resetYes'), 'ghost danger', () => { eraseSave(); app.save = newSave(); app.applySettings(); home.app.home(); }), btn(t('back'), 'ghost', idle))); };
   const idle = () => { clear(erase); erase.append(h('span', null, t('set.reset')), btn(t('set.reset'), 'ghost danger', ask)); };
   idle();
   const tips = h('div', { class: 'srow' }, h('span', null, t('tip.reset')), btn(t('tip.reset'), 'ghost', () => { for (const k of Object.keys(app.save.seen)) if (k.startsWith('tip:')) delete app.save.seen[k]; app.persist(); app.toast(t('tip.resetDone')); }, 'info'));
   page(home, t('set.title'), 'settings', [], [h('div', { class: 'list narrow' },
-    slider(t('set.musicVol'), 'music', 'set-music'), slider(t('set.soundVol'), 'sfx', 'set-sfx'), toggle(t('set.sound'), 'mute', true), toggle(t('set.haptics'), 'haptics'),
+    audioRow(t('set.music'), t('set.musicVol'), 'music', 'musicOn', 'set-music'), audioRow(t('set.sounds'), t('set.soundVol'), 'sfx', 'sfxOn', 'set-sfx'), toggle(t('set.haptics'), 'haptics'),
     toggle(t('set.reduced'), 'reduced'), toggle(t('set.contrast'), 'contrast'), toggle(t('set.speed'), 'fast'), tips, erase, h('p', { class: 'muted' }, t('set.credits')), h('p', { class: 'muted' }, t('line.speedKept')))]);
 }
 
@@ -244,8 +305,8 @@ export function openTimeline(home: HomeScreen) {
     const open = eraOpen(s, e), er = ERAS[e];
     const nextTower = [...er.towers, er.support].find((id) => !s.towers.includes(id));
     const fresh = eraIsNew(s, e);
-    return h('button', { class: 'era-card' + (open ? '' : ' locked') + (e === home.era ? ' on' : '') + (fresh ? ' fresh' : ''), type: 'button', 'data-era': e, style: `background-image:linear-gradient(180deg, rgba(40,20,50,0) 30%, rgba(40,20,50,0.88) 78%), url(assets/${bgPath(e)})`, onclick: () => { if (!open) { app.toast(t('tl.locked', { name: mapName(ERAS[ERA_ORDER[i - 1]].maps[4]) })); return; } home.setEra(e); home.close(); } },
-      h('span', { class: 'era-year' }, er.year), open ? null : h('span', { class: 'era-lock' }, icon('lock', 22)), fresh ? h('span', { class: 'new-tag' }, t('tl.new')) : null,
+    return h('button', { class: 'era-card' + (open ? '' : ' locked') + (e === home.era ? ' on' : '') + (fresh ? ' fresh' : ''), type: 'button', 'data-era': e, style: `--trim:${app.trim(e)};background-image:linear-gradient(180deg, rgba(40,20,50,0) 30%, rgba(40,20,50,0.88) 78%), url(assets/${bgPath(e)})`, onclick: () => { if (!open) { app.toast(t('tl.locked', { name: mapName(ERAS[ERA_ORDER[i - 1]].maps[4]) })); return; } home.setEra(e); home.close(); } },
+      h('span', { class: 'era-year' }, er.year), open ? null : h('span', { class: 'era-lock' }, icon('lock', 22)), e === home.era ? h('span', { class: 'era-here' }, icon('pin', 12), t('tl.here')) : null, fresh ? h('span', { class: 'new-tag' }, t('tl.new')) : null,
       h('span', { class: 'era-info' }, h('b', null, ERA_NAME[e]), h('small', null, icon('star', 12), eraStars(s, e) + '/15' + (hasBadge(s, e) ? ' · ' + t('res.badge') : '')),
         h('small', null, t('tl.landmark') + ': ' + ERA_LANDMARK[e][0] + (hasBadge(s, e) ? ' (' + ERA_LANDMARK[e][1 + (s.landmark[e] || 0)] + ')' : '')),
         nextTower && open ? h('small', null, t('tl.next') + ': ' + towerName(nextTower)) : null));

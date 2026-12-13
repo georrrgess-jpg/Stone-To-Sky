@@ -1,7 +1,32 @@
 // Baked figure sprites: one small canvas per (role, skin variant, frame, pose, boat, flash) at the current zoom.
 // Figures are painted once with paths and then drawn with drawImage (TD brief 8: bake once).
 import type { EraId } from '../types';
-import { FigRole, figureBox, paintFigure } from './figures';
+import { SPRITES, SpriteRect } from '../gen/sprites';
+import { image, loaded } from './assets';
+import { EnemyLook, FigRole, figureBox, paintFigure } from './figures';
+
+/** Painted sprite variants: plain, white (hit flash), frost (slowed), fire (burning), shield and haste halos. */
+export const TINT_NONE = 0, TINT_WHITE = 1, TINT_FROST = 2, TINT_FIRE = 3, TINT_SHIELD = 4, TINT_HASTE = 5;
+const TINT_COL = ['', '#fffaf0', '#7fc4ff', '#ff8a2a', '#a9d6ff', '#ff8a3a'];
+function mk(w: number, h: number) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; return cv; }
+/** A sheet region scaled to w × h, halving in steps so small sprites stay smooth instead of grainy. */
+function scaled(im: HTMLImageElement, r: SpriteRect, w: number, h: number): HTMLCanvasElement {
+  let src: CanvasImageSource = im, sx = r.x, sy = r.y, sw = r.w, sh = r.h;
+  while (sw / 2 > w * 1.6) {
+    const nw = Math.ceil(sw / 2), nh = Math.ceil(sh / 2), t = mk(nw, nh), tc = t.getContext('2d')!;
+    tc.imageSmoothingQuality = 'high'; tc.drawImage(src, sx, sy, sw, sh, 0, 0, nw, nh);
+    src = t; sx = 0; sy = 0; sw = nw; sh = nh;
+  }
+  const out = mk(w, h), oc = out.getContext('2d')!;
+  oc.imageSmoothingQuality = 'high'; oc.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+  return out;
+}
+/** The shape of an image filled with one colour. */
+function silhouette(src: HTMLCanvasElement, col: string): HTMLCanvasElement {
+  const out = mk(src.width, src.height), c = out.getContext('2d')!;
+  c.drawImage(src, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = col; c.fillRect(0, 0, out.width, out.height);
+  return out;
+}
 
 /** Walk-cycle frames per role. */
 export const FRAMES = 12;
@@ -24,6 +49,55 @@ export class FigCache {
     if (kq !== this.k || era !== this.era) { this.m.clear(); this.k = kq; this.era = era; this.count = 0; }
   }
   get scale() { return this.k; }
+
+  /**
+   * A painted enemy sprite prerendered at the current zoom (k canvas px per unit times the look's own scale), with a
+   * faint light rim, or one of its tinted variants: a white silhouette for hit flashes, frost, fire, and soft halos
+   * for shielded and hasted units. All variants of one sprite share the same box, so they overlay exactly.
+   * Null when this frame's baking budget is spent or the sheet is not loaded (draw from the sheet instead).
+   */
+  sprite(look: EnemyLook, tint: number): Baked | null {
+    const key = look.key + '#' + look.k + '#' + tint;
+    const hit = this.m.get(key);
+    if (hit) return hit;
+    const base = tint === TINT_NONE ? null : this.sprite(look, TINT_NONE);
+    if (tint !== TINT_NONE && !base) return null;
+    if (this.budget <= 0 || this.k <= 0) return null;
+    const r = SPRITES[look.key];
+    if (!r) return null;
+    const im = image(r.sheet);
+    if (!loaded(im)) return null;
+    this.budget--;
+    const s = this.k * look.k; // canvas px per atlas px
+    const pad = 5;
+    const iw = Math.max(1, Math.round(r.w * s)), ih = Math.max(1, Math.round(r.h * s));
+    const w = iw + pad * 2, h = ih + pad * 2;
+    const cv = mk(w, h), c = cv.getContext('2d')!;
+    if (tint === TINT_NONE) {
+      const body = scaled(im, r, iw, ih);
+      // rim: a light outline one pixel out, so dark sprites stay readable on dark roads and water
+      const sil = silhouette(body, '#fff6de');
+      const rim = mk(w, h), rc = rim.getContext('2d')!;
+      for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; rc.drawImage(sil, pad + Math.cos(a), pad + Math.sin(a)); }
+      c.globalAlpha = 0.35; c.drawImage(rim, 0, 0); c.globalAlpha = 1; // one flat pass, so the copies do not pile up
+      c.drawImage(body, pad, pad);
+    } else if (base) {
+      const col = TINT_COL[tint];
+      if (tint === TINT_SHIELD || tint === TINT_HASTE) { // soft halo: the silhouette spread out in rings, fading
+        const sil = silhouette(base.cv, col);
+        for (const [rad, al] of [[4, 0.14], [2.6, 0.24], [1.4, 0.36]]) {
+          c.globalAlpha = al;
+          for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; c.drawImage(sil, Math.cos(a) * rad, Math.sin(a) * rad); }
+        }
+        c.globalAlpha = 1;
+        c.globalCompositeOperation = 'destination-out'; c.drawImage(base.cv, 0, 0); c.globalCompositeOperation = 'source-over';
+      } else c.drawImage(silhouette(base.cv, col), 0, 0);
+    }
+    const b: Baked = { cv, ox: w / 2, oy: pad + ih, w, h };
+    this.m.set(key, b);
+    this.count++;
+    return b;
+  }
   has(key: string) { return this.m.has(key); }
 
   /** A baked sprite, or null when this frame's baking budget is spent. */

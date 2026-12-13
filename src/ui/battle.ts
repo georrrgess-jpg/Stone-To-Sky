@@ -8,10 +8,10 @@ import { TOWER, statsOf } from '../data/towers';
 import { Outcome, Reward, advanceRun, applyOutcome, cleared, liveRandom, nextStoryMap, rosterFor } from '../meta/save';
 import { BattleView } from '../render/world';
 import { spriteEl, towerSprite } from '../render/assets';
-import { Battle, DT, SPEEDS, Tower, roleBadges } from '../sim/battle';
+import { Battle, DT, Enemy, SPEEDS, Tower, roleBadges } from '../sim/battle';
 import { audio } from '../audio';
-import { ERA_LANDMARK, MAP_BUILDING, ROLE_TEXT, eraRoleName, finalLine, finalName, mapName, projectLine, projectName, roleName, t, towerLine, towerName } from '../strings';
-import { badgeIcons, btn, clear, h, icon, altBoss, roleChip, setText } from './dom';
+import { ERA_LANDMARK, MAP_BUILDING, ROLE_TEXT, eraRoleName, finalLine, finalName, mapName, projectLine, projectName, roleName, t, towerLine, towerName, towerShort } from '../strings';
+import { badgeIcons, btn, clear, h, icon, altBoss, roleChip, setText, setSkin, foeName, towerRoles, roleTag } from './dom';
 import { lastHarvest, withPerks } from '../meta/valley';
 import { harvestIcon } from './builder';
 import { Tips, TipSpec } from './tips';
@@ -61,6 +61,25 @@ function deltaChips(def: string, lvl: number, br: number, nl: number, nb: number
   for (const [k, label, fmt] of SPECIAL) add(label, a[k], b[k], fmt, k === 'slow');
   return h('span', { class: 'deltas' }, rows);
 }
+/** The same comparison as deltaChips, said in words: "Hits harder, reaches farther and attacks faster." */
+function plainFx(def: string, lvl: number, br: number, nl: number, nb: number): string {
+  const a = statsOf(def, lvl, br) as unknown as Record<string, number>, b = statsOf(def, nl, nb) as unknown as Record<string, number>;
+  const perSec = PER_SEC.has(TOWER[def].kind);
+  const out: string[] = [];
+  const cmp = (key: string, va: number | undefined, vb: number | undefined, lowBetter = false) => {
+    if (vb === undefined || va === vb || out.length >= 4) return;
+    const up = va === undefined || (lowBetter ? vb < va : vb > va);
+    if (up) out.push(t('fx.' + key)); else if (key === 'dmg' || key === 'range' || key === 'rate') out.push(t('fx.down.' + key));
+  };
+  cmp('dmg', a.dmg, b.dmg);
+  cmp('range', Math.round(a.range), Math.round(b.range));
+  if (!perSec && a.cd > 0 && b.cd > 0) cmp('rate', a.cd, b.cd, true);
+  for (const k of ['burst', 'crews', 'chain', 'pierce', 'ap', 'splash', 'stagger', 'slow', 'burn', 'mark', 'push', 'radius', 'guards', 'hold', 'uses']) cmp(k, a[k], b[k], k === 'slow');
+  if (!out.length) return '';
+  const last = out.pop()!;
+  const txt = out.length ? out.join(', ') + ' ' + t('fx.and') + ' ' + last : last;
+  return txt.charAt(0).toUpperCase() + txt.slice(1) + '.';
+}
 /** Current key numbers for the panel header line. */
 function statLine(def: string, lvl: number, br: number): HTMLElement {
   const s = statsOf(def, lvl, br), perSec = PER_SEC.has(TOWER[def].kind);
@@ -82,7 +101,7 @@ export class BattleScreen implements Screen {
   /** paused by a tip that waits for "Got it" */
   private held = false;
   private panelSx = 0;
-  private drag: { def: string; x: number; y: number; moved: boolean; id: number } | null = null;
+  private drag: { def: string; x: number; y: number; moved: boolean; id: number; held?: boolean } | null = null;
   private els: Record<string, HTMLElement> = {};
   private sig: Record<string, string> = {};
   private down: { x: number; y: number } | null = null;
@@ -94,6 +113,13 @@ export class BattleScreen implements Screen {
   private meterRows: { el: HTMLElement; key: string; spr: HTMLElement; name: HTMLElement; bar: HTMLElement; val: HTMLElement }[] = [];
   private roleQ: Role[] = [];
   private roleTimer = 0;
+  /** supplies counter: the number shown ticks toward the real one */
+  private supShown = -1; private supFrom = 0; private supTo = 0; private supT0 = 0;
+  /** tower card tooltip (hold on touch, hover with a mouse) */
+  private ttTimer = 0; private ttEl: HTMLElement | null = null;
+  /** enemy info card: the enemy shown and when the card leaves */
+  private foeId = 0; private foeTimer = 0;
+  private panelFlash = false;
 
   constructor(public app: App, b: Battle) {
     this.b = b;
@@ -101,25 +127,31 @@ export class BattleScreen implements Screen {
     this.speed = app.save.settings.fast ? 2 : 1;
     audio.setSpeed(this.speed);
     this.meterOn = !!app.save.seen['ui:meter'];
+    setSkin(era);
     this.view = { battle: b, selected: 0, placing: '', hoverSite: '', linkFor: 0, moving: 0, previewProject: -1, alpha: 1, trim: app.trim(era), crew: app.crew(era), contrast: app.save.settings.contrast, reduced: app.save.settings.reduced, prev: new Map(), hint: '' };
     const E = this.els;
     this.el = h('div', { class: 'battle' },
       (E.tl = h('div', { class: 'hud hud-tl' },
         h('div', { class: 'pill pill-map' }, h('b', null, mapName(b.map.id)), h('span', null, (E.waveN = h('span', null, '')), (E.stack = h('em', { class: 'stack hidden' }, ''))), (E.waveBar = h('i', { class: 'wave-bar' }, h('i')))))),
       h('div', { class: 'hud hud-tr' },
-        (E.sup = h('div', { class: 'pill pill-num pill-sup', title: t('supplies') }, icon('supplies', 22), (E.supN = h('b', null, '0')))),
-        (E.gate = h('div', { class: 'pill pill-num pill-gate', title: t('gateHealth') }, icon('gate', 22), (E.gateN = h('b', null, '0')))),
-        (E.speed = btn('1×', 'round speed', () => this.cycleSpeed(), undefined, { 'aria-label': t('speed'), title: t('speed') + ' (F)' })),
-        (E.meterB = btn(null, 'round meter-b', () => this.toggleMeter(), 'bars', { 'aria-label': t('meter'), title: t('meter') + ' (M)' })),
-        btn(null, 'round', () => this.pause(true), 'pause', { 'aria-label': t('pause') })),
-      (E.side = h('div', { class: 'side-l' }, (E.role = h('div', { class: 'newrole hidden', 'aria-live': 'polite', role: 'button', title: t('close') })), (E.meter = h('div', { class: 'meter hidden' })))),
+        (E.sup = h('div', { class: 'pill pill-num pill-sup', title: t('supplies') }, icon('supplies', 22), h('span', { class: 'pill-txt' }, (E.supN = h('b', null, '0')), h('small', null, t('cap.supplies'))))),
+        (E.gate = h('div', { class: 'pill pill-num pill-gate', title: t('gateHealth') }, icon('gate', 22), h('span', { class: 'pill-txt' }, (E.gateN = h('b', null, '0')), h('small', null, t('cap.gate'))))),
+        (E.speed = btn('1×', 'round speed capd', () => this.cycleSpeed(), undefined, { 'aria-label': t('speed'), title: t('speed') + ' (F)' })),
+        (E.meterB = btn(null, 'round meter-b capd', () => this.toggleMeter(), 'bars', { 'aria-label': t('meter'), title: t('meter') + ' (M)' })),
+        (E.pauseB = btn(null, 'round capd', () => this.pause(true), 'pause', { 'aria-label': t('pause') }))),
+      (E.side = h('div', { class: 'side-l' }, (E.role = h('div', { class: 'newrole hidden', 'aria-live': 'polite', role: 'button', title: t('close') })), (E.foe = h('div', { class: 'newrole foe-card hidden', role: 'button', title: t('close') })), (E.meter = h('div', { class: 'meter hidden' })))),
       (E.sideR = h('div', { class: 'side-r' })),
       (E.hint = h('div', { class: 'hint hidden' })),
       (E.rail = h('div', { class: 'rail' })),
       (E.bl = h('div', { class: 'hud hud-bl' })),
       (E.panel = h('div', { class: 'panel hidden' })),
+      (E.tag = h('div', { class: 'tw-tag hidden', 'aria-hidden': 'true' })),
       (E.tipHost = h('div', { class: 'tip-host' })),
       (E.over = h('div', { class: 'overlay hidden' })));
+    E.speedT = E.speed.lastElementChild as HTMLElement;
+    E.speed.append(h('small', { class: 'cap' }, t('cap.speed')));
+    E.meterB.append(h('small', { class: 'cap' }, t('cap.damage')));
+    E.pauseB.append(h('small', { class: 'cap' }, t('cap.pause')));
     this.tips = new Tips(app, E.tipHost);
     const cv = app.world.canvas;
     const on = <K extends keyof HTMLElementEventMap>(target: EventTarget, type: K, fn: (e: HTMLElementEventMap[K]) => void) => { target.addEventListener(type, fn as EventListener); this.off.push(() => target.removeEventListener(type, fn as EventListener)); };
@@ -132,6 +164,8 @@ export class BattleScreen implements Screen {
       const g = this.drag; if (!g || g.id !== (e as PointerEvent).pointerId) return;
       const pe = e as PointerEvent, v = this.view;
       if (!g.moved && Math.hypot(pe.clientX - g.x, pe.clientY - g.y) > 12) {
+        clearTimeout(this.ttTimer); this.hideTT();
+        if (g.held) { this.drag = null; return; }
         if (this.b.st.supplies < TOWER[g.def].cost) { this.drag = null; this.deny(); return; }
         g.moved = true; v.placing = g.def; v.selected = 0; this.refresh(true);
       }
@@ -140,36 +174,53 @@ export class BattleScreen implements Screen {
     on(window, 'pointerup', (e) => {
       const g = this.drag; if (!g || g.id !== (e as PointerEvent).pointerId) return;
       this.drag = null;
+      clearTimeout(this.ttTimer);
       const pe = e as PointerEvent;
+      if (g.held) { window.setTimeout(() => this.hideTT(), 900); return; }
       if (!g.moved) { this.pick(g.def); return; }
       const s = this.siteAt(pe.clientX, pe.clientY, 70);
       if (s) this.build(g.def, s); else this.cancel();
     });
-    on(window, 'pointercancel', () => { if (this.drag) { this.drag = null; this.cancel(); } });
-    // the new-enemy card leaves on a tap
+    on(window, 'pointercancel', () => { clearTimeout(this.ttTimer); this.hideTT(); if (this.drag) { this.drag = null; this.cancel(); } });
+    // the new-enemy card leaves on a tap, and so does the enemy info card
     E.role.addEventListener('click', () => this.dropRole());
+    E.foe.addEventListener('click', () => this.hideFoe());
     if (b.map.lesson && b.st.towers.length === 0 && b.st.wave === 0) this.view.placing = 'sling';
     this.refresh(true);
     if (b.st.phase === 'wave') this.pause(true);
   }
   /** The card rail sits along the bottom on squarer screens (same rule as the stylesheet), whatever its length. */
   private railBottom() { return window.matchMedia('(max-aspect-ratio: 3/2)').matches; }
-  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; this.app.world.avoid = []; clearTimeout(this.roleTimer); this.tips.hide(); }
+  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; this.app.world.avoid = []; clearTimeout(this.roleTimer); clearTimeout(this.ttTimer); clearTimeout(this.foeTimer); this.tips.hide(); }
   resize() {
     const r = this.els.rail.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
     const bottom = this.railBottom();
     this.app.world.setView(this.b.map.era, this.b.map.cam, this.b.map, bottom ? { l: 6, t: 44, r: 6, b: ui.bottom - r.top + 4 } : { l: 6, t: 44, r: ui.right - r.left + 4, b: 6 });
     this.placePanel();
+    this.placeTag();
     this.tips.place();
     this.syncAvoid();
     this.fitCardNames();
   }
   /** Tighten the type of any tower name that would be cut off on its card (Mooring Mast on some screens). */
   private fitCardNames() {
-    requestAnimationFrame(() => this.els.rail.querySelectorAll<HTMLElement>('.card-name').forEach((n) => {
-      n.classList.remove('long');
-      if (n.scrollWidth > n.clientWidth) n.classList.add('long');
-    }));
+    // the full name's own box against the room inside the card: scrollWidth misses sub-pixel overflow that still shows an ellipsis
+    const over = (n: HTMLElement) => {
+      const f = n.querySelector('.nm-full') as HTMLElement | null, card = n.parentElement;
+      if (!f || !card) return false;
+      // the room is the card's inner width (the name box itself shrinks to its text), less the name's own padding
+      const cs = getComputedStyle(n), cc = getComputedStyle(card);
+      const room = card.getBoundingClientRect().width - parseFloat(cc.paddingLeft) - parseFloat(cc.paddingRight) - parseFloat(cc.borderLeftWidth) - parseFloat(cc.borderRightWidth) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      return f.getBoundingClientRect().width > room - 0.5; // within half a pixel the browser already shows an ellipsis
+    };
+    const fit = () => this.els.rail.querySelectorAll<HTMLElement>('.card-name').forEach((n) => {
+      n.classList.remove('long', 'short');
+      if (!n.clientWidth) return;
+      if (over(n)) n.classList.add('long');
+      if (over(n)) n.classList.add('short');
+    });
+    requestAnimationFrame(fit);
+    if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => requestAnimationFrame(fit));
   }
   /** True while a boss's sprite box overlaps the map label in the top-left corner. */
   private bossUnderLabel(): boolean {
@@ -270,7 +321,88 @@ export class BattleScreen implements Screen {
     if (b.map.lesson && b.st.towers.length === 0 && b.st.wave === 0 && b.st.phase === 'plan') { const s = this.siteAt(cx, cy); if (s) { this.build('sling', s); return; } }
     const tw = this.towerAt(cx, cy);
     if (v.linkFor) { if (tw && tw.id !== v.linkFor && b.toggleLink(v.linkFor, tw.id)) { this.refresh(true); } else { v.linkFor = 0; this.refresh(true); } return; }
-    if (tw) this.select(tw.id === v.selected ? 0 : tw.id); else this.select(0);
+    if (tw) this.select(tw.id === v.selected ? 0 : tw.id);
+    else { this.select(0); const foe = this.enemyAt(cx, cy); if (foe) this.showFoe(foe); }
+  }
+  /** The living enemy under a tap (sprites stand on their feet: the hit box reaches up from the road). */
+  private enemyAt(cx: number, cy: number): Enemy | null {
+    const p = this.app.world.toWorld(cx, cy);
+    let best: Enemy | null = null, bd = 1e9;
+    for (const e of this.b.st.enemies) {
+      if (e.hp <= 0) continue;
+      const k = e.role === 'boss' ? 2.2 : ENEMY[e.role].size, dx = Math.abs(e.x - p.x), dy = p.y - e.y;
+      if (dx < 24 * k + 10 && dy > -58 * k - 10 && dy < 16) { const d = dx + Math.abs(dy + 24 * k) * 0.6; if (d < bd) { bd = d; best = e; } }
+    }
+    return best;
+  }
+  /** Enemy info card: its name in this age, badges, health, what it costs at the gate and how to stop it. */
+  private showFoe(e: Enemy) {
+    const F = this.els.foe, era = this.b.map.era, role = e.role, badges: string[] = roleBadges(role);
+    clearTimeout(this.foeTimer);
+    this.foeId = e.id;
+    clear(F);
+    F.append(h('div', { class: 'nr-art' }, roleChip(role, era, 48, altBoss(this.b.map.rule))),
+      h('div', { class: 'nr-text' }, h('small', null, roleName(role)), h('b', null, foeName(era, role, this.b.map.rule)),
+        badges.length ? h('span', { class: 'nr-badges' }, badges.map((x) => h('span', { class: 'tag' }, badgeIcons([x], 13), t('badge.' + x)))) : null,
+        h('span', { class: 'foe-hp', title: t('foe.health') }, h('i', { style: `width:${Math.round((100 * e.hp) / e.max)}%` })),
+        h('span', { class: 'foe-tip' }, icon('info', 13), ROLE_TEXT[role] ? ROLE_TEXT[role][2] : ''),
+        e.leak > 1 ? h('small', { class: 'nr-gate' }, icon('gate', 13), t('line.costsGate', { n: e.leak })) : null));
+    if (this.els.role.parentElement && F.parentElement !== this.els.role.parentElement) this.els.role.after(F);
+    F.classList.remove('hidden', 'out');
+    this.app.sfx('pop');
+    this.tips.hide('enemy');
+    this.foeTimer = window.setTimeout(() => this.hideFoe(), 5200);
+  }
+  private hideFoe() {
+    const F = this.els.foe;
+    clearTimeout(this.foeTimer);
+    if (F.classList.contains('hidden')) return;
+    this.foeId = 0;
+    F.classList.add('out'); this.foeTimer = window.setTimeout(() => { F.classList.add('hidden'); clear(F); }, 300);
+  }
+  /** Keep the enemy card's health bar live; it leaves shortly after its enemy is gone. */
+  private patchFoe() {
+    if (!this.foeId) return;
+    const e = this.b.st.enemies.find((x) => x.id === this.foeId);
+    const bar = this.els.foe.querySelector('.foe-hp i') as HTMLElement | null;
+    if (!e || e.hp <= 0) { this.foeId = 0; if (bar) bar.style.width = '0%'; clearTimeout(this.foeTimer); this.foeTimer = window.setTimeout(() => this.hideFoe(), 700); return; }
+    if (bar) bar.style.width = Math.round((100 * e.hp) / e.max) + '%';
+  }
+  /** Tower card tooltip: name, role, what it does and its key numbers, beside the card. */
+  private showTT(def: string, card: HTMLElement) {
+    this.hideTT();
+    const d = TOWER[def], el = h('div', { class: 'ttip', role: 'tooltip' },
+      h('div', { class: 'tt-head' }, h('b', null, towerName(def)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.cost))),
+      h('span', { class: 'rtags' }, towerRoles(def).map((r) => roleTag(r, 12))),
+      h('p', null, towerLine(def)),
+      d.kind !== 'support' ? statLine(def, 0, -1) : null);
+    this.el.append(el);
+    this.ttEl = el;
+    const ui = this.el.getBoundingClientRect(), r = card.getBoundingClientRect(), w = el.offsetWidth, hh = el.offsetHeight;
+    let x: number, y: number;
+    if (this.railBottom()) { x = r.left - ui.left + r.width / 2 - w / 2; y = r.top - ui.top - hh - 10; }
+    else { x = r.left - ui.left - w - 10; y = r.top - ui.top + r.height / 2 - hh / 2; }
+    // stay below the top controls, and beside an open tower panel rather than over it
+    const hud = Math.max(this.els.tl.getBoundingClientRect().bottom, (this.el.querySelector('.hud-tr') as HTMLElement).getBoundingClientRect().bottom) - ui.top + 6;
+    const P = this.els.panel;
+    if (!P.classList.contains('hidden') && !this.railBottom()) {
+      const pr = P.getBoundingClientRect();
+      if (x < pr.right - ui.left && x + w > pr.left - ui.left) x = pr.left - ui.left - w - 10;
+    }
+    x = Math.max(6, Math.min(ui.width - w - 6, x)); y = Math.max(hud, Math.min(ui.height - hh - 6, y));
+    el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px';
+    this.el.classList.add('tt-on'); // the map rule line fades while the tooltip is up
+    this.tips.hide('hold');
+  }
+  private hideTT() { this.el.classList.remove('tt-on'); if (this.ttEl) { this.ttEl.remove(); this.ttEl = null; } }
+  /** The selected tower's name tag, above its sprite on the map. */
+  private placeTag() {
+    const T = this.els.tag, tw = this.b.tower(this.view.selected);
+    if (!tw || T.classList.contains('hidden')) return;
+    const p = this.app.world.toScreen(tw.x, tw.y - 112);
+    const y = Math.max(T.offsetHeight + 4, p.y);
+    const tf = `translate(${Math.round(p.x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+    T.style.transform = tf; T.style.setProperty('--tf', tf);
   }
   private cancel() { const v = this.view; v.placing = ''; v.hoverSite = ''; v.linkFor = 0; v.moving = 0; v.selected = 0; this.refresh(true); }
   private say(id: string, vars?: Record<string, string | number>) { this.app.toast(t(id, vars)); }
@@ -288,11 +420,13 @@ export class BattleScreen implements Screen {
     if (r !== 'ok') { this.app.sfx('invalid'); this.say(r === 'cost' ? 'line.invalid' : 'line.siteTaken'); return; }
     this.b.place(def, site);
     this.app.buzz();
+    const card = this.els.rail.querySelector(`[data-tower="${def}"]`);
+    if (card && !this.app.save.settings.reduced) { card.classList.remove('used'); void (card as HTMLElement).offsetWidth; card.classList.add('used'); }
     this.view.placing = ''; this.view.hoverSite = '';
     this.tips.hide('build');
     this.refresh(true);
   }
-  private undo() { if (this.b.undo()) { this.view.selected = 0; this.refresh(true); } }
+  private undo() { const back = this.undoRefund(); if (this.b.undo()) { this.view.selected = 0; if (back) this.floatOn(this.els.sup, '+' + back, 'up'); this.refresh(true); } }
   private startWave() {
     const b = this.b;
     if (b.st.phase !== 'plan' || this.done) return;
@@ -317,7 +451,7 @@ export class BattleScreen implements Screen {
   /** Gate damage shows on the health chip only (a flash and a floating -N), never as a screen shake or tint. */
   private gateHit(n: number) {
     const g = this.els.gate;
-    g.classList.remove('hit'); void g.offsetWidth; g.classList.add('hit');
+    g.classList.remove('hit', 'bump'); void g.offsetWidth; g.classList.add('hit', 'bump');
     this.floatOn(g, '-' + n, 'down');
   }
   private queueRole(role: Role) {
@@ -354,7 +488,7 @@ export class BattleScreen implements Screen {
     const badges: string[] = roleBadges(role);
     clear(R);
     R.append(h('div', { class: 'nr-art' }, roleChip(role, era, 52, altBoss(this.b.map.rule))),
-      h('div', { class: 'nr-text' }, h('small', null, t('newEnemy')), h('b', null, eraRoleName(era, role)),
+      h('div', { class: 'nr-text' }, h('small', null, t('newEnemy')), h('b', null, foeName(era, role, this.b.map.rule)),
         badges.length ? h('span', { class: 'nr-badges' }, badges.map((x) => h('span', { class: 'tag' }, badgeIcons([x], 13), t('badge.' + x)))) : null,
         h('p', null, ROLE_TEXT[role] ? ROLE_TEXT[role][2] : ''),
         d.leak > 1 ? h('small', { class: 'nr-gate' }, icon('gate', 13), t('line.costsGate', { n: d.leak })) : null));
@@ -451,14 +585,16 @@ export class BattleScreen implements Screen {
     const b = this.b, st = b.st, v = this.view, E = this.els, m = b.map;
     const changed = (k: string, s: string) => { if (!force && this.sig[k] === s) return false; this.sig[k] = s; return true; };
     // numbers and pills (text patches only)
-    setText(E.supN, String(st.supplies));
+    this.tickSupplies(st.supplies);
     setText(E.gateN, String(st.health));
     E.gate.classList.toggle('low', st.health <= 5);
-    setText(E.speed.lastElementChild || E.speed, this.speed + '×');
+    setText(E.speedT, this.speed + '×');
     E.speed.classList.toggle('on', this.speed > 1);
     E.meterB.classList.toggle('on', this.meterOn);
     E.meter.classList.toggle('hidden', !this.meterOn);
     E.role.classList.toggle('under', !!v.selected);
+    E.foe.classList.toggle('under', !!v.selected);
+    if (this.foeId) this.patchFoe();
     const open = st.open ? st.open.length : 0;
     setText(E.waveN, t('waveOf', { a: Math.min(st.wave + 1, b.totalWaves), b: b.totalWaves }));
     E.stack.classList.toggle('hidden', open < 2);
@@ -477,9 +613,19 @@ export class BattleScreen implements Screen {
       E.rail.classList.toggle('dense', dense);
       for (const id of ids) {
         const d = TOWER[id];
-        const card = h('button', { class: 'card', type: 'button', 'aria-label': t('line.builds', { name: towerName(id) }) + ', ' + d.cost, 'data-tower': id },
-          spriteEl(id, 52, 46), h('span', { class: 'card-name' }, towerName(id)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.cost)));
-        card.addEventListener('pointerdown', (e) => { this.drag = { def: id, x: e.clientX, y: e.clientY, moved: false, id: e.pointerId }; });
+        const role = towerRoles(id)[0];
+        const card = h('button', { class: 'card', type: 'button', 'aria-label': t('line.builds', { name: towerName(id) }) + ', ' + t('role.' + role.id) + ', ' + d.cost, 'data-tower': id },
+          h('span', { class: 'card-role' }, roleTag(role, 11, false)),
+          spriteEl(id, 52, 46), h('span', { class: 'card-name' }, h('span', { class: 'nm-full' }, towerName(id)), h('span', { class: 'nm-short' }, towerShort(id))), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.cost)));
+        card.addEventListener('pointerdown', (e) => {
+          this.drag = { def: id, x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+          // hold to learn what the tower does (a quick tap still picks it)
+          clearTimeout(this.ttTimer);
+          this.ttTimer = window.setTimeout(() => { const g = this.drag; if (g && g.def === id && !g.moved) { g.held = true; this.showTT(id, card); } }, 430);
+        });
+        card.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'mouse') return; clearTimeout(this.ttTimer); this.ttTimer = window.setTimeout(() => { if (!this.drag) this.showTT(id, card); }, 380); });
+        card.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; clearTimeout(this.ttTimer); if (!this.drag || !this.drag.held) this.hideTT(); });
+        card.addEventListener('contextmenu', (e) => e.preventDefault());
         E.rail.append(card);
       }
       this.fitCardNames();
@@ -507,6 +653,21 @@ export class BattleScreen implements Screen {
     if (changed('panel', pSig)) this.renderPanel();
     if (!force) this.checkTips(); else requestAnimationFrame(() => this.checkTips());
   }
+  /** The supplies number counts toward its new value and bumps; money spent floats off the pill. */
+  private tickSupplies(sup: number) {
+    const E = this.els, now = performance.now();
+    if (this.supShown < 0 || this.app.save.settings.reduced) { this.supShown = this.supTo = sup; setText(E.supN, String(sup)); return; }
+    if (sup !== this.supTo) {
+      if (sup < this.supTo) this.floatOn(E.sup, '-' + (this.supTo - sup), 'down spend');
+      this.supFrom = this.supShown; this.supTo = sup; this.supT0 = now;
+      E.sup.classList.remove('bump'); void E.sup.offsetWidth; E.sup.classList.add('bump');
+    }
+    if (this.supShown !== this.supTo) {
+      const k = Math.min(1, (now - this.supT0) / 380);
+      this.supShown = k >= 1 ? this.supTo : Math.round(this.supFrom + (this.supTo - this.supFrom) * (1 - (1 - k) ** 3));
+      setText(E.supN, String(this.supShown));
+    }
+  }
   private undoRefund(): number { const p = this.b.st.purchases; return p.length ? p[p.length - 1].cost : 0; }
   private renderBottom(plan: boolean, early: boolean) {
     const b = this.b, st = b.st, m = b.map, E = this.els;
@@ -519,7 +680,7 @@ export class BattleScreen implements Screen {
         if (lastRoute >= 0 && g.route !== lastRoute) chips.append(h('i', { class: 'sep' }));
         lastRoute = g.route;
         const leak = ENEMY[g.role as Role].leak;
-        chips.append(h('span', { class: 'fc', title: eraRoleName(m.era, g.role, true) + (g.badges.length ? ' · ' + g.badges.map((x) => t('badge.' + x)).join(', ') : '') },
+        chips.append(h('span', { class: 'fc', title: foeName(m.era, g.role, m.rule, true) + (g.badges.length ? ' · ' + g.badges.map((x) => t('badge.' + x)).join(', ') : '') },
           h('span', { class: 'fc-art' }, roleChip(g.role as Role, m.era, 28, altBoss(m.rule)), g.badges.length ? badgeIcons(g.badges, 12) : null),
           h('b', null, '×' + g.n), leak > 1 ? h('em', null, '-' + leak) : null));
       }
@@ -552,28 +713,42 @@ export class BattleScreen implements Screen {
     const tw = b.tower(v.selected);
     clear(P);
     P.classList.toggle('hidden', !tw);
-    if (!tw) { this.tips.hide('upgrade'); return; }
+    const T = this.els.tag;
+    T.classList.toggle('hidden', !tw);
+    if (!tw) { this.tips.hide('upgrade'); this.tips.hide('sell'); return; }
+    if (this.panelFlash && !this.app.save.settings.reduced) { P.classList.remove('lvlup'); void P.offsetWidth; P.classList.add('lvlup'); }
+    this.panelFlash = false;
     // sit on the side away from the tower
     this.panelSx = this.app.world.toScreen(tw.x, tw.y).x;
     const d = TOWER[tw.def];
     const plan = st.phase === 'plan';
     const title = tw.lvl >= 2 ? finalName(tw.def, tw.branch) : towerName(tw.def);
     const pips = h('span', { class: 'lvl-pips', title: t('tw.level', { n: tw.lvl + 1 }) }, [0, 1, 2].map((i) => h('i', { class: i <= tw.lvl ? 'on' : '' })));
-    P.append(h('div', { class: 'panel-head' }, spriteEl(towerSprite(tw.def, tw.lvl, tw.branch), 46, 42), h('div', null, h('b', null, title), h('span', null, tw.lvl >= 2 ? finalLine(tw.def, tw.branch) : towerLine(tw.def))), h('div', { class: 'panel-head-r' }, btn(null, 'round small', () => this.select(0), 'close', { 'aria-label': t('close') }), d.kind !== 'support' ? pips : null)));
+    P.append(h('div', { class: 'panel-head' }, spriteEl(towerSprite(tw.def, tw.lvl, tw.branch), 46, 42),
+      h('div', null, h('b', null, title),
+        h('span', { class: 'panel-sub' }, towerRoles(tw.def).map((r) => roleTag(r, 11)), d.kind !== 'support' ? h('span', { class: 'lvl-txt' }, tw.lvl >= 2 ? t('lvl.max') : t('lvl.of', { a: tw.lvl + 1, b: 3 })) : null),
+        h('span', { class: 'panel-desc' }, tw.lvl >= 2 ? finalLine(tw.def, tw.branch) : towerLine(tw.def))),
+      h('div', { class: 'panel-head-r' }, btn(null, 'round small', () => this.select(0), 'close', { 'aria-label': t('close') }), d.kind !== 'support' ? pips : null)));
+    // name tag over the tower on the map
+    clear(T); T.append(h('span', null, title));
+    if (d.kind !== 'support') T.append(h('span', { class: 'lvl-pips' }, [0, 1, 2].map((i) => h('i', { class: i <= tw.lvl ? 'on' : '' }))));
+    requestAnimationFrame(() => this.placeTag());
     if (d.kind !== 'support') P.append(statLine(tw.def, tw.lvl, tw.branch));
     // the middle part scrolls on short screens; priority and Sell sit in a footer that always stays in view
     const acts = h('div', { class: 'panel-acts panel-body' }), pin = h('div', { class: 'panel-acts panel-pin' });
     if (d.kind !== 'support') {
       if (tw.lvl === 0) {
-        const up = this.costBtn(t('upgrade'), d.upCost, 'up', () => { if (b.upgrade(tw.id)) { this.tips.hide('upgrade'); this.refresh(true); } else this.deny(); });
+        const up = this.costBtn(t('upgrade'), d.upCost, 'up', () => { if (b.upgrade(tw.id)) { this.tips.hide('upgrade'); this.panelFlash = true; this.refresh(true); } else { this.deny(); this.shake(up); } });
         up.classList.add('upbig');
         up.append(deltaChips(tw.def, 0, -1, 1, -1, 4));
+        const said = plainFx(tw.def, 0, -1, 1, -1);
+        if (said) up.append(h('span', { class: 'up-plain' }, said));
         acts.append(up, h('div', { class: 'panel-note' }, t('tw.thenPick')),
           h('div', { class: 'peeks' }, [0, 1].map((br) => h('div', { class: 'peek ' + (br ? 'fb' : 'fa') }, spriteEl(towerSprite(tw.def, 2, br), 30, 28), h('span', null, h('b', null, finalName(tw.def, br)), h('small', null, finalLine(tw.def, br)))))));
       }
       if (tw.lvl === 1) {
         acts.append(h('div', { class: 'panel-note' }, t('pickUpgrade')));
-        for (const br of [0, 1]) acts.append(h('button', { class: 'btn final ' + (br ? 'fb' : 'fa') + (st.supplies < d.finalCost ? ' poor' : ''), type: 'button', onclick: () => { if (b.upgrade(tw.id, br)) this.refresh(true); else this.deny(); } },
+        for (const br of [0, 1]) acts.append(h('button', { class: 'btn final ' + (br ? 'fb' : 'fa') + (st.supplies < d.finalCost ? ' poor' : ''), type: 'button', onclick: (ev: Event) => { if (b.upgrade(tw.id, br)) { this.panelFlash = true; this.refresh(true); } else { this.deny(); this.shake(ev.currentTarget as Element); } } },
           spriteEl(towerSprite(tw.def, 2, br), 40, 36), h('span', { class: 'final-text' }, h('b', null, finalName(tw.def, br)), h('small', null, finalLine(tw.def, br)), deltaChips(tw.def, 1, -1, 2, br, 3)), h('span', { class: 'card-cost' }, icon('supplies', 12), String(d.finalCost))));
       }
       if (tw.lvl === 2 && plan) { const c = b.switchCost(tw); acts.append(this.costBtn(t('switch') + ': ' + finalName(tw.def, 1 - tw.branch), c, 'swap', () => { if (b.switchBranch(tw.id)) this.refresh(true); else this.deny(); })); }
@@ -589,7 +764,7 @@ export class BattleScreen implements Screen {
     if (b.canMove(tw)) row.append(btn(st.freeMove > 0 || tw.moves > 0 ? t('moveFree') : t('move'), v.moving === tw.id ? 'primary' : 'ghost', () => { v.moving = v.moving === tw.id ? 0 : tw.id; if (v.moving) this.say('line.moveSpot'); this.refresh(true); }, 'move'));
     if (!tw.free) {
       const val = b.sellValue(tw), full = val >= tw.spent, mixed = !full && val > Math.floor(tw.spent * 0.75);
-      const sell = btn(t('sell') + ' +' + val, 'ghost danger sell-b', () => { if (b.sell(tw.id)) { v.selected = 0; this.refresh(true); } }, 'sell', { title: full ? t('line.sellFull') : mixed ? t('line.sellMixed') : '' });
+      const sell = btn(t('sell') + ' +' + val, 'ghost danger sell-b', () => { if (b.sell(tw.id)) { v.selected = 0; this.floatOn(this.els.sup, '+' + val, 'up'); this.refresh(true); } }, 'sell', { title: full ? t('line.sellFull') : mixed ? t('line.sellMixed') : '' });
       sell.append(h('small', { class: 'sell-note' + (full ? ' full' : '') }, full ? t('sell.full') : mixed ? t('sell.mixed') : t('sell.part')));
       row.append(sell);
     }
@@ -610,13 +785,21 @@ export class BattleScreen implements Screen {
     const tops = [E.tl.getBoundingClientRect(), (this.el.querySelector('.hud-tr') as HTMLElement).getBoundingClientRect()];
     const top = Math.max(...tops.map((r) => r.bottom - ui.top)) + 6;
     const sideRail = !this.railBottom() && rail.width > 0;
-    const w = P.offsetWidth, pad = 8, sx = this.panelSx;
+    P.style.width = '';
+    let w = P.offsetWidth;
+    const pad = 8, sx = this.panelSx;
     // pick the side that keeps the selected tower (about 40 px each way) in view
     const xr = (sideRail ? rail.left - ui.left : ui.width) - pad - w;
     const gapL = sx - 40 - (pad + w), gapR = xr - (sx + 40);
     const left = gapR < 0 && gapL >= 0;
     P.classList.toggle('left', left);
-    const x0 = left ? pad : xr, x1 = x0 + w;
+    let x0 = left ? pad : xr;
+    // short screens: when the panel only clips the edge of the bottom-left buttons, narrow it rather than lifting it above them
+    if (!left && bl && bl.width) {
+      const ov = bl.right - ui.left + 6 - x0;
+      if (ov > 0 && ov < 70 && w - ov >= 220) { w -= ov; x0 += ov; P.style.width = Math.round(w) + 'px'; }
+    }
+    const x1 = x0 + w;
     let bottom = ui.height - pad;
     for (const r of [rail, bl]) if (r && r.width && r.left - ui.left < x1 && r.right - ui.left > x0 && r.top - ui.top > top + 60) bottom = Math.min(bottom, r.top - ui.top - 6);
     P.style.left = Math.round(x0) + 'px'; P.style.right = 'auto'; P.style.top = 'auto';
@@ -644,12 +827,29 @@ export class BattleScreen implements Screen {
       if (!lesson && st.towers.length === 0) show({ id: 'build', anchor: () => E.rail.querySelector('.card:not(.poor)') || E.rail.firstElementChild });
       else if (!lesson && st.wave === 0 && st.towers.length > 0 && !this.view.selected) show({ id: 'start', anchor: () => document.getElementById('start-wave') });
       else if (!lesson && st.wave >= 2 && Object.keys(st.dmg || {}).length) show({ id: 'meter', anchor: () => E.meterB });
-      if (!lesson && this.view.selected) { const tw = b.tower(this.view.selected); if (tw && tw.lvl === 0 && TOWER[tw.def].kind !== 'support') show({ id: 'upgrade', anchor: () => E.panel.querySelector('.upbig') }); }
+      if (!lesson && this.view.selected) {
+        const tw = b.tower(this.view.selected);
+        if (tw && tw.lvl === 0 && TOWER[tw.def].kind !== 'support') show({ id: 'upgrade', anchor: () => E.panel.querySelector('.upbig') });
+        else if (tw && st.wave >= 1) show({ id: 'sell', anchor: () => E.panel.querySelector('.sell-b') });
+      }
+      if (!lesson && !this.view.selected && st.wave >= 1 && st.towers.length) show({ id: 'hold', anchor: () => E.rail.querySelector('.card') });
     } else if (st.phase === 'wave') {
       if (b.canCallEarly()) {
         // one of the two tips that pause the battle until "Got it"
         if (this.tips.show({ id: 'early', block: true, anchor: () => document.getElementById('call-early') }, () => { this.held = false; })) this.held = true;
-      } else if (st.waveT > 1.5) show({ id: 'speed', anchor: () => E.speed });
+      } else if (st.waveT > 1.5) {
+        if (!show({ id: 'speed', anchor: () => E.speed }) && st.waveT > 6 && !lesson) {
+          // point at an enemy on the road: a hidden marker stands where it is
+          const foe = st.enemies.find((x) => x.hp > 0);
+          if (foe) {
+            const p = this.app.world.toScreen(foe.x, foe.y - 30);
+            let mk = this.el.querySelector('.foe-mark') as HTMLElement | null;
+            if (!mk) { mk = h('i', { class: 'foe-mark', style: 'position:absolute;width:2px;height:2px;pointer-events:none' }); this.el.append(mk); }
+            mk.style.left = Math.round(p.x) + 'px'; mk.style.top = Math.round(p.y) + 'px';
+            show({ id: 'enemy', anchor: () => mk, ttl: 6000 });
+          }
+        }
+      }
     }
   }
 
@@ -682,6 +882,7 @@ export class BattleScreen implements Screen {
   }
   private showPause() {
     const b = this.b, s = this.app.save.settings;
+    const soundOn = (s.musicOn !== false || s.sfxOn !== false) && !s.mute; // the Music and Sounds switches together
     const exit = () => { this.app.stash(); this.leave(); };
     this.tips.hide();
     this.openOver('center', h('div', { class: 'sheet-title' }, t('paused'), h('small', null, mapName(b.map.id) + ' · ' + t('waveOf', { a: Math.min(b.st.wave + 1, b.totalWaves), b: b.totalWaves }))),
@@ -691,7 +892,7 @@ export class BattleScreen implements Screen {
         b.midSnapshot ? btn(t('restartFromBuild'), 'ghost', () => { b.restartFromProject(); this.paused = false; this.closeOver(); this.refresh(true); }, 'swap') : null,
         btn(t('restart'), 'ghost', () => this.restart(), 'retry'),
         h('div', { class: 'row two' },
-          btn(t('set.sound') + ': ' + t(s.mute ? 'set.off' : 'set.on'), 'ghost', () => { s.mute = !s.mute; this.app.applySettings(); this.showPause(); }, 'sound'),
+          btn(t('set.sound') + ': ' + t(soundOn ? 'set.on' : 'set.off'), 'ghost', () => { const on = !soundOn; s.musicOn = on; s.sfxOn = on; s.mute = false; this.app.applySettings(); this.app.persist(); this.showPause(); }, 'sound'),
           btn(t('set.contrast') + ': ' + t(s.contrast ? 'set.on' : 'set.off'), 'ghost', () => { s.contrast = !s.contrast; this.view.contrast = s.contrast; this.showPause(); }, 'eye')),
         btn(t('backToValley'), 'ghost', exit, 'valley'),
         b.st.cfg.mode !== 'preview' ? h('small', { class: 'muted center' }, t('line.saved')) : null));
@@ -803,7 +1004,7 @@ export class BattleScreen implements Screen {
     const by: Record<string, number> = {};
     for (const l of st.stats.leaks) if (l.wave >= from) by[l.role] = (by[l.role] || 0) + 1;
     const worst = Object.entries(by).sort((a, c) => c[1] * ENEMY[c[0] as Role].leak - a[1] * ENEMY[a[0] as Role].leak)[0];
-    const line = worst ? (worst[1] === 1 ? t('line.lossOne', { who: eraRoleName(b.map.era, worst[0]), w: from + 1 }) : t('line.loss', { n: worst[1], who: eraRoleName(b.map.era, worst[0], true), w: from + 1 })) : '';
+    const line = worst ? (worst[1] === 1 ? t('line.lossOne', { who: foeName(b.map.era, worst[0], b.map.rule), w: from + 1 }) : t('line.loss', { n: worst[1], who: foeName(b.map.era, worst[0], b.map.rule, true), w: from + 1 })) : '';
     // Harvest earned so far is kept (no stars); a retry that then wins only pays the difference
     const save = this.app.save, harvest0 = save.valley.harvest, lost = this.outcome(false);
     if (lost.mode === 'run') advanceRun(save, lost, liveRandom); else applyOutcome(save, lost);

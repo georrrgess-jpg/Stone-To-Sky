@@ -2,15 +2,17 @@
 // Visual-only state (walk phases, facing, turret aim, build/sell animations, particles) lives here,
 // keyed by entity id, and is driven by wall-clock time and sim events.
 import type { EraId, Role } from '../types';
-import { ERAS, ERA_COLOR, GUARD_AURA } from '../data/eras';
+import { BOSS_AURA, ERAS, ERA_COLOR, GUARD_AURA } from '../data/eras';
 import { BuiltMap, Route, WORLD_H, WORLD_W, posAt } from '../data/maps';
 import { TOWER, statsOf } from '../data/towers';
 import type { Battle, Enemy, SimEvent, Tower } from '../sim/battle';
 import { DT } from '../sim/battle';
 import { bgPath, drawSprite, image, loaded, spriteRect, towerSprite } from './assets';
-import { OUT, ROLE_SCALE, drawFigure, drawPatrol, figureTop, paintFigure, shade, strideOf } from './figures';
-import { FRAMES, FigCache, POSE_DAZED, POSE_IDLE, POSE_WALK } from './figcache';
-import { CAP_LITE, CAP_NORMAL, PK, Particles } from './fx';
+import { EnemyLook, OUT, ROLE_SCALE, drawEnemySprite, drawFigure, drawPatrol, enemyLook, figureTop, paintFigure, shade, strideOf } from './figures';
+import { Baked, FRAMES, FigCache, POSE_DAZED, POSE_IDLE, POSE_WALK, TINT_FIRE, TINT_FROST, TINT_HASTE, TINT_NONE, TINT_SHIELD, TINT_WHITE } from './figcache';
+import { BOSS_PLAIN_NAME, eraRoleName, t as txt, towerName } from '../strings';
+import { audio } from '../audio';
+import { CAP_LITE, CAP_NORMAL, PK, Particles, glowSprite, sparkle } from './fx';
 import { Ambient, onDeck, padSprite, paintRoads, roadStyleFor } from './scenery';
 import { paintBuilding } from './buildings';
 
@@ -25,7 +27,9 @@ export interface ValleyProp { key: string; x: number; y: number; w: number; h: n
 /** A Valley Builder building (render/buildings.ts). `at` = frame-clock seconds when it was built, to play the build animation. */
 export interface ValleyPlot { plot: string; lvl: number; x: number; y: number; at?: number; scale?: number }
 export interface ValleyView { era: EraId; props: ValleyProp[]; villagers: number; decor: string[]; reduced: boolean; trim: string; plots?: ValleyPlot[] }
-interface Fx { type: string; x: number; y: number; t: number; dur: number; a?: number; b?: number; s?: string; n?: number; c?: string }
+interface Fx { type: string; x: number; y: number; t: number; dur: number; a?: number; b?: number; s?: string; n?: number; c?: string; slot?: number }
+/** An enemy health bar, queued while enemies draw and painted in one pass above every sprite. */
+interface Bar { x: number; by: number; w: number; h: number; f: number; trail: number; a: number }
 
 const ARC: Record<string, number> = { stone: 26, ball: 34, shell: 10, net: 30, rock: 0, pot: 46, boulder: 90, axe: 18, firearrow: 22, bolt: 6, water: 30, rocket: 120, sandbag: 0 };
 /** Firework bloom colours (Renaissance rockets). */
@@ -33,6 +37,10 @@ const BLOOM = ['#ff5a5a', '#ffd36a', '#7ee0ff', '#b58ad9', '#8be07a'];
 /** Shots that leave without a muzzle flash (thrown, loosed or sprayed). */
 const NO_FLASH = new Set(['arrow', 'stone', 'javelin', 'net', 'axe', 'firearrow', 'bolt', 'water']);
 const BRANCH = ['#34b7c9', '#f08a24'];
+/** Area hits heavy enough for a tiny camera shake. */
+/** Shots whose muzzle flash also throws a soft glow. */
+const BIG_FLASH = new Set(['ball', 'shell', 'musket', 'rocket', 'rail', 'railshot', 'laser']);
+const BIG_HIT = new Set(['ball', 'shell', 'boulder', 'rock', 'rocket', 'pot', 'sandbag', 'press']);
 /** Tower kinds whose crews turn to face their target. */
 const AIMS = new Set(['shot', 'line', 'beam']);
 const TURN_RATE = 7; // rad/s, smooth turret turning (TD brief 5.2)
@@ -41,10 +49,16 @@ function bounce(u: number) { const n = 7.5625, d = 2.75; if (u < 1 / d) return n
 function poly4(c: Ctx, ax: number, ay: number, bx: number, by: number, cx: number, cy: number) { c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(cx, cy); c.closePath(); }
 function angDiff(a: number, b: number) { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; }
 
-interface EVis { ph: number; lx: number; ly: number; face: number; fx: number; flipT: number; lean: number; la: number; born: number; trail: number; hpAt: number; lastHp: number; hitAt: number; lastHitT: number; seen: number; x: number; y: number; role: Role; variant: number; boat: boolean }
+interface EVis { ph: number; lx: number; ly: number; face: number; fx: number; flipT: number; lean: number; la: number; born: number; trail: number; hpAt: number; lastHp: number; hitAt: number; lastHitT: number; seen: number; x: number; y: number; role: Role; variant: number; boat: boolean; look: EnemyLook | null; buff: number }
 interface TVis { def: string; lvl: number; branch: number; x: number; y: number; aim: number; face: number; flipT: number; built: number; lvlAt: number; seen: number; muzzle: number; dusted: boolean }
-interface Corpse { role: Role; variant: number; boat: boolean; face: number; x: number; y: number; t0: number; frame: number }
-interface Ghost { key: string; x: number; y: number; t0: number; face: number }
+interface Corpse { role: Role; variant: number; boat: boolean; face: number; x: number; y: number; t0: number; frame: number; look: EnemyLook | null }
+/** Scratch pose of a painted enemy (reused every call). */
+interface Pose { dx: number; dy: number; rot: number; sx: number; sy: number; pop: number; fade: number; turn: number; sq: number; lift: number; flash: number }
+interface Ghost { key: string; x: number; y: number; t0: number; face: number; sold: boolean }
+/** A coin thrown out of a sold tower: it bursts up in the world, then flies to the supplies counter on screen. */
+interface Flyer { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; hx: number; hy: number; home: number; spin: number }
+/** Money moved by a purchase or a sale, resolved against the battle on the next frame (the sim event carries no amount). */
+interface Money { type: string; x: number; y: number; id: number; fx?: Fx }
 
 export class World {
   canvas: HTMLCanvasElement; ctx: Ctx;
@@ -70,6 +84,7 @@ export class World {
   private amb = new Ambient();
   private figs = new FigCache();
   private evis = new Map<number, EVis>();
+  private pz: Pose = { dx: 0, dy: 0, rot: 0, sx: 1, sy: 1, pop: 1, fade: 1, turn: 1, sq: 0, lift: 0, flash: 0 };
   private tvis = new Map<number, TVis>();
   private corpses: Corpse[] = [];
   private ghosts: Ghost[] = [];
@@ -83,6 +98,40 @@ export class World {
   private now = 0;
   /** The map's boss is the era's alternative finale vehicle (carnival float, airship). */
   private bossAlt = false;
+  // ── juice: camera shake, screen overlays, money labels and flying coins (all visual only) ──
+  private shakeAmp = 0; private shakeEnd = 0; private shakeDur = 1;
+  private shakeX = 0; private shakeY = 0;
+  private money: Money[] = [];
+  private lastSup = -1;
+  private flyers: Flyer[] = [];
+  private coinSfxAt = -9;
+  private bossAt = -9; private waveAt = -9; private gateFlashAt = -9; private bigHitAt = -9;
+  private vign = new Map<string, HTMLCanvasElement>();
+  /** Many enemies on the field: the purely decorative muzzle glows and trail particles are skipped to keep frames short. */
+  private busy = false;
+  private bars: Bar[] = [];
+  /** The boss on the field this frame (health, drain trail, fade-in), for the screen-space boss bar. */
+  private bossHud: { f: number; trail: number; a: number } | null = null;
+  private whites = new Map<string, HTMLCanvasElement>();
+  /**
+   * Where sold coins fly to, in viewport CSS pixels: by default the battle HUD's supplies counter. The battle screen may
+   * replace this hook; returning null makes the coins fade where they land.
+   */
+  coinTarget: () => { x: number; y: number; el?: HTMLElement } | null = () => {
+    const el = document.querySelector('.pill-sup') as HTMLElement | null;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width) return null;
+    const ic = el.querySelector('svg, i, img') as HTMLElement | null, q = ic ? ic.getBoundingClientRect() : r;
+    return { x: q.left + q.width / 2, y: q.top + q.height / 2, el };
+  };
+  /** A small camera shake (CSS px). Ignored in reduced motion; a weaker shake never cuts a stronger one short. */
+  kick(amp: number, dur: number) {
+    if (this.reducedNow) return;
+    const left = Math.max(0, this.shakeEnd - this.now) / this.shakeDur * this.shakeAmp;
+    if (amp < left) return;
+    this.shakeAmp = amp; this.shakeDur = dur; this.shakeEnd = this.now + dur;
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d')!;
@@ -103,7 +152,8 @@ export class World {
   setView(era: EraId, cam: Cam, map: BuiltMap | null, pad = { l: 0, t: 0, r: 0, b: 0 }) {
     const same = this.map === map && this.era === era;
     this.era = era; this.cam = cam; this.map = map; this.pad = pad; this.fx = []; this.beams.clear();
-    if (!same) { this.evis.clear(); this.tvis.clear(); this.corpses = []; this.ghosts = []; this.parts.clear(); this.gateHealth = -1; }
+    if (!same) { this.evis.clear(); this.tvis.clear(); this.corpses = []; this.ghosts = []; this.parts.clear(); this.gateHealth = -1; this.flyers = []; this.money = []; this.lastSup = -1; this.bossAt = this.waveAt = this.gateFlashAt = -9; }
+    this.shakeEnd = 0;
     this.viewAt = this.now;
     this.fit();
   }
@@ -171,57 +221,152 @@ export class World {
     if (e.type === 'beam') { this.beams.set(e.id || 0, { x: e.x!, y: e.y!, a: e.a!, b: e.b!, n: e.n || 0, s: e.s || '', at: now }); return; }
     const P = this.parts, calm = this.reducedNow;
     switch (e.type) {
-      case 'place': if (e.id) this.placed.set(e.id, now); break;
+      case 'place': if (e.id) { this.placed.set(e.id, now); this.money.push({ type: 'place', x: e.x!, y: e.y!, id: e.id }); } break;
       case 'kill': this.onKill(e, now); break;
-      case 'leak': this.gateHit = now; this.fx.push({ type: 'gatehit', x: e.x!, y: e.y!, t: 0, dur: 0.9, n: e.n }); return;
-      case 'sell': case 'undo': this.onRemove(e, now, e.type === 'sell'); break;
+      case 'leak': this.onLeak(e, now); return;
+      case 'sell': case 'undo': this.onRemove(e, now, e.type === 'sell'); this.money.push({ type: e.type, x: e.x!, y: e.y!, id: 0 }); break;
       case 'shot': this.onShot(e); break;
       case 'hit': if (!calm) this.impact(e.s || '', e.x!, e.y!, false, 0); break;
-      case 'burst': if (!calm) this.impact(e.s || '', e.x!, e.y!, true, e.a || 50); break;
+      case 'burst': if (!calm) { this.impact(e.s || '', e.x!, e.y!, true, e.a || 50); if (BIG_HIT.has(e.s || '') && (e.a || 0) >= 55 && now - this.bigHitAt > 0.6) { this.bigHitAt = now; this.kick(1.5, 0.15); } } break;
+      case 'wave_start': this.waveAt = now; break;
       case 'upgrade': case 'final': {
         const tv = e.id ? this.tvis.get(e.id) : undefined;
         if (tv) tv.lvlAt = now;
+        if (e.id) this.money.push({ type: e.type, x: e.x!, y: e.y!, id: e.id });
         if (!calm && e.x !== undefined) {
-          P.sparks(e.x, e.y!, 60, e.type === 'final' ? 26 : 14, e.type === 'final' ? '#fff1a0' : '#ffe08a', 160);
+          const fin = e.type === 'final';
+          P.sparks(e.x, e.y!, 60, fin ? 26 : 14, fin ? '#fff1a0' : '#ffe08a', 160);
           P.dust(e.x, e.y! + 6, 8, 26, 'rgba(255,236,170,0.8)', 50);
+          P.stars(e.x, e.y! + 4, 30, this.lite ? 4 : fin ? 12 : 7, fin ? '#fff6c8' : '#ffe9a0', 44, 60);
+          if (!fin) { P.ring(e.x, e.y! + 8, 24, 'rgba(255,224,138,0.9)', 90, 0.55); P.glow(e.x, e.y!, 50, 46, 'rgba(255,224,138,0.8)', 0.45); }
         }
         break;
       }
       case 'wave_clear': if (this.map && !calm) { const g = this.map.gate; P.coins(g.x - 30, g.y, 30, 8); } break;
     }
-    const dur: Record<string, number> = { hit: 0.25, burst: 0.5, leak: 0.9, place: 0.5, upgrade: 0.8, final: 1.1, line: 0.25, stun: 0.5, boost: 0.6, snare: 0.5, block: 0.3, sell: 0.4, detour: 0.8, mark: 0.5, runner: 0.7, boss_call: 1.2, boss_split: 0.9, guard_down: 0.5, wave_clear: 1.4, tide: 1.2, undo: 0.4, project: 1 };
+    const dur: Record<string, number> = { hit: 0.25, burst: 0.5, leak: 0.9, place: 0.7, upgrade: 0.8, final: 1.1, line: 0.25, stun: 0.5, boost: 0.6, snare: 0.5, block: 0.3, sell: 0.4, detour: 0.8, mark: 0.5, runner: 0.7, boss_call: 1.2, boss_split: 0.9, guard_down: 0.5, wave_clear: 1.4, tide: 1.2, undo: 0.4, project: 1 };
     if (!dur[e.type] || e.x === undefined) return;
     if (this.fx.length > 160) this.fx.shift();
-    let col: string | undefined;
-    if (e.type === 'final' && e.id) { const t = this.tvis.get(e.id); if (t) col = BRANCH[Math.max(0, t.branch)]; }
-    this.fx.push({ type: e.type, x: e.x, y: e.y!, t: 0, dur: dur[e.type], a: e.a, b: e.b, s: e.s, n: e.n, c: col });
+    const f: Fx = { type: e.type, x: e.x, y: e.y!, t: 0, dur: dur[e.type], a: e.a, b: e.b, s: e.s, n: e.n };
+    this.fx.push(f);
+    // a final upgrade's colour is its branch, known from the battle on the next frame (settleMoney)
+    if (e.type === 'final' && e.id) { const q = this.money[this.money.length - 1]; if (q && q.id === e.id) q.fx = f; }
   }
-  floatText(x: number, y: number, text: string) { this.fx.push({ type: 'text', x, y, t: 0, dur: 1.3, s: text }); }
+  floatText(x: number, y: number, text: string) { this.fx.push({ type: 'text', x, y, t: 0, dur: 1.3, s: text, slot: this.slot(x, y) }); }
+  /** Floating labels starting near one spot at about the same time stack one line apart instead of on top of each other. */
+  private slot(x: number, y: number): number {
+    const used = new Set<number>();
+    for (const f of this.fx) if ((f.type === 'money' || f.type === 'text' || f.type === 'gatehit') && f.t < f.dur * 0.6 && Math.abs(f.x - x) < 70 && Math.abs(f.y - y) < 70) used.add(f.slot || 0);
+    let n = 0; while (used.has(n) && n < 3) n++;
+    return n;
+  }
+  /** Screen-pixel size factor for floating labels (they keep a readable size whatever the zoom). */
+  private get labelK() { return Math.max(0.9, Math.min(2.4, 1 / this.scale)); }
+  /** A floating money label (with a coin) rising from a spot: +gain in gold, -cost in cream. */
+  private moneyLabel(x: number, y: number, amount: number) {
+    if (this.fx.length > 160) this.fx.shift();
+    this.fx.push({ type: 'money', x, y, t: 0, dur: 1.25, n: amount, s: (amount > 0 ? '+' : '−') + Math.abs(amount), slot: this.slot(x, y) });
+  }
+  /** Money moved since last frame: labels for builds, upgrades and refunds, coins flying home from a sale. */
+  private settleMoney(b: Battle) {
+    const st = b.st;
+    for (const q of this.money) {
+      if (q.type === 'final') { // the branch colour for the ring, rays and glow
+        const t = b.tower(q.id), col = BRANCH[Math.max(0, t ? t.branch : 0)];
+        if (q.fx) q.fx.c = col;
+        if (!this.reducedNow) { this.parts.ring(q.x, q.y + 8, 24, hexA(col, 0.9), 100, 0.6); this.parts.glow(q.x, q.y, 50, 54, hexA(col, 0.85), 0.5); }
+      }
+      let amt = 0;
+      if (q.type === 'place') { const t = b.tower(q.id); if (t && !t.free) amt = -t.spent; }
+      else if (q.type === 'upgrade' || q.type === 'final') { for (let i = st.purchases.length - 1; i >= 0; i--) if (st.purchases[i].tower === q.id) { amt = -st.purchases[i].cost; break; } }
+      else if (this.lastSup >= 0) amt = Math.max(0, st.supplies - this.lastSup);
+      if (!amt) continue;
+      this.moneyLabel(q.x, q.y, amt);
+      if (q.type === 'sell' && !this.reducedNow) this.coinBurst(q.x, q.y, Math.min(9, 3 + Math.round(amt / 25)));
+    }
+    this.money.length = 0;
+    this.lastSup = st.supplies;
+  }
+  private coinBurst(x: number, y: number, n: number) {
+    const P = this.parts;
+    for (let i = 0; i < n && this.flyers.length < 40; i++) {
+      const a = -Math.PI / 2 + (P.rnd() - 0.5) * 2.2, k = Math.max(1, Math.min(2.2, 0.75 / this.scale));
+      this.flyers.push({ x: x + (P.rnd() - 0.5) * 16, y: y + (P.rnd() - 0.5) * 6, z: 30 + P.rnd() * 20, vx: Math.cos(a) * (50 + P.rnd() * 60) * k, vy: (P.rnd() - 0.5) * 30 * k, vz: (190 + P.rnd() * 110) * k, t: -i * 0.04, hx: 0, hy: 0, home: 0.36 + P.rnd() * 0.14, spin: P.rnd() * TAU });
+    }
+  }
+  /** Coins: up and out with gravity, then home in on the supplies counter (screen space) and make it pulse. */
+  private drawFlyers(c: Ctx, dt: number) {
+    if (!this.flyers.length) return;
+    const tgt = this.coinTarget(), cr = this.canvas.getBoundingClientRect();
+    const tx = tgt ? tgt.x - cr.left : null, ty = tgt ? tgt.y - cr.top : 0;
+    const d = this.dpr;
+    c.setTransform(d, 0, 0, d, 0, 0);
+    let arrived = 0;
+    for (const f of this.flyers) {
+      f.t += dt; f.spin += dt * 14;
+      if (f.t < 0) continue;
+      let sx: number, sy: number, r = 5.2;
+      if (f.t < f.home || tx === null) {
+        f.vz -= 620 * Math.max(1, Math.min(2.2, 0.75 / this.scale)) * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z = Math.max(0, f.z + f.vz * dt);
+        if (f.z === 0 && f.vz < 0) { f.vz *= -0.4; f.vx *= 0.5; }
+        const p = this.toScreen(f.x, f.y - f.z); sx = p.x + this.shakeX; sy = p.y + this.shakeY; f.hx = sx; f.hy = sy;
+        if (tx === null && f.t > 1.1) f.t = 99;
+      } else {
+        const u = Math.min(1, (f.t - f.home) / 0.5), e = u * u * (3 - 2 * u);
+        sx = f.hx + (tx - f.hx) * e; sy = f.hy + (ty - f.hy) * e - Math.sin(u * Math.PI) * 50;
+        r *= 1 - u * 0.25;
+        if (u >= 1) { f.t = 99; arrived++; continue; }
+      }
+      const w = Math.abs(Math.cos(f.spin));
+      c.globalAlpha = f.t > 1.4 ? 0 : 1;
+      c.fillStyle = '#9a6a16'; c.beginPath(); c.ellipse(sx, sy + 0.8, r * w + 0.6, r, 0, 0, TAU); c.fill();
+      c.fillStyle = '#f6c12e'; c.beginPath(); c.ellipse(sx, sy, r * w + 0.4, r * 0.92, 0, 0, TAU); c.fill();
+      c.fillStyle = '#fff3b0'; c.fillRect(sx - 0.8 * w, sy - r * 0.55, 1.6 * w + 0.3, r * 0.6);
+    }
+    c.globalAlpha = 1;
+    this.flyers = this.flyers.filter((f) => f.t < 50);
+    if (arrived && tgt) {
+      if (this.now - this.coinSfxAt > 0.09) { this.coinSfxAt = this.now; audio.sfx('coin', { vol: 0.32, pitch: Math.min(4, arrived) }); }
+      if (tgt.el && tgt.el.animate) tgt.el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.16)', filter: 'brightness(1.35)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'ease-out' });
+    }
+  }
+  /** The gate is hit: a shake, a red flash at the screen edges, splinters and dust at the gate. */
+  private onLeak(e: SimEvent, now: number) {
+    this.gateHit = now; this.gateFlashAt = now;
+    this.fx.push({ type: 'gatehit', x: e.x!, y: e.y!, t: 0, dur: 0.9, n: e.n, slot: this.slot(e.x!, e.y!) });
+    if (this.reducedNow || !this.map) return;
+    const g = this.map.gate, big = (e.n || 1) >= 3;
+    this.kick(big ? 4 : 2.6, big ? 0.42 : 0.3);
+    this.parts.chips(g.x, g.y + 10, big ? 10 : 6, ERAS[this.era] && ['steam', 'jazz', 'modern', 'future'].includes(this.era) ? 'iron' : 'wood', 110);
+    this.parts.dust(g.x, g.y + 14, big ? 10 : 6, 22, 'rgba(214,190,150,0.9)', 60);
+    this.parts.ring(g.x, g.y + 10, 20, 'rgba(255,120,100,0.9)', 120, 0.5);
+  }
 
   private onKill(e: SimEvent, now: number) {
     let best: EVis | null = null, bid = -1, bd = 60;
     for (const [id, v] of this.evis) { if (v.role !== e.s) continue; const d = Math.hypot(v.x - e.x!, v.y - e.y!); if (d < bd) { bd = d; best = v; bid = id; } }
     const x = best ? best.x : e.x!, y = best ? best.y : e.y!;
-    if (best) { this.evis.delete(bid); this.corpses.push({ role: best.role, variant: best.variant, boat: best.boat, face: best.face, x, y, t0: now, frame: Math.floor((best.ph % 1) * FRAMES) }); }
+    if (best) { this.evis.delete(bid); this.corpses.push({ role: best.role, variant: best.variant, boat: best.boat, face: best.face, x, y, t0: now, frame: Math.floor((best.ph % 1) * FRAMES), look: best.look }); }
     if (this.corpses.length > 40) this.corpses.shift();
     if (this.reducedNow) return;
-    const P = this.parts, big = e.s === 'boss' ? 3 : e.s === 'heavy' ? 1.6 : 1;
-    P.dust(x, y, Math.round(5 * big), 6 * big, 'rgba(245,236,214,0.85)', 30 * big);
-    if (e.s === 'boss') P.debris(x, y, 18, '#6b4a2c', 140, 20);
+    this.deathPoof(x, y, e.s || '', best ? best.look : null, best ? best.boat : false);
   }
   private onRemove(e: SimEvent, now: number, sold: boolean) {
     let best: TVis | null = null, bd = 6;
     for (const v of this.tvis.values()) { const d = Math.hypot(v.x - e.x!, v.y - e.y!); if (d < bd) { bd = d; best = v; } }
-    if (best) this.ghosts.push({ key: towerSprite(best.def, best.lvl, best.branch), x: best.x, y: best.y, t0: now, face: best.face });
+    if (best) this.ghosts.push({ key: towerSprite(best.def, best.lvl, best.branch), x: best.x, y: best.y, t0: now, face: best.face, sold });
     if (this.reducedNow) return;
-    this.parts.dust(e.x!, e.y! + 6, 10, 28, 'rgba(214,190,150,0.9)', 50);
-    if (sold) this.parts.coins(e.x!, e.y!, 50, 7);
+    this.parts.dust(e.x!, e.y! + 6, 12, 28, 'rgba(214,190,150,0.9)', 60);
+    this.parts.ring(e.x!, e.y! + 8, 20, 'rgba(245,236,214,0.85)', 80, 0.5);
+    if (best) this.parts.chips(e.x!, e.y! + 4, 7, TOWER[best.def] ? TOWER[best.def].material : 'wood', 70);
+    if (sold) this.parts.stars(e.x!, e.y!, 40, 5, '#ffe08a', 34, 40);
   }
   private onShot(e: SimEvent) {
     const tv = e.id ? this.tvis.get(e.id) : undefined;
     if (tv) tv.muzzle = this.now;
     if (this.reducedNow || !tv) return;
     const s = e.s || '';
+    if (BIG_FLASH.has(s) && !this.lite && !this.busy && this.parts.count < 200) { const m = this.muzzle(tv); this.parts.glow(m.x, m.y + 46, 46, s === 'ball' || s === 'shell' ? 22 : 13, s === 'laser' || s === 'pulse' || s === 'rail' || s === 'railshot' ? 'rgba(120,230,255,0.9)' : 'rgba(255,214,120,0.9)', 0.16); }
     if (s === 'rocket') { const m = this.muzzle(tv); this.parts.smoke(m.x, m.y + 46, 40, 'rgba(236,232,224,0.7)', 5, 1.1); this.parts.sparks(m.x, m.y + 30, 30, 6, '#ffd36a', 60); }
     if (s === 'musket' || s === 'ball' || s === 'shell') {
       const m = this.muzzle(tv);
@@ -273,10 +418,18 @@ export class World {
     this.buildLayer(contrast);
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
-    c.drawImage(this.layer, 0, 0);
+    // camera shake: a few CSS pixels, fading out; the uncovered strip is filled dark
+    let ox = 0, oy = 0;
+    if (this.now < this.shakeEnd && !this.reducedNow) {
+      const f = (this.shakeEnd - this.now) / this.shakeDur, a = this.shakeAmp * f * f;
+      ox = Math.sin(this.now * 83) * a; oy = Math.cos(this.now * 61) * a * 0.75;
+      c.fillStyle = '#2e2236'; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    }
+    this.shakeX = ox; this.shakeY = oy;
+    c.drawImage(this.layer, Math.round(ox * this.dpr), Math.round(oy * this.dpr));
     const k = this.scale * this.dpr;
     this.shake = 0; void dt;
-    c.setTransform(k, 0, 0, k, -this.vx * k, -this.vy * k);
+    c.setTransform(k, 0, 0, k, -this.vx * k + ox * this.dpr, -this.vy * k + oy * this.dpr);
     return c;
   }
   private get view() { return { x: this.vx, y: this.vy, w: this.w / this.scale, h: this.h / this.scale }; }
@@ -287,6 +440,8 @@ export class World {
     this.amb.setup(v.era, null);
     const c = this.begin(false, dt);
     this.amb.water(c, now, v.reduced);
+    this.amb.ground(c, now, v.reduced || this.lite);
+    this.amb.boats(c, now, v.reduced);
     const things: { y: number; draw: () => void }[] = [];
     for (const p of v.props) things.push({ y: p.y, draw: () => {
       const bob = p.bob && !v.reduced ? Math.sin(now * 1.6 + p.x) * 1.5 : 0;
@@ -310,9 +465,9 @@ export class World {
     if (v.decor.includes('bunting')) { c.lineWidth = 1.5; c.strokeStyle = '#5d4630'; c.beginPath(); c.moveTo(1235, 520); c.quadraticCurveTo(1360, 540, 1490, 548); c.stroke(); for (let i = 0; i < 12; i++) { const u = i / 11, x = 1235 + 255 * u, y = 520 + 28 * u + Math.sin(u * 3.14) * 9; c.fillStyle = ['#f08a24', '#34b7c9', '#f6c12e', '#c2372f'][i % 4]; c.beginPath(); c.moveTo(x - 5, y); c.lineTo(x + 5, y); c.lineTo(x, y + 10 + Math.sin(now * 4 + i) * 1.5); c.fill(); } }
     if (v.decor.includes('lanterns')) for (let i = 0; i < 6; i++) { const x = 1090 + i * 34, y = 498 + (i % 2) * 8; const g = c.createRadialGradient(x, y, 1, x, y, 16); g.addColorStop(0, 'rgba(255,214,120,0.9)'); g.addColorStop(1, 'rgba(255,214,120,0)'); c.fillStyle = g; c.fillRect(x - 16, y - 16, 32, 32); c.fillStyle = '#f6c12e'; c.beginPath(); c.arc(x, y, 3.4 + Math.sin(now * 3 + i) * 0.4, 0, TAU); c.fill(); }
     if (!v.reduced) {
-      this.amb.smoke(dt, (x, y) => this.parts.smoke(x, y + 40, 40, 'rgba(238,236,232,0.55)', 6, 2.6));
+      this.amb.smoke(dt, (x, y) => this.parts.smoke(x, y + 40, 40, this.amb.smokeCol, 6, 2.6));
       this.parts.update(dt); this.parts.draw(c);
-      this.amb.sky(c, now, this.view);
+      if (!this.lite) this.amb.sky(c, now, this.view);
     }
   }
 
@@ -328,8 +483,12 @@ export class World {
     this.figs.reset(this.scale * this.dpr * fs, m.era);
     this.figs.budget = 18;
     const calm = v.reduced, extras = !v.reduced && !this.lite;
+    this.busy = st.enemies.length > 40;
+    this.bars.length = 0; this.bossHud = null;
+    this.settleMoney(b);
     const c = this.begin(v.contrast, dt);
     this.amb.water(c, now, calm);
+    this.gateGlow(c, b, now, calm);
     const planning = st.phase === 'plan';
     const proj = st.project >= 0 && m.projects ? m.projects[st.project] : null;
     const ghost = v.previewProject >= 0 && m.projects ? m.projects[v.previewProject] : null;
@@ -378,13 +537,18 @@ export class World {
     for (const id of [...this.tvis.keys()]) if (this.tvis.get(id)!.seen !== this.frameNo) this.tvis.delete(id);
     for (const g of this.ghosts) things.push({ y: g.y, draw: () => this.ghostDraw(c, g, now) });
     this.ghosts = this.ghosts.filter((g) => now - g.t0 < 0.6);
-    if (hov && !b.towerAt(hov.id)) things.push({ y: hov.y, draw: () => { c.globalAlpha = 0.55 + 0.15 * Math.sin(now * 5); drawSprite(c, v.placing, hov.x, hov.y + 20, 120, 128); c.globalAlpha = 1; } });
+    if (hov && !b.towerAt(hov.id)) things.push({ y: hov.y, draw: () => this.placeGhost(c, b, v.placing, hov, now) });
     for (const e of st.enemies) {
       const p = this.lerpPos(v, e);
-      const ev = this.enemyVis(e, p.x, p.y, now, dt, st.phase === 'wave');
+      if (e.lane === 'water') { // boats spread a little across the channel (drawing only) so a fleet does not read as one hull
+        const off = (((e.id * 7) % 5) - 2) * 4.5;
+        p.x -= Math.sin(e.a) * off; p.y += Math.cos(e.a) * off;
+      }
+      const ev = this.enemyVis(e, p.x, p.y, now, dt, st.phase === 'wave', b);
       things.push({ y: p.y, draw: () => this.enemy(c, e, ev, p.x, p.y, st.tick, now, fs) });
     }
     for (const id of [...this.evis.keys()]) if (this.evis.get(id)!.seen !== this.frameNo) this.evis.delete(id);
+    things.push({ y: -1e9, draw: () => this.enemyHalos(c, b, now, fs) });
     for (const k of this.corpses) things.push({ y: k.y, draw: () => this.corpse(c, k, now, fs) });
     this.corpses = this.corpses.filter((k) => now - k.t0 < 0.75);
     for (const t of st.towers) {
@@ -393,7 +557,7 @@ export class World {
         let dir = -1;
         if (g.held.length) { const e = st.enemies.find((q) => q.id === g.held[0]); if (e) dir = e.x >= g.x ? 1 : -1; }
         const fight = g.held.length > 0 && !calm;
-        drawFigure(c, g.x, g.y - (fight ? Math.abs(Math.sin(now * 9 + t.id)) * 1.2 : 0), { role: d.proj === 'patrol' ? 'flag' : 'crew', era: m.era, t: now, id: t.id, dir, moving: fight, col: v.crew, col2: '#f3ead8', scale: 1.1 * this.figK, ph: fight ? (now * 2.2) % 1 : 0 });
+        drawFigure(c, g.x, g.y - (fight ? Math.abs(Math.sin(now * 9 + t.id)) * 1.2 : calm ? 0 : Math.max(0, Math.sin(now * 2.3 + t.id * 1.7 + g.x * 0.05)) * 1.1), { role: d.proj === 'patrol' ? 'flag' : 'crew', era: m.era, t: now, id: t.id, dir, moving: fight, col: v.crew, col2: '#f3ead8', scale: 1.1 * this.figK, ph: fight ? (now * 2.2) % 1 : 0 });
       } });
       const pk = d.id === 'longship' ? 'longship' : d.proj === 'plane' ? (t.lvl >= 2 && t.branch === 1 ? 'plane2' : 'plane') : d.proj;
       t.pats.forEach((p, i) => things.push({ y: p.y, draw: () => drawPatrol(c, pk, p.x, p.y, p.a, now, v.trim, t.id * 7 + i) }));
@@ -409,14 +573,20 @@ export class World {
     this.beamsDraw(c, b, now);
     if (!calm) {
       this.parts.update(dt * (this.lite ? 1.4 : 1));
-      if (extras) this.amb.smoke(dt, (x, y) => this.parts.smoke(x, y + 40, 40, 'rgba(238,236,232,0.5)', 6, 2.4));
+      if (extras) this.amb.smoke(dt, (x, y) => this.parts.smoke(x, y + 40, 40, this.amb.smokeCol, 6, 2.4));
     }
     this.parts.draw(c);
+    for (const q of this.bars) { c.globalAlpha = q.a; this.healthBar(c, q.x, q.by, q.w, q.h, q.f, q.trail); }
+    c.globalAlpha = 1;
     this.effects(c, dt, now, calm);
     this.gateChip(c, b, now, calm);
     if (extras) this.amb.sky(c, now, this.view);
     // tide marker
     if (m.rule === 'tide' || m.rule === 'fleet') { const u = (st.tideT / 9); const x = 1105 + (st.tide ? 1 - u : u) * 60; c.fillStyle = '#f3ead8'; c.strokeStyle = '#28507a'; c.lineWidth = 2; c.beginPath(); c.roundRect(1100, 596, 72, 10, 5); c.fill(); c.stroke(); c.fillStyle = '#34b7c9'; c.beginPath(); c.arc(x, 601, 7, 0, TAU); c.fill(); c.stroke(); }
+    // screen space: coins flying to the counter, then edge flashes, the boss shadow and the wave sweep
+    this.drawFlyers(c, dt);
+    this.overlays(c, now, calm);
+    this.bossHudDraw(c, now, calm);
     // frame cost: switch to lite mode if drawing averages over ~30 ms, or if whole frames (raster and compositing
     // included, which the draw timer cannot see) average over ~36 ms, i.e. under about 28 frames a second (a phone locked
     // to 30 frames a second stays just under that)
@@ -599,6 +769,11 @@ export class World {
     c.fillStyle = col === '#ffffff' ? 'rgba(255,255,255,0.10)' : 'rgba(255,120,100,0.10)'; c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.fill();
     c.strokeStyle = 'rgba(40,20,50,0.35)'; c.lineWidth = 4.5; c.stroke();
     c.strokeStyle = col; c.lineWidth = 2.5; c.setLineDash([9, 7]); c.lineDashOffset = this.reducedNow ? 0 : -now * 12; c.stroke(); c.setLineDash([]); c.lineDashOffset = 0;
+    if (!t && !this.reducedNow) { // placing: a ring pulses out from the spot to the edge of the reach
+      const q = (now * 0.8) % 1;
+      c.strokeStyle = col === '#ffffff' ? `rgba(255,248,210,${0.55 * (1 - q)})` : `rgba(255,140,120,${0.5 * (1 - q)})`; c.lineWidth = 3 * (1 - q) + 1;
+      c.beginPath(); c.arc(cx, cy, R * (0.12 + 0.88 * ease(q)), 0, TAU); c.stroke();
+    }
     c.strokeStyle = 'rgba(255,240,150,0.7)'; c.lineWidth = 12; c.lineCap = 'round';
     for (const sp of cov.spans) { const r = b.routes[sp.r]; c.beginPath(); for (let q = sp.a; q <= sp.b; q += 12) { const p = posAt(r, q); q === sp.a ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y); } c.stroke(); }
     if (d.kind === 'support') for (const o of b.st.towers) if (TOWER[o.def].kind !== 'support' && Math.hypot(o.x - x, o.y - y) <= R) { c.strokeStyle = 'rgba(255,214,90,0.9)'; c.lineWidth = 3; c.setLineDash([6, 6]); c.beginPath(); c.moveTo(x, y - 20); c.lineTo(o.x, o.y - 20); c.stroke(); c.setLineDash([]); }
@@ -706,24 +881,42 @@ export class World {
     const box = this.spriteBox(key);
     const trim = ERA_COLOR[d.era].trim;
     // animation terms
-    const bu = (now - tv.built) / 0.55;
-    const drop = bu < 1 && !calm ? -(1 - bounce(Math.max(0, bu))) * 70 : 0;
-    if (bu >= 0.36 && bu < 1 && !tv.dusted && !calm) { tv.dusted = true; this.parts.dust(t.x, t.y + 10, 12, 34, 'rgba(214,190,150,0.95)', 60); this.parts.debris(t.x, t.y + 8, 6, '#8a6a45', 70); }
-    const pu = (now - tv.lvlAt) / 0.6;
-    const pop = pu < 1 && pu >= 0 && !calm ? Math.sin(pu * Math.PI) * (1 - pu) * 0.22 : 0;
+    // build: the tower drops in, squashes on touch-down and settles; dust ring, chips and a shine
+    const bu = (now - tv.built) / 0.62;
+    const drop = bu < 1 && !calm ? -(1 - bounce(Math.max(0, bu))) * 84 : 0;
+    if (bu >= 0.36 && bu < 1 && !tv.dusted && !calm) {
+      tv.dusted = true;
+      const P = this.parts;
+      P.dust(t.x, t.y + 10, this.lite ? 6 : 12, 34, 'rgba(214,190,150,0.95)', 70);
+      P.chips(t.x, t.y + 8, this.lite ? 4 : 9, d.material, 90);
+      P.ring(t.x, t.y + 10, 26, 'rgba(255,246,220,0.9)', 110, 0.5);
+      if (!this.lite) P.stars(t.x, t.y, 50, 6, '#fff6c8', 40, 50);
+      this.kick(1.2, 0.14);
+    }
+    const land = (bu - 0.36) / 0.4;
+    const squash = land > 0 && land < 1 && !calm ? Math.sin(land * Math.PI) * (1 - land) : 0;
+    // upgrade: a quick pop past full size that settles with a small wobble
+    const pu = (now - tv.lvlAt) / 0.8;
+    const pop = pu < 1 && pu >= 0 && !calm ? Math.sin(pu * Math.PI * 2.5) * Math.exp(-pu * 4) * 0.3 : 0;
+    let flash = 0;
+    if (!calm) {
+      if (bu >= 0.36 && bu < 1) flash = Math.max(0, 1 - (bu - 0.36) / 0.4) * 0.7;
+      const pf = now - tv.lvlAt; if (pf >= 0 && pf < 0.35) flash = Math.max(flash, (1 - pf / 0.35) * 0.85);
+    }
     const since = (st.tick - t.shotAt) * DT;
     const kick = since >= 0 && since < 0.2 && st.phase === 'wave' ? 1 - since / 0.2 : 0;
     let wind = 0;
     if ((d.kind === 'shot' || d.kind === 'burst' || d.kind === 'line') && st.phase === 'wave' && t.cd > 0 && t.cd < 0.25 && since > 0.25) wind = 1 - t.cd / 0.25;
-    const lvlS = (t.lvl >= 1 ? 1.08 : 1) * (1 + pop);
-    const breathe = calm || d.kind === 'support' ? 0 : Math.sin(now * 2.2 + t.id * 1.3) * 0.006;
-    const sx = lvlS * (1 + kick * 0.05 - wind * 0.03), sy = lvlS * (1 - kick * 0.07 + wind * 0.04 + breathe);
+    const lvlS = (1 + 0.055 * Math.min(2, t.lvl)) * (1 + pop); // each level stands a little taller
+    const breathe = calm ? 0 : Math.sin(now * 2.2 + t.id * 1.3) * (d.kind === 'support' ? 0.006 : 0.011);
+    const sx = lvlS * (1 + kick * 0.06 - wind * 0.04 + squash * 0.2), sy = lvlS * (1 - kick * 0.08 + wind * 0.05 + breathe - squash * 0.24 + pop * 0.35);
     const fl = (now - tv.flipT) / 0.18;
     const faceX = AIMS.has(d.kind) ? (fl < 1 && !calm ? tv.face * Math.max(0.15, Math.abs(Math.cos(fl * Math.PI / 2 + Math.PI / 2)) ) * (fl < 0.5 ? -1 : 1) : tv.face) : 1;
     const recoilX = kick && !calm ? -Math.cos(tv.aim) * kick * 3 : 0;
     // ground: era plinth, contact shadow, upgrade rings and aura
     if (d.kind !== 'zone') { const k = this.scale * this.dpr, spr = padSprite(d.era, k * 1.3), pw = spr.width / k, ph = spr.height / k; c.drawImage(spr, t.x - pw / 2, t.y + 10 - ph / 2, pw, ph); }
-    c.fillStyle = 'rgba(30,20,40,0.30)'; c.beginPath(); c.ellipse(t.x, t.y + 8, 42 * lvlS, 14 * lvlS, 0, 0, TAU); c.fill();
+    const fallK = 1 + drop / 120;
+    c.fillStyle = 'rgba(30,20,40,0.30)'; c.beginPath(); c.ellipse(t.x, t.y + 8, 42 * lvlS * fallK, 14 * lvlS * fallK, 0, 0, TAU); c.fill();
     if (t.lvl >= 2) {
       const col = BRANCH[Math.max(0, t.branch)];
       const g = c.createRadialGradient(t.x, t.y - 30, 6, t.x, t.y - 30, 82);
@@ -748,6 +941,7 @@ export class World {
     }
     const ok = drawSprite(c, key, 0, 0, 122, 132);
     if (!ok) { c.fillStyle = '#8a6a4a'; c.beginPath(); c.roundRect(-30, -92, 60, 86, 8); c.fill(); }
+    if (flash > 0.02 && ok) { const wcv = this.white(key, box.w, box.h); if (wcv) { c.globalAlpha = flash; c.drawImage(wcv, -box.w / 2, -box.h, box.w, box.h); c.globalAlpha = 1; } }
     if (t.dim) { c.globalAlpha = 0.45; c.fillStyle = '#140e28'; c.beginPath(); c.ellipse(0, -box.h * 0.45, box.w * 0.45, box.h * 0.5, 0, 0, TAU); c.fill(); c.globalAlpha = 1; }
     c.restore();
     c.globalAlpha = 1;
@@ -758,7 +952,7 @@ export class World {
     if (t.lvl >= 2) this.emblem(c, t.x, top - 10, BRANCH[Math.max(0, t.branch)], t.branch, now, calm);
     else if (t.lvl >= 1) { c.fillStyle = '#f6d36a'; c.strokeStyle = OUT; c.lineWidth = 1.6; star(c, t.x, top - 6, 5.5, 2.4); c.fill(); c.stroke(); }
     // pennant in the player's trim colour
-    if (d.kind !== 'zone') { const px = t.x + box.w * 0.36 * lvlS, py = t.y - 70 * lvlS + drop; const fw = calm ? 0 : Math.sin(now * 6 + t.id) * 2.5; c.strokeStyle = '#4a3222'; c.lineWidth = 2; c.beginPath(); c.moveTo(px, py + 26); c.lineTo(px, py); c.stroke(); c.fillStyle = v.trim; c.strokeStyle = OUT; c.lineWidth = 1.2; c.beginPath(); c.moveTo(px, py); c.quadraticCurveTo(px + 9, py + 2 + fw, px + 18, py + 1 - fw); c.lineTo(px + 18, py + 9 - fw); c.quadraticCurveTo(px + 9, py + 11 + fw, px, py + 10); c.closePath(); c.fill(); c.stroke(); }
+    if (d.kind !== 'zone') { const pk = Math.max(1, Math.min(1.7, 0.7 / this.scale)); this.pennant(c, t, v.trim, t.x + box.w * 0.36 * lvlS, t.y - 70 * lvlS + drop, now, calm, pk); }
     // idle life: smoke from kilns and engines, a glow on tech towers
     if (!calm && !this.lite) this.idle(c, t, d.material, d.proj, now, top);
     // muzzle flash
@@ -777,14 +971,63 @@ export class World {
     // respawning crews
     for (const g of t.guards) if (!g.on) { const u = 1 - Math.max(0, g.down) / (b.stats(t).cd || 6); c.strokeStyle = 'rgba(40,20,50,0.5)'; c.lineWidth = 6; c.beginPath(); c.arc(g.x, g.y - 12, 9, 0, TAU); c.stroke(); c.strokeStyle = 'rgba(255,255,255,0.95)'; c.lineWidth = 4; c.beginPath(); c.arc(g.x, g.y - 12, 9, -1.57, -1.57 + u * TAU); c.stroke(); }
   }
+  /**
+   * The flag on each tower: a pennant in the player's trim colour, edged in gold after the first upgrade; after a final
+   * upgrade a larger swallowtail banner in the branch colour with a gold knob.
+   */
+  private pennant(c: Ctx, t: Tower, trim: string, px: number, py: number, now: number, calm: boolean, k = 1) {
+    // k: grown on small screens so the flag (and its upgrade edge) still reads at phone scale
+    c.save(); c.translate(px, py + 26); c.scale(k, k); px = 0; py = -26;
+    const w1 = calm ? 0 : Math.sin(now * 6 + t.id) * 2.2, w2 = calm ? 0 : Math.sin(now * 6 + t.id - 1.3) * 2.8;
+    const big = t.lvl >= 2, L = big ? 24 : t.lvl >= 1 ? 21 : 18, H = big ? 15 : t.lvl >= 1 ? 12 : 10, pole = big ? 32 : 26;
+    c.lineCap = 'round';
+    c.strokeStyle = OUT; c.lineWidth = 3.2; c.beginPath(); c.moveTo(px, py + pole); c.lineTo(px, py - 2); c.stroke();
+    c.strokeStyle = big ? '#c99a3a' : '#6b4a2c'; c.lineWidth = 1.8; c.stroke();
+    c.fillStyle = big ? BRANCH[Math.max(0, t.branch)] : trim;
+    c.beginPath(); c.moveTo(px, py);
+    c.quadraticCurveTo(px + L * 0.5, py + 2 + w1, px + L, py + 1 - w2);
+    if (big) { c.lineTo(px + L * 0.72, py + H * 0.5 + w1 * 0.5); c.lineTo(px + L, py + H - w2); }
+    else c.lineTo(px + L, py + H - w2);
+    c.quadraticCurveTo(px + L * 0.5, py + H + 1 + w1, px, py + H);
+    c.closePath(); c.fill();
+    if (t.lvl >= 1) { c.strokeStyle = OUT; c.lineWidth = 4.4; c.stroke(); c.strokeStyle = '#f6d36a'; c.lineWidth = 2.6; c.stroke(); }
+    else { c.strokeStyle = OUT; c.lineWidth = 1; c.stroke(); }
+    if (big) { // a pale stripe and the knob
+      c.strokeStyle = 'rgba(255,248,220,0.75)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(px + 2, py + H * 0.5); c.quadraticCurveTo(px + L * 0.4, py + H * 0.5 + 1 + w1 * 0.6, px + L * 0.62, py + H * 0.5 + w1 * 0.4); c.stroke();
+      c.fillStyle = '#f6d36a'; c.strokeStyle = OUT; c.lineWidth = 1; c.beginPath(); c.arc(px, py - 3, 2.8, 0, TAU); c.fill(); c.stroke();
+    } else if (t.lvl >= 1) { c.fillStyle = '#dfe5ec'; c.strokeStyle = OUT; c.lineWidth = 1; c.beginPath(); c.arc(px, py - 3, 2.4, 0, TAU); c.fill(); c.stroke(); }
+    c.restore();
+  }
+  /** A pale silhouette of a sprite at the current zoom (build shine, upgrade flash, sale pop), baked once. */
+  private white(key: string, w: number, h: number): HTMLCanvasElement | null {
+    const r = spriteRect(key); if (!r) return null;
+    const im = image(r.sheet); if (!loaded(im)) return null;
+    const k = this.scale * this.dpr, ck = key + '|' + k.toFixed(3);
+    let cv = this.whites.get(ck);
+    if (cv) return cv;
+    cv = document.createElement('canvas'); cv.width = Math.max(1, Math.ceil(w * k)); cv.height = Math.max(1, Math.ceil(h * k));
+    const s = cv.getContext('2d')!;
+    s.drawImage(im, r.x, r.y, r.w, r.h, 0, 0, cv.width, cv.height);
+    s.globalCompositeOperation = 'source-in'; s.fillStyle = '#fffbe6'; s.fillRect(0, 0, cv.width, cv.height);
+    if (this.whites.size > 48) this.whites.clear();
+    this.whites.set(ck, cv);
+    return cv;
+  }
   /** Upgrade rings round the base: the back half is drawn before the sprite and the front half after it. */
   private towerRings(c: Ctx, t: Tower, trim: string, now: number, calm: boolean, front: boolean) {
     const a0 = front ? 0 : Math.PI, a1 = front ? Math.PI : TAU;
     if (t.lvl >= 1) {
-      const glow = calm ? 0.6 : 0.5 + 0.25 * Math.sin(now * 3 + t.id);
+      // a metal rim round the base that stays: polished silver after the first upgrade, gold after the final one
+      const glow = calm ? 0.6 : 0.5 + 0.25 * Math.sin(now * 3 + t.id), gold = t.lvl >= 2;
       c.lineCap = 'butt';
-      c.strokeStyle = hexA(trim, glow * 0.55); c.lineWidth = 7; c.beginPath(); c.ellipse(t.x, t.y + 9, 50, 18, 0, a0, a1); c.stroke();
-      c.strokeStyle = '#f6d36a'; c.lineWidth = 2.2; c.stroke();
+      c.strokeStyle = hexA(trim, glow * 0.5); c.lineWidth = 12; c.beginPath(); c.ellipse(t.x, t.y + 9, 50, 18, 0, a0, a1); c.stroke();
+      c.strokeStyle = OUT; c.lineWidth = 8; c.stroke();
+      c.strokeStyle = gold ? '#e8b23a' : '#b9c3cf'; c.lineWidth = 5.6; c.stroke();
+      c.strokeStyle = gold ? '#fff0a8' : '#f4f8fc'; c.lineWidth = 1.8; c.beginPath(); c.ellipse(t.x, t.y + 8, 50, 17.4, 0, a0, a1); c.stroke();
+      if (front) for (let i = 0; i < 3; i++) { // rivets on the front of the rim
+        const q = Math.PI * (0.25 + i * 0.25), rx = t.x + Math.cos(q) * 50, ry = t.y + 9 + Math.sin(q) * 18;
+        c.fillStyle = gold ? '#fff6c8' : '#ffffff'; c.beginPath(); c.arc(rx, ry, 1.8, 0, TAU); c.fill();
+      }
     }
     if (t.lvl >= 2) {
       c.strokeStyle = BRANCH[Math.max(0, t.branch)]; c.lineWidth = 3.4; c.setLineDash([10, 6]); c.lineDashOffset = calm ? 0 : -now * 14;
@@ -832,27 +1075,68 @@ export class World {
     if (t.def === 'sunmirror' && Math.sin(now * 1.3 + t.id) > 0.92) { c.fillStyle = 'rgba(255,252,230,0.9)'; star(c, t.x - 6, top + 30, 6, 1.8, now); c.fill(); }
     if (mat === 'tech') { const a = 0.35 + 0.25 * Math.sin(now * 3 + t.id); c.fillStyle = `rgba(110,230,245,${a})`; c.beginPath(); c.arc(t.x, top + 16, 4 + Math.sin(now * 3 + t.id) * 1.2, 0, TAU); c.fill(); }
   }
+  /** A removed tower: a sold one pops and flashes, then sinks and shrinks into the dust; an undone one just sinks away. */
   private ghostDraw(c: Ctx, g: Ghost, now: number) {
     const u = (now - g.t0) / 0.6; if (u >= 1) return;
     c.save(); c.beginPath(); c.rect(g.x - 90, g.y - 200, 180, 222); c.clip();
-    c.globalAlpha = 1 - u;
-    c.translate(g.x, g.y + 22 + ease(u) * 60); c.scale(g.face * (1 - u * 0.1), 1 - u * 0.2);
-    drawSprite(c, g.key, 0, 0, 122, 132);
+    if (g.sold && !this.reducedNow) {
+      const p = Math.min(1, u / 0.14), q = Math.max(0, (u - 0.14) / 0.86), e = ease(q);
+      const sc = (1 + Math.sin(p * Math.PI) * 0.08) * (1 - e * 0.5);
+      c.globalAlpha = 1 - q * q;
+      c.translate(g.x, g.y + 22 + e * 46); c.rotate(Math.sin(q * 26) * 0.05 * (1 - q)); c.scale(g.face * sc * (1 + e * 0.12), sc * (1 - e * 0.25));
+      drawSprite(c, g.key, 0, 0, 122, 132);
+      const bx = this.spriteBox(g.key), wcv = this.white(g.key, bx.w, bx.h);
+      if (wcv) { c.globalAlpha = Math.max(0, 0.85 - u * 2.2); c.drawImage(wcv, -bx.w / 2, -bx.h, bx.w, bx.h); }
+    } else {
+      c.globalAlpha = 1 - u;
+      c.translate(g.x, g.y + 22 + ease(u) * 60); c.scale(g.face * (1 - u * 0.1), 1 - u * 0.2);
+      drawSprite(c, g.key, 0, 0, 122, 132);
+    }
     c.restore(); c.globalAlpha = 1;
+  }
+  /** The tower being placed, hovering over its spot with its name and price above it. */
+  private placeGhost(c: Ctx, b: Battle, def: string, site: { id: string; x: number; y: number }, now: number) {
+    const calm = this.reducedNow, ok = b.canPlace(def, site.id) === 'ok', x = site.x, y = site.y;
+    const hover = calm ? -6 : -8 + Math.sin(now * 4) * 3;
+    c.fillStyle = 'rgba(30,20,40,0.22)'; c.beginPath(); c.ellipse(x, y + 8, 36 + hover * 0.6, 12, 0, 0, TAU); c.fill();
+    c.globalAlpha = ok ? 0.62 + 0.14 * Math.sin(now * 5) : 0.42;
+    drawSprite(c, def, x, y + 20 + hover, 120, 128);
+    c.globalAlpha = 1;
+    // name and price, in screen pixels
+    const px = Math.max(0.9, Math.min(2.4, 1 / this.scale)), box = this.spriteBox(def);
+    const name = towerName(def), cost = String(TOWER[def] ? TOWER[def].cost : '');
+    c.font = `900 ${(12 * px).toFixed(1)}px Nunito, sans-serif`; c.textBaseline = 'middle'; c.textAlign = 'left';
+    const nw = c.measureText(name).width, cw = c.measureText(cost).width, r = 5 * px, gap = 6 * px;
+    const W = nw + gap + r * 2 + 3 * px + cw + 16 * px, Hh = 20 * px;
+    const ly = Math.max(this.vy + 52 * px, y + 20 + hover - box.h - 14 * px), lx = x - W / 2;
+    c.fillStyle = 'rgba(36,18,44,0.88)'; c.beginPath(); c.roundRect(lx, ly - Hh / 2, W, Hh, Hh / 2); c.fill();
+    c.strokeStyle = ok ? 'rgba(255,236,170,0.9)' : 'rgba(255,130,110,0.9)'; c.lineWidth = 1.4 * px; c.stroke();
+    c.fillStyle = '#fff3dc'; c.fillText(name, lx + 8 * px, ly + 0.5);
+    const cx = lx + 8 * px + nw + gap + r;
+    c.fillStyle = '#f6c12e'; c.beginPath(); c.arc(cx, ly, r, 0, TAU); c.fill();
+    c.fillStyle = ok ? '#ffd84a' : '#ff8a7a'; c.fillText(cost, cx + r + 3 * px, ly + 0.5);
+    c.textBaseline = 'alphabetic';
   }
 
   // ── enemies ────────────────────────────────────────────────────────────────
-  private enemyVis(e: Enemy, x: number, y: number, now: number, dt: number, running: boolean): EVis {
+  // Painted enemies (figures.ts enemyLook) get their motion here: step bob, footfall squash and rocking on foot, a
+  // chugging shake on wheels, a hover on a sine for flyers, rocking and a wake on water. Tinted variants come from
+  // figcache (hit flash, frost, fire, shield and haste halos). Code-drawn figures (the carnival float) keep the old path.
+  private enemyVis(e: Enemy, x: number, y: number, now: number, dt: number, running: boolean, b: Battle): EVis {
     let ev = this.evis.get(e.id);
+    const boat = e.lane === 'water';
     if (!ev) {
       const fresh = running && now - this.viewAt > 0.5;
-      ev = { ph: (e.id * 0.37) % 1, lx: x, ly: y, face: Math.cos(e.a) < 0 ? -1 : 1, fx: Math.cos(e.a), flipT: -9, lean: 0, la: e.a, born: fresh ? now : -9, trail: e.hp / e.max, hpAt: -9, lastHp: e.hp, hitAt: -9, lastHitT: e.hitT, seen: 0, x, y, role: e.role, variant: e.id % 3, boat: e.lane === 'water' };
+      ev = { ph: (e.id * 0.37) % 1, lx: x, ly: y, face: Math.cos(e.a) < 0 ? -1 : 1, fx: Math.cos(e.a), flipT: -9, lean: 0, la: e.a, born: fresh ? now : -9, trail: e.hp / e.max, hpAt: -9, lastHp: e.hp, hitAt: -9, lastHitT: e.hitT, seen: 0, x, y, role: e.role, variant: e.id % 3, boat, look: enemyLook(this.era, e.role, e.id, boat, e.role === 'boss' && this.bossAlt), buff: TINT_NONE };
       this.evis.set(e.id, ev);
+      if (fresh && !this.reducedNow && !this.lite) this.parts.dust(x, y, e.role === 'boss' ? 10 : 4, e.role === 'boss' ? 16 : 5, 'rgba(240,232,214,0.75)', e.role === 'boss' ? 50 : 22);
+      if (fresh && e.role === 'boss' && now - this.bossAt > 4) { this.bossAt = now; this.kick(3, 1.1); }
     }
+    if (ev.boat !== boat) { ev.boat = boat; ev.look = enemyLook(this.era, e.role, e.id, boat, e.role === 'boss' && this.bossAlt); }
     const d = Math.hypot(x - ev.lx, y - ev.ly);
     const fs = this.figK * 1.05;
-    if (d < 60) ev.ph += d / (strideOf(e.role) * fs);
-    ev.lx = x; ev.ly = y; ev.x = x; ev.y = y; ev.seen = this.frameNo; ev.boat = e.lane === 'water';
+    if (d < 60) ev.ph += d / ((ev.look ? ev.look.stride : strideOf(e.role)) * fs);
+    ev.lx = x; ev.ly = y; ev.x = x; ev.y = y; ev.seen = this.frameNo;
     // facing with hysteresis so near-vertical roads do not flicker
     ev.fx += (Math.cos(e.a) - ev.fx) * Math.min(1, dt * 8);
     if ((ev.face > 0 && ev.fx < -0.25) || (ev.face < 0 && ev.fx > 0.25)) { ev.face = -ev.face; ev.flipT = now; }
@@ -868,6 +1152,12 @@ export class World {
     ev.lastHp = e.hp;
     if (now - ev.hpAt > 0.3) ev.trail += (f - ev.trail) * Math.min(1, dt * 5);
     if (ev.trail < f) ev.trail = f;
+    // shielded by a guard or a formation (the sim's own test, read only), or hurried along by a boss
+    if (ev.look && this.frameNo % 4 === e.id % 4) {
+      ev.buff = TINT_NONE;
+      if (b.shieldOf(e) < 1) ev.buff = TINT_SHIELD;
+      else if (e.role !== 'boss') for (const q of b.st.enemies) if (q.role === 'boss' && q.hp > 0 && Math.hypot(q.x - e.x, q.y - e.y) < BOSS_AURA) { ev.buff = TINT_HASTE; break; }
+    }
     return ev;
   }
   private drawBaked(c: Ctx, role: Role, ev: { variant: number; boat: boolean }, frame: number, pose: number, flash: boolean, fs: number) {
@@ -877,6 +1167,127 @@ export class World {
     if (bk) { const k = this.figs.scale; c.drawImage(bk.cv, -bk.ox / k, -bk.oy / k, bk.w / k, bk.h / k); }
     else paintFigure(c, { role, era: this.era, variant: ev.variant, ph: frame / FRAMES, moving: pose === POSE_WALK, boat: ev.boat, dazed: pose === POSE_DAZED, alt });
   }
+  /** One prerendered sprite variant in a context already scaled to figure units (feet at the origin). */
+  private blit(c: Ctx, bk: Baked, alpha: number) {
+    if (alpha <= 0.01) return;
+    const k = this.figs.scale;
+    c.globalAlpha = alpha;
+    c.drawImage(bk.cv, -bk.ox / k, -bk.oy / k, bk.w / k, bk.h / k);
+  }
+  /** Motion of a painted enemy this frame (step bob, squash, rocking, hover, hop, rocking boat, hit squash, spawn pop). */
+  private bodyPose(e: Enemy, ev: EVis, L: EnemyLook, now: number, fs: number, tick: number): Pose {
+    const P = this.pz, calm = this.reducedNow;
+    const moving = e.stun <= 0 && !e.held && e.paused <= 0 && e.push <= 0;
+    const H = L.h * fs;
+    const a = ev.ph * TAU;
+    const spawnU = Math.min(1, (now - ev.born) / 0.38);
+    const slowK = e.slowT > 0 && e.slowF < 1 ? Math.max(0.35, e.slowF) : 1; // idle cycles slow down too
+    let dy = 0, dx = 0, rot = 0, sx = 1, sy = 1;
+    if (!calm) switch (L.motion) {
+      case 'walk': case 'stomp': {
+        const heavy = L.motion === 'stomp';
+        if (moving) {
+          const st = Math.abs(Math.sin(a)), contact = Math.pow(1 - st, 5);
+          dy = -st * H * (heavy ? 0.03 : 0.05);
+          sy = 1 - contact * (heavy ? 0.07 : 0.05); sx = 1 + contact * (heavy ? 0.05 : 0.035);
+          rot = Math.sin(a) * (heavy ? 0.035 : 0.055) + (heavy ? 0.02 : 0.045);
+        } else { const br = Math.sin(now * 2.6 * slowK + e.id); sy = 1 + br * 0.02; sx = 1 - br * 0.01; }
+        break;
+      }
+      case 'ride':
+        if (moving) { dy = -Math.abs(Math.sin(a * 2)) * H * 0.012; dx = Math.sin(now * 47 + e.id) * 0.35 * fs; rot = Math.sin(now * 29 + e.id) * 0.012; sy = 1 + Math.sin(a * 4) * 0.012; }
+        else sy = 1 + Math.sin(now * 3 * slowK + e.id) * 0.008;
+        break;
+      case 'glide':
+        if (moving) { dy = -Math.abs(Math.sin(a)) * H * 0.02; rot = 0.05 + Math.sin(a) * 0.025; }
+        else sy = 1 + Math.sin(now * 2.6 * slowK + e.id) * 0.015;
+        break;
+      case 'hover': dy = Math.sin(now * 2.2 * slowK + e.id) * H * 0.045; rot = Math.sin(now * 1.4 * slowK + e.id) * 0.05 + (moving ? 0.04 : 0); break;
+      case 'hop': {
+        if (moving) {
+          const u = ((ev.ph % 1) + 1) % 1, air = Math.sin(u * Math.PI);
+          dy = -air * H * 0.2;
+          if (u < 0.1 || u > 0.94) { sy = 0.86; sx = 1.1; } else { sy = 1 + air * 0.06; sx = 1 - air * 0.03; }
+        } else { const br = Math.abs(Math.sin(now * 3 * slowK + e.id)); sy = 1 - br * 0.05; sx = 1 + br * 0.03; }
+        break;
+      }
+      case 'boat': dy = Math.sin(now * 2.4 + e.id) * fs; rot = Math.sin(now * 1.9 + e.id * 0.7) * 0.055; break;
+    }
+    const hit = now - ev.hitAt;
+    P.sq = hit < 0.2 && !calm ? 1 - hit / 0.2 : 0;
+    P.flash = calm ? 0 : hit < 0.12 && tick - e.hitT < 8 ? 0.5 * (1 - hit / 0.12) : 0; // a tint over the art, never a white blob
+    const fl = (now - ev.flipT) / 0.14;
+    P.turn = fl < 1 && !calm ? Math.max(0.2, Math.abs(Math.cos(fl * Math.PI))) : 1;
+    P.rot = (calm ? 0 : ev.lean) + (rot + (e.stun > 0 && !calm ? Math.sin(now * 9 + e.id) * 0.08 : 0)) * ev.face;
+    P.dx = dx; P.dy = dy; P.sx = sx; P.sy = sy;
+    P.pop = calm || spawnU >= 1 ? 1 : 0.3 + 0.7 * backOut(spawnU);
+    P.fade = Math.min(1, spawnU * (calm ? 2 : 2.5));
+    P.lift = L.lift * fs;
+    return P;
+  }
+  /** Moves the context to a posed painted enemy, in figure units with the feet at the origin. */
+  private poseTo(c: Ctx, P: Pose, x: number, yy: number, face: number, fs: number) {
+    c.translate(x + P.dx - face * P.sq * 2.5, yy + P.dy - P.lift);
+    c.rotate(P.rot);
+    c.scale(face * P.turn * P.sx * P.pop * (1 + P.sq * 0.12) * fs, P.sy * P.pop * (1 - P.sq * 0.1) * fs);
+  }
+  /**
+   * Soft halos of shielded and hasted enemies, drawn before every body (a pre-pass) so a halo never washes over the
+   * unit standing behind it.
+   */
+  private enemyHalos(c: Ctx, b: Battle, now: number, fs: number) {
+    for (const e of b.st.enemies) {
+      const ev = this.evis.get(e.id);
+      if (!ev || !ev.look || ev.buff === TINT_NONE) continue;
+      const halo = this.figs.sprite(ev.look, ev.buff);
+      if (!halo) continue;
+      const P = this.bodyPose(e, ev, ev.look, now, fs, b.st.tick);
+      c.save();
+      this.poseTo(c, P, ev.x, ev.y - (e.lane === 'elev' ? 6 : 0), ev.face, fs);
+      this.blit(c, halo, P.fade * (this.reducedNow ? 0.6 : 0.55 + 0.25 * Math.sin(now * 4 + e.id)));
+      c.restore();
+    }
+    c.globalAlpha = 1;
+  }
+  /** Draws a painted enemy body with its motion; returns the height of its top above the ground point (world units). */
+  private paintedEnemy(c: Ctx, e: Enemy, ev: EVis, L: EnemyLook, x: number, yy: number, tick: number, now: number, fs: number): number {
+    const calm = this.reducedNow;
+    const P = this.bodyPose(e, ev, L, now, fs, tick);
+    const H = L.h * fs, W = L.w * fs, pop = P.pop, dy = P.dy;
+    // ground marks: a soft shadow (fainter and smaller under flyers), or a wake behind boats
+    if (L.motion === 'boat') {
+      // a pale foam ring at the waterline: boats stand out from dark water and the brown banks
+      c.globalAlpha = pop; c.fillStyle = 'rgba(225,242,255,0.28)'; c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1.6;
+      c.beginPath(); c.ellipse(x, yy + 1, W * 0.44, Math.max(3, W * 0.1), 0, 0, TAU); c.fill(); c.stroke(); c.globalAlpha = 1;
+      if (!calm) {
+        const bx = x - ev.face * W * 0.36;
+        c.strokeStyle = 'rgba(255,255,255,0.65)'; c.lineWidth = 1.6; c.lineCap = 'round';
+        for (let i = 0; i < 3; i++) { const u = ((now * 1.6 + i / 3 + e.id * 0.1) % 1); const wx = bx - ev.face * u * W * 0.4, sp = (3 + u * 9) * (W / 60); c.globalAlpha = (1 - u) * 0.75 * pop; c.beginPath(); c.moveTo(wx, yy + 1 - sp); c.quadraticCurveTo(wx + ev.face * 4, yy + 1, wx, yy + 1 + sp); c.stroke(); }
+        c.fillStyle = 'rgba(255,255,255,0.35)'; c.globalAlpha = pop; c.beginPath(); c.ellipse(x + ev.face * W * 0.3, yy + 1, W * 0.12, 2 * fs, 0, 0, TAU); c.fill();
+        c.globalAlpha = 1;
+      }
+    } else {
+      const air = L.motion === 'hover' ? 0.62 : L.motion === 'hop' ? 1 + dy / (H * 0.5) : 1; // a hop shrinks the shadow in the air
+      const sw = Math.min(W * 0.36, H * 0.5) * air * pop;
+      c.fillStyle = L.motion === 'hover' ? 'rgba(30,20,40,0.16)' : 'rgba(30,20,40,0.3)';
+      c.beginPath(); c.ellipse(x, yy + 1, sw, sw * 0.3, 0, 0, TAU); c.fill();
+    }
+    if (e.slowT > 0 && e.slowF < 1) { const rw = Math.min(W * 0.42, H * 0.6); c.strokeStyle = 'rgba(110,180,240,0.85)'; c.fillStyle = 'rgba(80,150,220,0.2)'; c.lineWidth = 1.6; c.beginPath(); c.ellipse(x, yy + 1, rw, rw * 0.36, 0, 0, TAU); c.fill(); c.stroke(); }
+    // body
+    const fade = P.fade;
+    c.save();
+    this.poseTo(c, P, x, yy, ev.face, fs);
+    const base = this.figs.sprite(L, TINT_NONE);
+    if (base) {
+      this.blit(c, base, fade);
+      if (e.slowT > 0 && e.slowF < 1) { const t = this.figs.sprite(L, TINT_FROST); if (t) this.blit(c, t, 0.42 * fade); }
+      if (e.burnT > 0) { const t = this.figs.sprite(L, TINT_FIRE); if (t) this.blit(c, t, (calm ? 0.3 : 0.22 + 0.16 * Math.sin(now * 23 + e.id * 3)) * fade); }
+      if (P.flash > 0) { const t = this.figs.sprite(L, TINT_WHITE); if (t) this.blit(c, t, P.flash * fade); }
+    } else { c.globalAlpha = fade; drawEnemySprite(c, L, 0); }
+    c.restore();
+    c.globalAlpha = 1;
+    return (L.h + L.lift) * fs;
+  }
   private enemy(c: Ctx, e: Enemy, ev: EVis, x: number, y: number, tick: number, now: number, fs: number) {
     const calm = this.reducedNow;
     const moving = e.stun <= 0 && !e.held && e.paused <= 0 && e.push <= 0;
@@ -885,40 +1296,44 @@ export class World {
     const spawnA = Math.min(1, (now - ev.born) / 0.4);
     let yy = y;
     if (e.lane === 'elev') { c.fillStyle = 'rgba(30,20,40,0.2)'; c.beginPath(); c.ellipse(x, y + 14, 12 * rs, 4, 0, 0, TAU); c.fill(); yy -= 6; }
-    // ground marks: shadow, slow ring, boat wake
-    if (water) {
-      if (!calm) {
-        const bx = x - ev.face * 18 * fs * rs;
-        c.strokeStyle = 'rgba(255,255,255,0.65)'; c.lineWidth = 1.6; c.lineCap = 'round';
-        for (let i = 0; i < 3; i++) { const u = ((now * 1.6 + i / 3 + e.id * 0.1) % 1); const wx = bx - ev.face * u * 22, sp = 3 + u * 9; c.globalAlpha = (1 - u) * 0.8; c.beginPath(); c.moveTo(wx, yy + 2 - sp); c.quadraticCurveTo(wx + ev.face * 4, yy + 2, wx, yy + 2 + sp); c.stroke(); }
-        c.globalAlpha = 1;
-      }
-    } else { c.fillStyle = 'rgba(30,20,40,0.28)'; c.beginPath(); c.ellipse(x, yy + 1, (e.role === 'boss' ? 40 : 9) * rs * fs, (e.role === 'boss' ? 9 : 3.3) * rs * fs, 0, 0, TAU); c.fill(); }
-    if (e.slowT > 0 && e.slowF < 1) { c.strokeStyle = 'rgba(110,180,240,0.9)'; c.fillStyle = 'rgba(80,150,220,0.25)'; c.lineWidth = 2; c.beginPath(); c.ellipse(x, yy + 1, 13 * rs * fs, 5 * rs * fs, 0, 0, TAU); c.fill(); c.stroke(); }
-    // body
-    const hit = now - ev.hitAt;
-    const flash = hit < 0.09 && tick - e.hitT < 6;
-    const sq = hit < 0.2 && !calm ? 1 - hit / 0.2 : 0;
-    const pose = e.stun > 0 ? POSE_DAZED : moving ? POSE_WALK : POSE_IDLE;
-    const frame = pose === POSE_WALK ? Math.floor(((ev.ph % 1) + 1) % 1 * FRAMES) % FRAMES : 0;
-    const fl = (now - ev.flipT) / 0.14;
-    const turn = fl < 1 && !calm ? Math.max(0.2, Math.abs(Math.cos(fl * Math.PI))) : 1;
-    const bob = water && !calm ? Math.sin(now * 2.4 + e.id) * 1.4 : 0;
-    const roll = water && !calm ? Math.sin(now * 1.9 + e.id * 0.7) * 0.06 : 0;
-    const wob = e.stun > 0 && !calm ? Math.sin(now * 9 + e.id) * 0.08 : 0;
-    c.save();
-    c.translate(x - ev.face * sq * 2.5, yy + bob - (1 - spawnA) * 6);
-    c.rotate((calm ? 0 : ev.lean) + roll + wob);
-    c.scale(ev.face * turn * (1 + sq * 0.12), 1 - sq * 0.1);
-    if (spawnA < 1) c.globalAlpha = spawnA;
-    this.drawBaked(c, e.role, ev, frame, pose, flash, fs);
-    c.restore();
-    c.globalAlpha = 1;
+    let topH: number;
+    if (ev.look) topH = this.paintedEnemy(c, e, ev, ev.look, x, yy, tick, now, fs);
+    else {
+      // ground marks: shadow, slow ring, boat wake
+      if (water) {
+        if (!calm) {
+          const bx = x - ev.face * 18 * fs * rs;
+          c.strokeStyle = 'rgba(255,255,255,0.65)'; c.lineWidth = 1.6; c.lineCap = 'round';
+          for (let i = 0; i < 3; i++) { const u = ((now * 1.6 + i / 3 + e.id * 0.1) % 1); const wx = bx - ev.face * u * 22, sp = 3 + u * 9; c.globalAlpha = (1 - u) * 0.8; c.beginPath(); c.moveTo(wx, yy + 2 - sp); c.quadraticCurveTo(wx + ev.face * 4, yy + 2, wx, yy + 2 + sp); c.stroke(); }
+          c.globalAlpha = 1;
+        }
+      } else { c.fillStyle = 'rgba(30,20,40,0.28)'; c.beginPath(); c.ellipse(x, yy + 1, (e.role === 'boss' ? 40 : 9) * rs * fs, (e.role === 'boss' ? 9 : 3.3) * rs * fs, 0, 0, TAU); c.fill(); }
+      if (e.slowT > 0 && e.slowF < 1) { c.strokeStyle = 'rgba(110,180,240,0.9)'; c.fillStyle = 'rgba(80,150,220,0.25)'; c.lineWidth = 2; c.beginPath(); c.ellipse(x, yy + 1, 13 * rs * fs, 5 * rs * fs, 0, 0, TAU); c.fill(); c.stroke(); }
+      const hit = now - ev.hitAt;
+      const flash = hit < 0.09 && tick - e.hitT < 6;
+      const sq = hit < 0.2 && !calm ? 1 - hit / 0.2 : 0;
+      const pose = e.stun > 0 ? POSE_DAZED : moving ? POSE_WALK : POSE_IDLE;
+      const frame = pose === POSE_WALK ? Math.floor(((ev.ph % 1) + 1) % 1 * FRAMES) % FRAMES : 0;
+      const fl = (now - ev.flipT) / 0.14;
+      const turn = fl < 1 && !calm ? Math.max(0.2, Math.abs(Math.cos(fl * Math.PI))) : 1;
+      const bob = water && !calm ? Math.sin(now * 2.4 + e.id) * 1.4 : 0;
+      const roll = water && !calm ? Math.sin(now * 1.9 + e.id * 0.7) * 0.06 : 0;
+      const wob = e.stun > 0 && !calm ? Math.sin(now * 9 + e.id) * 0.08 : 0;
+      c.save();
+      c.translate(x - ev.face * sq * 2.5, yy + bob - (1 - spawnA) * 6);
+      c.rotate((calm ? 0 : ev.lean) + roll + wob);
+      c.scale(ev.face * turn * (1 + sq * 0.12), 1 - sq * 0.1);
+      if (spawnA < 1) c.globalAlpha = spawnA;
+      this.drawBaked(c, e.role, ev, frame, pose, flash, fs);
+      c.restore();
+      c.globalAlpha = 1;
+      // some bosses are taller than the rest: the float's sun mask
+      const topU = e.role === 'boss' && this.bossAlt ? (this.era === 'renaissance' ? 104 : 98) * rs : e.role === 'boss' && this.era === 'norse' ? 90 * rs : figureTop(e.role);
+      topH = topU * fs + (water ? 5 * fs : 0);
+    }
     // status overlays
-    // some bosses are taller than the rest: the float's sun mask, the airship's balloon, the dragon ship's sail
-    const topU = e.role === 'boss' && this.bossAlt ? (this.era === 'renaissance' ? 104 : 98) * rs : e.role === 'boss' && this.era === 'norse' ? 90 * rs : figureTop(e.role);
-    const top = yy - topU * fs - (water ? 5 * fs : 0);
-    const mid = (yy + top) / 2;
+    const top = yy - topH;
+    const mid = ev.look ? yy - topH * 0.45 : (yy + top) / 2;
     if (e.burnT > 0) {
       for (let i = 0; i < 3; i++) {
         const fh = (calm ? 7 : 7 + Math.sin(now * 16 + e.id + i * 2) * 3) * rs, fx = x + (i - 1) * 4 * rs, fy = mid + 6 + (i === 1 ? -4 : 0);
@@ -934,21 +1349,103 @@ export class World {
       c.beginPath(); for (let i = 0; i < 4; i++) { const q = a + i * Math.PI / 2; c.moveTo(x + Math.cos(q) * 10 * rs, mid + Math.sin(q) * 10 * rs); c.lineTo(x + Math.cos(q) * 19 * rs, mid + Math.sin(q) * 19 * rs); } c.stroke();
     }
     if (e.stun > 0) for (let i = 0; i < 3; i++) { const a = (calm ? 0 : now * 6) + i * 2.1; c.fillStyle = '#fff3a0'; c.strokeStyle = OUT; c.lineWidth = 1; star(c, x + Math.cos(a) * 9 * rs, top - 3 + Math.sin(a) * 3, 3.2, 1.4); c.fill(); c.stroke(); }
-    // health bar: only when damaged, with a drain trail
     const f = Math.max(0, e.hp / e.max);
-    if (f < 1) {
-      const w = (e.role === 'boss' ? 56 : e.role === 'heavy' ? 30 : 22) * Math.min(1.25, fs);
-      const by = top - 8;
-      c.fillStyle = 'rgba(40,20,50,0.8)'; c.beginPath(); c.roundRect(x - w / 2 - 1.5, by - 1.5, w + 3, 7, 3.5); c.fill();
-      if (ev.trail > f) { c.fillStyle = '#fff1c4'; c.beginPath(); c.roundRect(x - w / 2, by, w * ev.trail, 4, 2); c.fill(); }
-      c.fillStyle = e.role === 'boss' ? '#e0483c' : f > 0.5 ? '#7ed957' : f > 0.25 ? '#f6c12e' : '#f0643c';
-      c.beginPath(); c.roundRect(x - w / 2, by, Math.max(2, w * f), 4, 2); c.fill();
-      c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(x - w / 2 + 1, by + 0.5, Math.max(0, w * f - 2), 1.2);
+    if (e.role === 'boss') this.bossBar(x, top, f, ev.trail, fs, spawnA);
+    else if (f < 1) {
+      // sized in screen pixels with a floor so it reads on a phone (and a little thicker on short screens)
+      const k = Math.min(1.4, fs), px = 1 / this.scale, ph = this.h < 500 ? 1.2 : 1;
+      const h = Math.max(3.4 * k, 3.6 * px) * ph, w = Math.max((e.role === 'heavy' ? 24 : 18) * k, (e.role === 'heavy' ? 26 : 20) * px);
+      this.bars.push({ x, by: top - 4 - h, w, h, f, trail: ev.trail, a: 1 });
     }
     if (e.form) { c.fillStyle = '#f3ead8'; c.strokeStyle = OUT; c.lineWidth = 1.2; c.beginPath(); c.moveTo(x, top - 17); c.lineTo(x + 5, top - 11); c.lineTo(x - 5, top - 11); c.closePath(); c.fill(); c.stroke(); }
   }
+  /** A small rounded, outlined health bar coloured by what is left (green, amber, red), with a pale drain trail. */
+  private healthBar(c: Ctx, x: number, by: number, w: number, h: number, f: number, trail: number) {
+    const x0 = x - w / 2, px = 1 / this.scale, pd = 1.3 * px;
+    // a dark backing with a thin pale rim, so the bar stands out on brown towers and rocks alike
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.beginPath(); c.roundRect(x0 - pd, by - pd, w + pd * 2, h + pd * 2, (h + pd * 2) / 2); c.fill();
+    c.strokeStyle = 'rgba(255,255,255,0.85)'; c.lineWidth = px; c.stroke();
+    if (trail > f) { c.fillStyle = '#fff1c4'; c.beginPath(); c.roundRect(x0, by, w * Math.min(1, trail), h, h / 2); c.fill(); }
+    c.fillStyle = hpColour(f);
+    c.beginPath(); c.roundRect(x0, by, Math.max(h, w * f), h, h / 2); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.38)'; c.fillRect(x0 + h / 2, by + h * 0.15, Math.max(0, w * f - h), Math.max(1, h * 0.3));
+  }
+  /**
+   * A boss: a wider bar over it (kept inside the view when it enters at an edge) and the screen-space boss bar with its
+   * name, top centre under the HUD (bossHudDraw).
+   */
+  private bossBar(x: number, top: number, f: number, trail: number, fs: number, a: number) {
+    const px = 1 / this.scale;
+    const w = Math.max(44 * Math.min(1.3, fs), 44 * px), h = Math.max(4.5 * Math.min(1.3, fs), 4.5 * px) * (this.h < 500 ? 1.2 : 1);
+    const l = this.vx + (this.pad.l + 6) * px + w / 2, r = this.vx + (this.w - this.pad.r - 6) * px - w / 2;
+    const bx = r > l ? Math.max(l, Math.min(r, x)) : x;
+    this.bars.push({ x: bx, by: Math.max(top - 6 * px, this.vy + 30 * px), w, h, f, trail, a });
+    if (!this.bossHud || f > this.bossHud.f) this.bossHud = { f, trail, a };
+  }
+  private bossName() { return (!this.bossAlt && BOSS_PLAIN_NAME[this.era]) || eraRoleName(this.era, 'boss'); }
+  /**
+   * Screen space: the boss bar, centred over the free part of the screen and pushed below any HUD box above it, and a
+   * name banner that pops in when a boss arrives.
+   */
+  private bossHudDraw(c: Ctx, now: number, calm: boolean) {
+    const bh = this.bossHud;
+    const d = this.dpr; c.setTransform(d, 0, 0, d, 0, 0);
+    const L = this.pad.l, R = this.w - this.pad.r, cx = (L + R) / 2;
+    const name = this.bossName();
+    if (bh) {
+      const bw = Math.max(120, Math.min(300, (R - L) * 0.46)), bh2 = this.h < 500 ? 9 : 10;
+      let y = 22; // the bar's top; the name plate sits above it
+      for (const q of this.avoid) if (q.r > cx - bw / 2 - 8 && q.l < cx + bw / 2 + 8) y = Math.max(y, q.b + 22);
+      if (y > this.h * 0.45) y = 22; // nowhere free at the top: overlap rather than sink into the field
+      c.globalAlpha = bh.a;
+      c.font = '900 12px Nunito, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      const tag = txt('badge.boss').toUpperCase(), tw = c.measureText(name).width;
+      c.font = '900 9px Nunito, sans-serif'; const gw = c.measureText(tag).width;
+      const pw = tw + gw + 30, x0 = cx - pw / 2, py = y - 18;
+      c.fillStyle = 'rgba(28,12,34,0.9)'; c.beginPath(); c.roundRect(x0, py, pw, 16, 8); c.fill();
+      c.strokeStyle = 'rgba(255,214,106,0.9)'; c.lineWidth = 1.2; c.stroke();
+      c.fillStyle = '#c2372f'; c.beginPath(); c.roundRect(x0 + 3, py + 3, gw + 10, 10, 5); c.fill();
+      c.fillStyle = '#fff3dc'; c.fillText(tag, x0 + 8 + gw / 2, py + 8.5);
+      c.font = '900 12px Nunito, sans-serif'; c.fillStyle = '#ffd36a'; c.fillText(name, x0 + gw + 19 + tw / 2, py + 8.5);
+      // the bar itself, in screen pixels
+      const s0 = this.scale; this.scale = 1;
+      this.healthBar(c, cx, y, bw, bh2, bh.f, bh.trail);
+      this.scale = s0;
+      c.globalAlpha = 1;
+    }
+    // arrival banner: a ribbon with the boss's name, popping in and fading after two seconds
+    const u = (now - this.bossAt) / 2.2;
+    if (u >= 0 && u < 1) {
+      const a = u < 0.12 ? u / 0.12 : u > 0.75 ? (1 - u) / 0.25 : 1, k = calm ? 1 : 0.7 + 0.3 * backOut(Math.min(1, u / 0.18));
+      const y = Math.round(this.h * 0.3);
+      c.save(); c.translate(cx, y); c.scale(k, k); c.globalAlpha = a;
+      c.font = '900 22px Nunito, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      const w = Math.min(R - L - 20, c.measureText(name).width + 70);
+      c.fillStyle = 'rgba(28,12,34,0.88)'; c.beginPath(); c.moveTo(-w / 2 - 14, 0); c.lineTo(-w / 2, -19); c.lineTo(w / 2, -19); c.lineTo(w / 2 + 14, 0); c.lineTo(w / 2, 19); c.lineTo(-w / 2, 19); c.closePath(); c.fill();
+      c.strokeStyle = '#c2372f'; c.lineWidth = 2.5; c.stroke();
+      c.font = '900 10px Nunito, sans-serif'; c.fillStyle = '#ff8a78'; c.fillText(txt('badge.boss').toUpperCase(), 0, -9);
+      c.font = '900 18px Nunito, sans-serif'; c.lineWidth = 4; c.lineJoin = 'round'; c.strokeStyle = 'rgba(40,10,20,0.95)'; c.strokeText(name, 0, 6); c.fillStyle = '#ffd36a'; c.fillText(name, 0, 6);
+      c.restore();
+    }
+    c.globalAlpha = 1; c.textBaseline = 'alphabetic';
+  }
+  /** The kill burst: dust, a soft white poof rising and a ring; bigger for heavies and bosses. */
+  private deathPoof(x: number, y: number, role: string, L: EnemyLook | null, boat: boolean) {
+    const P = this.parts, big = role === 'boss' ? 3 : role === 'heavy' ? 1.6 : 1;
+    const fs = this.figK * 1.05, h = L ? L.h * fs : 36 * fs, z = (L ? L.lift * fs : 0) + h * 0.35;
+    if (!boat) P.dust(x, y, Math.round(5 * big), 6 * big, 'rgba(245,236,214,0.85)', 30 * big);
+    const n = this.lite ? 3 : Math.round(5 + big * 2);
+    for (let i = 0; i < n; i++) {
+      const q = (i / n) * TAU + P.rnd() * 0.6;
+      P.add(PK.Puff, x + Math.cos(q) * 4 * big, y, { z: z + Math.sin(q) * h * 0.2, vx: Math.cos(q) * 34 * big, vy: Math.sin(q) * 10, vz: 18 + P.rnd() * 22, life: 0.45 + P.rnd() * 0.25, size: (4 + P.rnd() * 3) * Math.sqrt(big), grow: 14, col: boat ? 'rgba(235,246,255,0.9)' : 'rgba(255,252,244,0.92)', drag: 3 });
+    }
+    P.add(PK.Ring, x, y, { z: 1, life: 0.4, size: 8 * big, grow: 60 * Math.sqrt(big), col: boat ? 'rgba(220,240,255,0.8)' : 'rgba(255,246,222,0.8)' });
+    if (!this.lite) P.sparks(x, y, z, Math.round(4 * big), '#fff1a0', 90 * Math.sqrt(big));
+    if (role === 'boss') P.debris(x, y, 18, '#6b4a2c', 140, 20);
+  }
   private corpse(c: Ctx, k: Corpse, now: number, fs: number) {
     const u = (now - k.t0) / 0.75; if (u >= 1) return;
+    if (k.look) { this.paintedCorpse(c, k, k.look, u, fs); return; }
     const fall = ease(Math.min(1, u / 0.45));
     c.save();
     c.translate(k.x, k.y);
@@ -958,6 +1455,27 @@ export class World {
     this.drawBaked(c, k.role, k, 0, POSE_DAZED, u < 0.08, fs);
     c.restore(); c.globalAlpha = 1;
     if (u > 0.3 && u < 0.32 + 0.02 && !this.reducedNow) this.parts.dust(k.x - k.face * 12, k.y, 3, 4, 'rgba(245,236,214,0.7)', 20);
+  }
+  /** A painted enemy's death: a white flash and a quick pop, then it squashes flat and fades (flyers drop first). */
+  private paintedCorpse(c: Ctx, k: Corpse, L: EnemyLook, u: number, fs: number) {
+    const calm = this.reducedNow;
+    const fade = calm ? 1 - u : 1 - Math.max(0, (u - 0.25) / 0.5);
+    if (fade <= 0) return;
+    const q = ease(Math.min(1, Math.max(0, u - 0.06) / 0.3));
+    const popK = !calm && u < 0.06 ? 1 + (u / 0.06) * 0.08 : 1;
+    const sy = calm ? 1 : popK * (1 - 0.62 * q), sx = calm ? 1 : popK * (1 + 0.32 * q);
+    const lift = L.lift * fs * (calm ? 1 : 1 - ease(Math.min(1, u / 0.3)));
+    c.save();
+    c.translate(k.x, k.y - lift);
+    c.scale(k.face * sx, sy);
+    c.scale(fs, fs);
+    const base = this.figs.sprite(L, TINT_NONE);
+    if (base) {
+      this.blit(c, base, fade);
+      const wh = this.figs.sprite(L, TINT_WHITE);
+      if (wh && !calm) this.blit(c, wh, Math.max(0, 0.9 - u * 3.2) * fade);
+    } else { c.globalAlpha = fade; drawEnemySprite(c, L, 0); }
+    c.restore(); c.globalAlpha = 1;
   }
 
   // ── projectiles and beams ─────────────────────────────────────────────────
@@ -1005,6 +1523,13 @@ export class World {
         for (let i = 1; i <= 4; i++) { const qa = pos(Math.max(0, u - i * 0.035)), qb = pos(Math.max(0, u - (i - 1) * 0.035)); c.strokeStyle = tc + (0.5 * (1 - i / 5)) + ')'; c.lineWidth = (sh.k === 'ball' || sh.k === 'boulder' ? 5 : 2.6) * big * (1 - i / 6); c.beginPath(); c.moveTo(qa.x, qa.y); c.lineTo(qb.x, qb.y); c.stroke(); }
       }
       const x = p.x, y = p.y;
+      // trail particles: smoke behind cannonballs and boulders, embers behind fire
+      if (!this.reducedNow && !this.lite && !this.busy && u > 0.04 && u < 0.97 && (this.frameNo + sh.from) % 3 === 0 && this.parts.count < 240) {
+        const P = this.parts;
+        if (sh.k === 'ball' || sh.k === 'shell' || sh.k === 'boulder') P.add(PK.Puff, x, y + 30, { z: 30, vz: 8, vx: (P.rnd() - 0.5) * 8, life: 0.5, size: (sh.k === 'boulder' ? 4.5 : 2.8) * big, grow: 8, col: sh.k === 'shell' ? 'rgba(120,112,108,0.55)' : 'rgba(214,208,198,0.6)', drag: 1 });
+        else if (sh.k === 'firearrow' || sh.k === 'pot') P.add(PK.Ember, x, y + 20, { z: 20, vz: 16, vx: (P.rnd() - 0.5) * 18, life: 0.42, size: 1.9, col: P.rnd() < 0.5 ? '#ffb040' : '#ff7a2a', drag: 1 });
+        else if (sh.k === 'water' && P.rnd() < 0.5) P.add(PK.Ember, x, y + 10, { z: 10, vz: -20, vx: (P.rnd() - 0.5) * 24, g: 200, life: 0.35, size: 1.6, col: '#cfeaff', drag: 0.5 });
+      }
       switch (sh.k) {
         case 'arrow': case 'javelin': {
           const L = (sh.k === 'arrow' ? 13 : 18) * big;
@@ -1091,7 +1616,7 @@ export class World {
           c.fillStyle = col; c.strokeStyle = OUT; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); c.stroke();
           c.fillStyle = 'rgba(30,10,40,0.25)'; c.beginPath(); c.arc(x + r * 0.25, y + r * 0.25, r * 0.75, 0, TAU); c.fill();
           c.fillStyle = 'rgba(255,255,255,0.45)'; c.beginPath(); c.arc(x - r * 0.35, y - r * 0.35, r * 0.3, 0, TAU); c.fill();
-          if (sh.k === 'boulder' || sh.k === 'rock') { const a = this.reducedNow ? 0 : now * 9; c.strokeStyle = 'rgba(60,50,40,0.6)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6); c.lineTo(x + Math.cos(a + 2) * r * 0.4, y + Math.sin(a + 2) * r * 0.4); c.stroke(); }
+          if (sh.k === 'boulder' || sh.k === 'rock' || sh.k === 'stone') { const a = this.reducedNow ? 0 : now * (sh.k === 'stone' ? 16 : 9) + sh.from; c.strokeStyle = 'rgba(60,50,40,0.6)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6); c.lineTo(x + Math.cos(a + 2) * r * 0.4, y + Math.sin(a + 2) * r * 0.4); c.stroke(); }
         }
       }
     }
@@ -1122,6 +1647,7 @@ export class World {
         c.strokeStyle = `rgba(255,${120 - bm.n * 60},60,0.95)`; c.lineWidth = 3 + bm.n * 4; c.stroke();
         c.strokeStyle = 'rgba(255,255,255,0.95)'; c.lineWidth = 1.5; c.stroke();
         c.fillStyle = 'rgba(255,220,180,0.9)'; c.beginPath(); c.arc(bm.a, bm.b - 14, 4 + bm.n * 4 + flick, 0, TAU); c.fill();
+        if (!this.reducedNow) { const gs = 16 + bm.n * 12 + flick * 3; c.globalAlpha = 0.7; c.drawImage(glowSprite('rgb(255,120,70)'), bm.a - gs, bm.b - 14 - gs, gs * 2, gs * 2); c.globalAlpha = 1; }
         if (!this.reducedNow && !this.lite && this.frameNo % 3 === 0) this.parts.sparks(bm.a, bm.b, 14, 1, '#ffd0a0', 80);
       } else { // spotlight cone
         const ang = Math.atan2(bm.b - sy, bm.a - sx), L = Math.hypot(bm.a - sx, bm.b - sy);
@@ -1132,6 +1658,53 @@ export class World {
         c.fillStyle = 'rgba(255,244,190,0.35)'; c.beginPath(); c.ellipse(bm.a, bm.b, 22, 11, 0, 0, TAU); c.fill();
       }
     }
+  }
+
+  // ── gate glow and screen overlays ─────────────────────────────────────────
+  /** A warm glow breathing round the gate; it turns red and quickens when the gate is low. */
+  private gateGlow(c: Ctx, b: Battle, now: number, calm: boolean) {
+    const g = b.map.gate, st = b.st;
+    const f = st.health / Math.max(1, st.healthMax), low = f < 0.35;
+    const p = calm ? 0.5 : 0.5 + 0.5 * Math.sin(now * (low ? 5 : 1.6));
+    const hit = Math.max(0, 1 - (now - this.gateHit) / 0.5);
+    const R = 110 + p * 14;
+    c.globalAlpha = (low ? 0.32 : 0.22) + p * 0.12 + hit * 0.4;
+    c.drawImage(glowSprite(low || hit > 0 ? 'rgb(255,90,70)' : 'rgb(255,214,130)'), g.x - R, g.y - 40 - R * 0.7, R * 2, R * 1.4);
+    c.globalAlpha = 1;
+  }
+  /** A vignette in one colour (clear centre, coloured edges), baked once and stretched over the screen. */
+  private vignette(col: string): HTMLCanvasElement {
+    let cv = this.vign.get(col);
+    if (cv) return cv;
+    cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    const g = cv.getContext('2d')!, gr = g.createRadialGradient(64, 64, 30, 64, 64, 92);
+    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,1)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    g.globalCompositeOperation = 'source-in'; g.fillStyle = col; g.fillRect(0, 0, 128, 128);
+    this.vign.set(col, cv);
+    return cv;
+  }
+  /** Screen-space moments: red edges when the gate is hit, a dark closing-in when a boss arrives, a light sweep at wave start. */
+  private overlays(c: Ctx, now: number, calm: boolean) {
+    const d = this.dpr, W = this.w, H = this.h;
+    c.setTransform(d, 0, 0, d, 0, 0);
+    if (this.amb.night && !this.lite) { c.globalAlpha = 0.42; c.drawImage(this.vignette('rgb(18,20,58)'), -W * 0.06, -H * 0.1, W * 1.12, H * 1.2); }
+    const bu = now - this.bossAt;
+    if (bu >= 0 && bu < 2.6) {
+      const a = (bu < 0.35 ? bu / 0.35 : bu < 1.6 ? 1 : 1 - (bu - 1.6)) * (calm ? 0.45 : 0.85);
+      c.globalAlpha = a; c.drawImage(this.vignette('rgb(24,8,30)'), 0, -H * 0.04, W, H * 1.08);
+    }
+    const gu = (now - this.gateFlashAt) / 0.6;
+    if (gu >= 0 && gu < 1 && !calm) { const q = Math.max(0, (gu - 0.12) / 0.88); c.globalAlpha = 0.9 * (1 - q) * (1 - q); c.drawImage(this.vignette('rgb(225,30,30)'), 0, -H * 0.04, W, H * 1.08); }
+    const wu = (now - this.waveAt) / 0.85;
+    if (wu >= 0 && wu < 1 && !calm && !this.lite) {
+      const x = -W * 0.3 + wu * W * 1.6, bw = Math.max(90, W * 0.16);
+      const gr = c.createLinearGradient(x - bw, 0, x + bw, 0);
+      gr.addColorStop(0, 'rgba(255,246,210,0)'); gr.addColorStop(0.5, 'rgba(255,246,210,0.22)'); gr.addColorStop(1, 'rgba(255,246,210,0)');
+      c.globalAlpha = Math.sin(wu * Math.PI);
+      c.save(); c.transform(1, 0, -0.35, 1, H * 0.17, 0); c.fillStyle = gr; c.fillRect(x - bw, 0, bw * 2, H); c.restore();
+    }
+    c.globalAlpha = 1;
   }
 
   // ── gate health ────────────────────────────────────────────────────────────
@@ -1160,6 +1733,17 @@ export class World {
     c.textBaseline = 'alphabetic';
   }
 
+  /** A rising label (wave reward, gate damage): screen-pixel sized with a dark outline and soft shadow so it reads on any ground. */
+  private floater(f: Fx, text: string, y0: number, u: number, reduced: boolean, fill: string, edge: string) {
+    const c = this.ctx, px = 1 / this.scale, k = this.labelK * (reduced ? 1 : 0.7 + 0.3 * backOut(Math.min(1, f.t / 0.2)));
+    const a = u < 0.6 ? 1 : 1 - (u - 0.6) / 0.4;
+    const y = y0 - (f.slot || 0) * 22 * px - (reduced ? 0 : ease(u) * 34 * px);
+    c.globalAlpha = a; c.font = `900 ${(17 * k).toFixed(1)}px Nunito, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+    c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillText(text, f.x + 1.2 * px, y + 2 * px);
+    c.lineWidth = 5 * k; c.strokeStyle = edge; c.strokeText(text, f.x, y);
+    c.fillStyle = fill; c.fillText(text, f.x, y);
+    c.globalAlpha = 1; c.textBaseline = 'alphabetic';
+  }
   private effects(c: Ctx, dt: number, now: number, reduced: boolean) {
     for (const f of this.fx) {
       f.t += dt;
@@ -1167,10 +1751,20 @@ export class World {
       switch (f.type) {
         case 'hit': c.fillStyle = `rgba(255,255,255,${inv * 0.9})`; c.beginPath(); c.arc(f.x, f.y - 14, 3 + u * 6, 0, TAU); c.fill(); break;
         case 'burst': { const r = (f.a || 50) * (0.4 + 0.6 * ease(u)); const col = f.s === 'rocket' ? ['255,90,90', '255,211,106', '126,224,255', '181,138,217'][Math.floor(f.x + f.y) & 3] : f.s === 'horn' ? '255,214,90' : f.s === 'water' ? '150,205,250' : f.s === 'pot' ? '255,150,50' : f.s === 'pulse' ? '90,220,240' : f.s === 'press' ? '235,235,235' : f.s === 'ball' || f.s === 'shell' ? '255,190,90' : '230,205,160'; c.strokeStyle = `rgba(${col},${inv})`; c.lineWidth = 5 * inv + 1; c.beginPath(); c.arc(f.x, f.y, r, 0, TAU); c.stroke(); if (u < 0.3 && (f.s === 'ball' || f.s === 'shell' || f.s === 'pot')) { c.fillStyle = `rgba(255,236,170,${1 - u / 0.3})`; c.beginPath(); c.arc(f.x, f.y - 6, (f.a || 50) * 0.35, 0, TAU); c.fill(); } break; }
-        case 'gatehit': { c.strokeStyle = `rgba(230,60,50,${inv})`; c.lineWidth = 5; c.beginPath(); c.arc(f.x, f.y - 20, 12 + u * 40, 0, TAU); c.stroke(); const label = '-' + (f.n || 1); c.font = '900 20px Nunito, sans-serif'; c.textAlign = 'center'; c.lineWidth = 5; c.strokeStyle = `rgba(74,20,30,${inv})`; c.fillStyle = `rgba(255,120,100,${Math.min(1, inv * 2)})`; c.strokeText(label, f.x, f.y - 40 - u * 30); c.fillText(label, f.x, f.y - 40 - u * 30); break; }
-        case 'place': case 'sell': case 'undo': c.strokeStyle = `rgba(245,236,214,${inv})`; c.lineWidth = 4; c.beginPath(); c.ellipse(f.x, f.y + 6, 30 + u * 34, 12 + u * 14, 0, 0, TAU); c.stroke(); break;
+        case 'gatehit': { c.strokeStyle = `rgba(230,60,50,${inv})`; c.lineWidth = 5; c.beginPath(); c.arc(f.x, f.y - 20, 12 + u * 40, 0, TAU); c.stroke(); this.floater(f, '-' + (f.n || 1), f.y - 40, u, reduced, '#ff8a78', 'rgba(60,8,18,0.95)'); break; }
+        case 'place': { // the landing shock ring arrives when the dropped tower touches down
+          const q = Math.max(0, (f.t - 0.2) / (f.dur - 0.2)); if (q <= 0) break;
+          c.strokeStyle = `rgba(245,236,214,${1 - q})`; c.lineWidth = 4 * (1 - q) + 1; c.beginPath(); c.ellipse(f.x, f.y + 8, 30 + ease(q) * 46, 12 + ease(q) * 18, 0, 0, TAU); c.stroke(); break;
+        }
+        case 'sell': case 'undo': c.strokeStyle = `rgba(245,236,214,${inv})`; c.lineWidth = 4; c.beginPath(); c.ellipse(f.x, f.y + 6, 30 + u * 34, 12 + u * 14, 0, 0, TAU); c.stroke(); break;
         case 'upgrade': case 'final': case 'boost': {
           const col = f.c || (f.type === 'final' ? '#ffc85a' : '#ffe25a');
+          if (!reduced && f.type !== 'boost') { // a column of light rising through the tower
+            const pw = (f.type === 'final' ? 70 : 54) * Math.sin(Math.min(1, u * 1.6) * Math.PI * 0.5) * (1 - u * 0.6), ph = 240 * (0.6 + 0.4 * ease(Math.min(1, u * 2)));
+            c.globalAlpha = inv * 0.75; c.drawImage(glowSprite(col), f.x - pw, f.y + 10 - ph, pw * 2, ph);
+            c.globalAlpha = inv * 0.9; c.drawImage(glowSprite('#ffffff'), f.x - pw * 0.3, f.y + 4 - ph * 0.9, pw * 0.6, ph * 0.9);
+            c.globalAlpha = 1;
+          }
           c.strokeStyle = hexA(col, inv); c.lineWidth = 4 * inv + 1; c.beginPath(); c.ellipse(f.x, f.y + 6, 30 + u * 40, 11 + u * 15, 0, 0, TAU); c.stroke();
           if (!reduced && f.type !== 'boost') { // rising light rays
             for (let i = 0; i < (f.type === 'final' ? 7 : 4); i++) { const ox = (i - (f.type === 'final' ? 3 : 1.5)) * 13, h = 40 + ((i * 37) % 30); c.strokeStyle = hexA(col, inv * 0.7); c.lineWidth = 4; c.beginPath(); c.moveTo(f.x + ox, f.y - 10 - u * 30); c.lineTo(f.x + ox, f.y - 10 - u * 30 - h * inv); c.stroke(); }
@@ -1192,7 +1786,23 @@ export class World {
         case 'runner': { const x = f.x + (f.a! - f.x) * u, y = f.y + (f.b! - f.y) * u; c.fillStyle = '#f6c12e'; c.strokeStyle = OUT; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y - 30 - Math.sin(u * 3.14) * 30, 6, 0, TAU); c.fill(); c.stroke(); break; }
         case 'boss_call': case 'boss_split': c.strokeStyle = `rgba(194,55,47,${inv})`; c.lineWidth = 5; c.beginPath(); c.arc(f.x, f.y - 30, 20 + u * 90, 0, TAU); c.stroke(); break;
         case 'guard_down': c.fillStyle = `rgba(245,236,214,${inv})`; c.beginPath(); c.arc(f.x, f.y - 10 - u * 14, 8 * inv + 2, 0, TAU); c.fill(); break;
-        case 'text': c.font = '900 22px Nunito, sans-serif'; c.textAlign = 'center'; c.lineWidth = 5; c.strokeStyle = `rgba(74,34,66,${inv})`; c.fillStyle = `rgba(255,236,150,${Math.min(1, inv * 2)})`; c.strokeText(f.s!, f.x, f.y - 40 - u * 34); c.fillText(f.s!, f.x, f.y - 40 - u * 34); break;
+        case 'money': { // pops in, rises and fades; sized in screen pixels so it reads on a phone
+          // starts above the tower and its name tag (which hangs over the tower top), one line up per earlier label here
+          const px = 1 / this.scale, k = (reduced ? 1 : 0.6 + 0.4 * backOut(Math.min(1, f.t / 0.22))) * this.labelK;
+          const up = reduced ? 0 : ease(u) * 46 * px, gain = (f.n || 0) > 0;
+          const y = Math.max(this.vy + (this.pad.t + 26) * px, f.y - 112 - 36 * px - (f.slot || 0) * 22 * px) - up;
+          const a = u < 0.65 ? 1 : 1 - (u - 0.65) / 0.35;
+          c.globalAlpha = a; c.font = `900 ${(15 * k).toFixed(1)}px Nunito, sans-serif`; c.textAlign = 'left'; c.textBaseline = 'middle';
+          const tw = c.measureText(f.s!).width, r = 6.5 * k, x0 = f.x - (tw + r * 2 + 3 * k) / 2;
+          c.fillStyle = '#9a6a16'; c.beginPath(); c.arc(x0 + r, y + 1, r, 0, TAU); c.fill();
+          c.fillStyle = '#f6c12e'; c.beginPath(); c.arc(x0 + r, y, r * 0.9, 0, TAU); c.fill();
+          c.fillStyle = '#fff3b0'; c.fillRect(x0 + r - 0.8 * k, y - r * 0.5, 1.6 * k, r);
+          c.lineWidth = 4.5 * k; c.lineJoin = 'round'; c.strokeStyle = gain ? 'rgba(74,44,10,0.95)' : 'rgba(60,26,50,0.92)'; c.strokeText(f.s!, x0 + r * 2 + 3 * k, y + 0.5);
+          c.fillStyle = gain ? '#ffd84a' : '#fff1dc'; c.fillText(f.s!, x0 + r * 2 + 3 * k, y + 0.5);
+          c.textBaseline = 'alphabetic'; c.globalAlpha = 1;
+          break;
+        }
+        case 'text': this.floater(f, f.s!, f.y - 40, u, reduced, '#ffe27a', 'rgba(52,22,8,0.95)'); break;
       }
     }
     this.fx = this.fx.filter((f) => f.t < f.dur);
@@ -1213,3 +1823,13 @@ function star(c: Ctx, x: number, y: number, r: number, ri: number, rot = -Math.P
   c.closePath();
 }
 void shade;
+
+// ── enemy drawing helpers ────────────────────────────────────────────────────
+/** Ease out with a small overshoot (spawn pop-in). */
+function backOut(u: number) { const k = 1.9; const v = u - 1; return 1 + (k + 1) * v * v * v + k * v * v; }
+/** Health colour: green when full, amber at half, red when nearly gone. */
+const HP_COL: string[] = [];
+function hpColour(f: number): string {
+  const i = Math.round(Math.max(0, Math.min(1, f)) * 24);
+  return HP_COL[i] || (HP_COL[i] = `hsl(${Math.round((i / 24) * 110)},${78 - Math.round((i / 24) * 10)}%,${50 + Math.round((i / 24) * 4)}%)`);
+}

@@ -3,9 +3,11 @@
 // so they cannot steal a tap meant for the map or a card. A blocking tip waits for "Got it" (the battle pauses).
 import type { App } from '../app';
 import { t } from '../strings';
-import { h } from './dom';
+import { h, icon } from './dom';
 
-export type TipId = 'build' | 'start' | 'upgrade' | 'speed' | 'early' | 'projects' | 'chests' | 'builder' | 'meter';
+export type TipId = 'build' | 'start' | 'upgrade' | 'speed' | 'early' | 'projects' | 'chests' | 'builder' | 'meter' | 'sell' | 'hold' | 'enemy';
+/** The picture in each tip's badge. */
+const TIP_ICON: Record<TipId, string> = { build: 'towers', start: 'play', upgrade: 'up', speed: 'speed', early: 'early', projects: 'flag', chests: 'chests', builder: 'valley', meter: 'bars', sell: 'sell', hold: 'info', enemy: 'skull' };
 export interface TipSpec { id: TipId; anchor: () => Element | null; block?: boolean; ttl?: number; side?: 'l' | 'r' | 't' | 'b' }
 
 export const tipSeen = (app: App, id: TipId) => !!app.save.seen['tip:' + id];
@@ -28,7 +30,7 @@ export class Tips {
     app.persist();
     this.cur = spec; this.done = onDone || null;
     const ok = h('button', { class: 'btn primary tip-ok', type: 'button', onclick: () => this.hide() }, h('span', null, t('tip.gotIt')));
-    const el = (this.el = h('div', { class: 'tip' + (spec.block ? ' block' : ''), role: 'status' }, h('i', { class: 'tip-arrow' }), h('p', null, t('tip.' + spec.id)), ok));
+    const el = (this.el = h('div', { class: 'tip' + (spec.block ? ' block' : ''), role: 'status' }, h('i', { class: 'tip-arrow' }), h('span', { class: 'tip-ic' }, icon(TIP_ICON[spec.id], 18)), h('p', null, t('tip.' + spec.id)), ok));
     this.host.append(el);
     this.place();
     // anchors inside sheets are still sliding in: measure again once their entry animation has finished

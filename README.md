@@ -86,7 +86,7 @@ npm test
 | `src/meta/save.ts` | Versioned save (v3) with migration, unlock rules, stars, chest transactions, runs. |
 | `src/render/` | Canvas renderer: painted backdrop, roads per era, figures, towers, effects. Runs on its own frame clock. |
 | `src/ui/` | Home valley, battle HUD, Towers / Chests / Challenges / Settings / Timeline screens, chest reveal. |
-| `src/audio.ts` | Procedural music and sound effects (Web Audio, no audio files). |
+| `src/audio.ts` | Recorded soundtrack with crossfades, boss switch and stings; sampled effects; synthesised fallbacks and interface sounds (Web Audio). |
 | `src/gen/` | Generated data: sprite rectangles, water and ground masks, balance multipliers. |
 | `tools/` | Balance run, tests, map diagnostics, art processing, browser check scripts (`tools/ui`). |
 | `assets/` | Local art: eight backgrounds, eight tower sheets, four collection sheets (WebP). |
@@ -140,16 +140,19 @@ tower test, a full three-map run, every era's valley and finale, and every menu 
   dearest tower first is a strong opening on most maps. No person has played all 55 maps start to finish. Expect some maps to feel too easy or
   too tight for a human; `tools/balance.ts` regenerates the numbers.
 - **Stars are untuned.** The third-star challenges are authored per map but were not played for fairness.
-- **Enemies and villagers are drawn in code** (animated figures, boats and boss vehicles per era), not painted
-  sprites; towers, backgrounds and collection items are painted.
-- **Tower animation** is wind-up, muzzle flash, recoil, idle breathing, build drop and sell sink on the painted
-  sprite; there are no separate turret pieces, so aim is shown by facing and the muzzle point.
+- **Enemies are painted sprites** (eight roles per era) animated by code: bob, squash, facing, hit flash, status
+  tints and death poofs. They have no frame-by-frame walk cycles, and busy waves can bunch up visually.
+- **Tower animation** (build, upgrade tier marks, sell with flying coins, wind-up, recoil, shot trails, idle motion)
+  is done on the single painted sprite; there are no separate turret pieces.
 - **Inserted eras are bot-tuned.** The Renaissance reaches its difficulty target through gentle enemies rather than
   tower strength, and the lazy bot wins its finale (Carnival Night) plus rune_ford and vineyard_lane; Fireworks and
-  the Mooring Mast look strong. Their music motifs and shot sounds are synthesised and were not listened to.
+  the Mooring Mast look strong. 
 - **Phone framing**: at 1024×768 a few wide maps cut the gate edge or the leftmost spot slightly, and at 667×375
   up to about a tenth of the far road ends can be off-screen.
-- **Audio is synthesised** in the browser; there are no recorded tracks.
+- **Nobody has listened to the audio.** The soundtrack (theme, three battle tracks, boss, victory, defeat) and 13
+  effects are AI-generated and were checked by measurement only (loudness, structure, silences). The tracks were
+  prompted with a shared key and motif, but a shared melody is not guaranteed. Mix levels are set from file
+  loudness, not by ear; adjust `STREAM_K` and the sample levels in `src/audio.ts` after a listen. Not tested on iOS.
 - **Weekly challenge** follows the device calendar and a fixed list of 12; there is no server.
 - **Narrow portrait phones** get a "turn your phone" prompt instead of a portrait layout.
 - **Real devices**: checked in headless Chromium only, not on physical phones, Safari or with screen readers.

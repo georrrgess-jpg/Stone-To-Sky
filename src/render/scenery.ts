@@ -1,10 +1,12 @@
 // Map dressing: era roads baked into the static layer, build pads, and light ambient life
-// (water shimmer and foam, wind-swayed tufts and flowers, butterflies, birds, cloud shadows, chimney smoke).
+// (water shimmer and foam, wind-swayed tufts and flowers, butterflies, bird flocks, cloud shadows, chimney smoke,
+// drifting leaves, era touches in the sky and on the river, fireflies and sky lanterns on night maps).
 // Nothing here covers the road or the build pads, and drifting extras stop in reduced motion and lite mode.
 import type { EraId } from '../types';
 import { BuiltMap, Route, WORLD_H, WORLD_W, isOpenGround, nearestOn, posAt, unpackBits } from '../data/maps';
 import { MASK_H, MASK_W, WATER_MASK } from '../gen/masks';
 import { OUT, shade } from './figures';
+import { glowSprite, sparkle } from './fx';
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -298,6 +300,15 @@ function paintPad(c: Ctx, era: EraId) {
 // ── ambient life ─────────────────────────────────────────────────────────────
 interface Tuft { x: number; y: number; h: number; p: number; f: string }
 interface Glint { x: number; y: number; p: number; foam: boolean }
+interface River { pts: { x: number; y: number }[]; len: number[]; total: number }
+/** Maps whose rule makes them evening or night scenes: fireflies and lanterns come out. */
+const NIGHT_RULES = new Set(['festival', 'float', 'fleet', 'blackout', 'outage']);
+/** Colours of the leaves or petals blowing across each era. */
+const LEAF: Record<EraId, string[]> = {
+  stone: ['#9bbf4a', '#d9b84a'], bronze: ['#c9a44a', '#9bbf4a'], ancient: ['#a8c86a', '#f2f0e6'], norse: ['#d98a3a', '#c9a44a'],
+  middle: ['#9bbf4a', '#d98a3a'], renaissance: ['#f2a2c0', '#f7d6e0'], sail: ['#f4f1ea', '#cfe6f2'], steam: ['#8a8680', '#6b6762'],
+  jazz: ['#e8b04a', '#d96a3a'], modern: ['#9bbf4a', '#e8d04a'], future: ['#7ee8f2', '#ffffff'],
+};
 /** Hand-picked chimney / stack points on each painted valley (world units). */
 const SMOKE: Partial<Record<EraId, [number, number][]>> = {
   stone: [[1230, 92], [1418, 160]],
@@ -316,11 +327,23 @@ export class Ambient {
   private cloud: HTMLCanvasElement | null = null;
   private smokeT = 0;
   smokePts: [number, number][] = [];
+  /** Night or festival-evening map (fireflies, lanterns, dusk edges). */
+  night = false;
+  private era: EraId = 'stone';
+  private festival = false;
+  private rivers: River[] = [];
+  private flies: { x: number; y: number; p: number }[] = [];
+  /** Colour of chimney smoke (soot-grey in the Steam Age). */
+  smokeCol = 'rgba(238,236,232,0.55)';
 
   setup(era: EraId, map: BuiltMap | null) {
     const key = era + (map ? map.id : '-');
     if (key === this.key) return;
     this.key = key;
+    this.era = era;
+    this.night = !!map && NIGHT_RULES.has(String(map.rule || ''));
+    this.festival = !!map && (map.rule === 'festival' || map.rule === 'float');
+    this.smokeCol = era === 'steam' ? 'rgba(150,146,142,0.6)' : 'rgba(238,236,232,0.55)';
     const bits = unpackBits(WATER_MASK[era] || WATER_MASK.middle, MASK_W * MASK_H);
     const wet = (cx: number, cy: number) => cx >= 0 && cy >= 0 && cx < MASK_W && cy < MASK_H && bits[cy * MASK_W + cx] === 1;
     const R = rng(hash(key) || 12345);
@@ -355,7 +378,56 @@ export class Ambient {
         }
       }
     }
+    else { // the home valley: meadow tufts scattered over open ground
+      const flowers = ['#f6c12e', '#f4f1ea', '#e8735a', '#b58ad9', '#f2a2c0'];
+      for (let i = 0; i < 900 && this.tufts.length < 110; i++) {
+        const x = 60 + R() * (WORLD_W - 120), y = 250 + R() * (WORLD_H - 300);
+        if (!isOpenGround(era, x, y)) continue;
+        this.tufts.push({ x, y, h: 5 + R() * 4, p: R() * TAU, f: R() < 0.35 ? flowers[(R() * flowers.length) | 0] : '' });
+      }
+    }
     this.smokePts = SMOKE[era] || [];
+    // river centre lines (for boats on the home valley): the middle of the widest wet run on each mask row, chained
+    // where consecutive rows line up, lightly smoothed
+    this.rivers = [];
+    if (!map) {
+      // scan rows (good for rivers running up and down) and columns (left and right); keep the two longest paths
+      const cell = WORLD_W / MASK_W, found: River[] = [];
+      for (const byRow of [true, false]) {
+        const N = byRow ? MASK_H : MASK_W, M = byRow ? MASK_W : MASK_H;
+        let chain: { x: number; y: number }[] = [];
+        const flush = () => {
+          if (chain.length > 14) {
+            const ch = chain, pts = ch.map((_, i) => { let sx = 0, sy = 0, n = 0; for (let j = Math.max(0, i - 3); j <= Math.min(ch.length - 1, i + 3); j++) { sx += ch[j].x; sy += ch[j].y; n++; } return { x: sx / n, y: sy / n }; }).slice(2, -2);
+            const len = [0]; for (let i = 1; i < pts.length; i++) len.push(len[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+            if (len[len.length - 1] > 200) found.push({ pts, len, total: len[len.length - 1] });
+          }
+          chain = [];
+        };
+        for (let i = 2; i < N - 3; i++) {
+          let best = 0, bm = -1, run = 0;
+          for (let j = 0; j <= M; j++) { const w = j < M && (byRow ? wet(j, i) : wet(i, j)); if (w) run++; else { if (run > best) { best = run; bm = j - run / 2; } run = 0; } }
+          const p = byRow ? { x: bm * cell, y: (i + 0.5) * cell } : { x: (i + 0.5) * cell, y: bm * cell };
+          const last = chain[chain.length - 1];
+          if (best >= 5 && best <= 26 && (!last || Math.hypot(p.x - last.x, p.y - last.y) < cell * 6)) chain.push(p);
+          else { flush(); if (best >= 5 && best <= 26) chain.push(p); }
+        }
+        flush();
+      }
+      found.sort((p, q) => q.total - p.total);
+      for (const r of found) {
+        if (this.rivers.length >= 2) break;
+        // skip a path that mostly retraces one already chosen
+        const near = r.pts.filter((p) => this.rivers.some((o) => o.pts.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 40))).length;
+        if (near < r.pts.length * 0.4) this.rivers.push(r);
+      }
+    }
+    // fireflies drift over the meadows on night maps
+    this.flies = [];
+    if (this.night) for (let i = 0; i < 400 && this.flies.length < 22; i++) {
+      const x = R() * WORLD_W, y = 200 + R() * (WORLD_H - 240);
+      if (isOpenGround(era, x, y) && (!map || !map.built.some((o) => nearestOn(o, x, y).d < 30))) this.flies.push({ x, y, p: R() * TAU });
+    }
   }
 
   /** Water: drifting glints on open water and pulsing foam along the banks. */
@@ -374,7 +446,7 @@ export class Ambient {
       const dx = still ? 0 : ((t * 9 + g.p * 20) % 26) - 13;
       c.globalAlpha = a * 0.6; c.lineWidth = 1.8;
       c.beginPath(); c.moveTo(g.x - 7 + dx * 0.5, g.y + dx * 0.25); c.quadraticCurveTo(g.x + dx * 0.5, g.y - 2.5 + dx * 0.25, g.x + 7 + dx * 0.5, g.y + dx * 0.25); c.stroke();
-      if (!still && a > 0.85) { c.globalAlpha = (a - 0.85) * 5; c.fillStyle = '#ffffff'; c.beginPath(); c.arc(g.x + dx * 0.5, g.y - 3 + dx * 0.25, 1.3, 0, TAU); c.fill(); }
+      if (!still && a > 0.85) { c.globalAlpha = (a - 0.85) * 6.6; c.fillStyle = '#ffffff'; sparkle(c, g.x + dx * 0.5, g.y - 3 + dx * 0.25, 2 + (a - 0.85) * 22, t * 0.6 + g.p); c.fill(); }
     }
     c.globalAlpha = 1;
   }
@@ -427,12 +499,123 @@ export class Ambient {
       c.beginPath(); c.ellipse(x - w * 0.6, y, w, 2.6, 0, 0, TAU); c.ellipse(x + w * 0.6, y, w, 2.6, 0, 0, TAU); c.fill();
       c.fillStyle = OUT; c.fillRect(x - 0.4, y - 2, 0.8, 4);
     }
-    // birds
-    for (let i = 0; i < 3; i++) {
-      const x = view.x + ((t * 24 + i * 380) % (view.w + 200)) - 100, y = view.y + 50 + i * 30 + Math.sin(t * 0.8 + i) * 12, f = Math.sin(t * 9 + i) * 5;
-      c.strokeStyle = 'rgba(60,40,70,0.7)'; c.lineWidth = 2; c.lineCap = 'round';
-      c.beginPath(); c.moveTo(x - 8, y - f); c.quadraticCurveTo(x - 3, y - 3, x, y); c.quadraticCurveTo(x + 3, y - 3, x + 8, y - f); c.stroke();
+    const k = Math.max(1, Math.min(1.9, view.w / 1000)); // extras stay readable when zoomed out on a phone
+    this.leaves(c, t, view, k);
+    this.flocks(c, t, view, k);
+    this.eraSky(c, t, view, k);
+    if (this.night) this.nightLife(c, t, view, k);
+  }
+
+  /** Two small flocks in loose V formation crossing the view, wings flapping out of step (gulls in the Age of Sail). */
+  private flocks(c: Ctx, t: number, view: { x: number; y: number; w: number; h: number }, k: number) {
+    const gull = this.era === 'sail' || this.era === 'norse';
+    c.lineWidth = 1.8 * k; c.lineCap = 'round'; c.lineJoin = 'round';
+    for (let f = 0; f < 2; f++) {
+      const span = view.w + 500, dir = f ? -1 : 1;
+      const u = ((t * (26 + f * 7) + f * 900) % span);
+      const cx = dir > 0 ? view.x - 250 + u : view.x + view.w + 250 - u, cy = view.y + view.h * (0.12 + f * 0.13) + Math.sin(t * 0.3 + f * 2) * 18;
+      c.strokeStyle = gull ? 'rgba(250,250,246,0.92)' : 'rgba(54,36,62,0.72)';
+      c.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const row = Math.ceil(i / 2), side = i === 0 ? 0 : i % 2 ? 1 : -1;
+        const x = cx - dir * row * 15 * k + Math.sin(t * 1.3 + i) * 2, y = cy + side * row * 9 * k + Math.cos(t * 1.1 + i * 2) * 2;
+        const fl = Math.sin(t * 8.5 + i * 1.9 + f) * 4.5 * k, s = 7 * k;
+        c.moveTo(x - s, y - fl); c.quadraticCurveTo(x - s * 0.4, y - 2.6 * k, x, y); c.quadraticCurveTo(x + s * 0.4, y - 2.6 * k, x + s, y - fl);
+      }
+      c.stroke();
     }
+  }
+  /** Leaves (petals in the Renaissance, soot in the Steam Age, motes in the Future) tumbling on the breeze. */
+  private leaves(c: Ctx, t: number, view: { x: number; y: number; w: number; h: number }, k: number) {
+    const cols = LEAF[this.era];
+    for (let i = 0; i < 7; i++) {
+      const sp = 30 + (i % 3) * 9, span = view.w + 120;
+      const x = view.x - 60 + ((t * sp + i * 337) % span), y = view.y + ((i * 173 + t * (14 + i * 2)) % (view.h + 60)) - 30 + Math.sin(t * 1.4 + i) * 16;
+      const rot = t * (1.6 + i * 0.3) + i, w = Math.cos(t * 3 + i) * 3.4 * k;
+      c.fillStyle = cols[i % cols.length]; c.globalAlpha = 0.85;
+      if (this.era === 'future') { c.globalAlpha = 0.5 + 0.4 * Math.sin(t * 4 + i); c.beginPath(); c.arc(x, y, 1.6 * k, 0, TAU); c.fill(); continue; }
+      c.save(); c.translate(x, y); c.rotate(rot); c.beginPath(); c.ellipse(0, 0, Math.abs(w) + 0.6, 2 * k, 0, 0, TAU); c.fill(); c.restore();
+    }
+    c.globalAlpha = 1;
+  }
+  /** Era touches overhead: an airship (Jazz Age), a jet with a contrail (Modern), drones (Future), kites on festival maps. */
+  private eraSky(c: Ctx, t: number, view: { x: number; y: number; w: number; h: number }, k: number) {
+    if (this.era === 'jazz') {
+      const span = view.w + 600, x = view.x - 300 + ((t * 11 + span * 0.42) % span), y = view.y + view.h * 0.16 + Math.sin(t * 0.4) * 6;
+      c.fillStyle = 'rgba(20,20,40,0.08)'; c.beginPath(); c.ellipse(x, y + view.h * 0.45, 70 * k, 14 * k, 0, 0, TAU); c.fill();
+      c.save(); c.translate(x, y); c.scale(k * 1.3, k * 1.3);
+      c.fillStyle = '#c9ced6'; c.strokeStyle = OUT; c.lineWidth = 1.6; c.beginPath(); c.ellipse(0, 0, 46, 14, 0, 0, TAU); c.fill(); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.55)'; c.beginPath(); c.ellipse(-6, -6, 32, 4, 0, 0, TAU); c.fill();
+      c.strokeStyle = 'rgba(80,90,110,0.45)'; c.lineWidth = 1; for (const q of [-24, -8, 8, 24]) { c.beginPath(); c.moveTo(q, -13); c.quadraticCurveTo(q + 2, 0, q, 13); c.stroke(); }
+      c.fillStyle = '#c2372f'; c.fillRect(-40, -1.5, 80, 3);
+      c.fillStyle = '#a8aeb6'; c.strokeStyle = OUT; c.lineWidth = 1.2; c.beginPath(); c.moveTo(-40, -4); c.lineTo(-54, -14); c.lineTo(-50, 0); c.lineTo(-54, 14); c.lineTo(-40, 4); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#3f5a4a'; c.beginPath(); c.roundRect(-10, 13, 20, 6, 2); c.fill(); c.stroke();
+      c.fillStyle = '#ffe08a'; for (let i = 0; i < 3; i++) c.fillRect(-7 + i * 5.5, 15, 3, 2);
+      const pr = Math.sin(t * 40) * 3; c.strokeStyle = 'rgba(40,40,50,0.7)'; c.beginPath(); c.moveTo(12, 16 - pr); c.lineTo(12, 16 + pr); c.stroke();
+      c.restore();
+    } else if (this.era === 'modern') {
+      const period = 34, u = (t % period) / period; if (u < 0.5) {
+        const q = u / 0.5, x = view.x - 80 + q * (view.w + 160), y = view.y + view.h * 0.1 + q * view.h * 0.05;
+        c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 3 * k; c.lineCap = 'round'; c.beginPath(); c.moveTo(Math.max(view.x - 80, x - 260 * k), y - 12 * k); c.lineTo(x - 12 * k, y - 0.6 * k); c.stroke();
+        c.save(); c.translate(x, y); c.scale(k, k); c.fillStyle = '#f4f6f8'; c.strokeStyle = OUT; c.lineWidth = 1;
+        c.beginPath(); c.ellipse(0, 0, 11, 2.4, 0.05, 0, TAU); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(-2, 0); c.lineTo(-7, 6); c.lineTo(-4, 6); c.lineTo(3, 0); c.closePath(); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(-9, -1); c.lineTo(-12, -6); c.lineTo(-10, -6); c.lineTo(-6, -1); c.closePath(); c.fill(); c.stroke();
+        c.restore();
+      }
+    } else if (this.era === 'future') {
+      for (let i = 0; i < 3; i++) {
+        const x = view.x + view.w * (0.2 + 0.3 * i) + Math.sin(t * (0.31 + i * 0.07) + i * 2) * view.w * 0.16, y = view.y + view.h * (0.18 + 0.08 * i) + Math.sin(t * (0.53 + i * 0.1) + i) * 26;
+        c.save(); c.translate(x, y); c.scale(k * 1.8, k * 1.8); c.rotate(Math.sin(t * 0.9 + i) * 0.12);
+        c.fillStyle = 'rgba(20,30,50,0.10)'; c.beginPath(); c.ellipse(0, 60, 12, 3, 0, 0, TAU); c.fill();
+        c.strokeStyle = OUT; c.lineWidth = 1.6; c.beginPath(); c.moveTo(-11, 0); c.lineTo(11, 0); c.stroke();
+        c.fillStyle = '#e6eef0'; c.beginPath(); c.roundRect(-5, -3, 10, 6, 2.5); c.fill(); c.stroke();
+        c.fillStyle = 'rgba(200,240,250,0.55)'; for (const sx of [-11, 11]) { c.beginPath(); c.ellipse(sx, -1.5, 5.5 * Math.abs(Math.sin(t * 50 + sx)), 1.2, 0, 0, TAU); c.fill(); }
+        c.fillStyle = Math.sin(t * 5 + i * 2) > 0.4 ? '#ff5a4a' : '#7ee8f2'; c.beginPath(); c.arc(0, 3.4, 1.4, 0, TAU); c.fill();
+        c.restore();
+      }
+    }
+    if (this.festival) for (let i = 0; i < 2; i++) { // kites over the festival
+      const x = view.x + view.w * (0.3 + i * 0.4) + Math.sin(t * 0.6 + i) * 22, y = view.y + view.h * 0.16 + Math.cos(t * 0.8 + i) * 10;
+      c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, y + 12 * k); c.quadraticCurveTo(x - 20, y + 80, x - 26, y + 150); c.stroke();
+      c.fillStyle = ['#c2372f', '#2f5fd0'][i]; c.strokeStyle = OUT; c.beginPath(); c.moveTo(x, y - 12 * k); c.lineTo(x + 9 * k, y); c.lineTo(x, y + 13 * k); c.lineTo(x - 9 * k, y); c.closePath(); c.fill(); c.stroke();
+    }
+  }
+  /** Night maps: fireflies blinking over the grass, and on festival evenings paper lanterns floating up. */
+  private nightLife(c: Ctx, t: number, view: { x: number; y: number; w: number; h: number }, k: number) {
+    const gold = glowSprite('rgb(255,232,140)');
+    for (const f of this.flies) {
+      const x = f.x + Math.sin(t * 0.5 + f.p) * 20, y = f.y + Math.sin(t * 0.7 + f.p * 1.3) * 12 - 10;
+      const a = Math.max(0, Math.sin(t * 1.7 + f.p * 3));
+      if (a < 0.05) continue;
+      c.globalAlpha = a * 0.9; c.drawImage(gold, x - 9 * k, y - 9 * k, 18 * k, 18 * k);
+      c.fillStyle = '#fffbd0'; c.beginPath(); c.arc(x, y, 1.3 * k, 0, TAU); c.fill();
+    }
+    if (this.festival) {
+      const warm = glowSprite('rgb(255,150,60)');
+      for (let i = 0; i < 5; i++) {
+        const span = view.h + 120, u = ((t * (9 + i * 2) + i * 140) % span);
+        const x = view.x + view.w * (0.12 + i * 0.19) + Math.sin(t * 0.5 + i) * 14, y = view.y + view.h + 40 - u;
+        c.globalAlpha = Math.min(1, u / 80, (span - u) / 80) * 0.9;
+        c.drawImage(warm, x - 16 * k, y - 18 * k, 32 * k, 32 * k);
+        c.fillStyle = '#f08a3a'; c.strokeStyle = 'rgba(90,30,20,0.8)'; c.lineWidth = 0.8;
+        c.beginPath(); c.roundRect(x - 3.4 * k, y - 4.5 * k, 6.8 * k, 8 * k, 2 * k); c.fill(); c.stroke();
+        c.fillStyle = '#ffe9a0'; c.fillRect(x - 1.6 * k, y - 2.5 * k, 3.2 * k, 4 * k);
+      }
+    }
+    c.globalAlpha = 1;
+  }
+
+  /** Home valley: an era boat working up and down each river (longship, gondola, galleon, paddle steamer and so on). */
+  boats(c: Ctx, t: number, still: boolean) {
+    this.rivers.forEach((rv, i) => {
+      const speed = 13 + i * 3, per = rv.total * 2;
+      const d = still ? rv.total * 0.4 : (t * speed + i * 517) % per, s = d < rv.total ? d : per - d, dir0 = d < rv.total ? 1 : -1;
+      let j = 1; while (j < rv.pts.length - 1 && rv.len[j] < s) j++;
+      const a = rv.pts[j - 1], b = rv.pts[j], q = (s - rv.len[j - 1]) / Math.max(1e-3, rv.len[j] - rv.len[j - 1]);
+      const x = a.x + (b.x - a.x) * q, y = a.y + (b.y - a.y) * q, dx = (b.x - a.x) * dir0;
+      drawBoat(c, this.era, x, y, dx >= 0 ? 1 : -1, t + i * 3, still);
+    });
   }
 
   /** Chimney smoke: a few soft puffs rising from painted chimneys (particles supplied by the caller). */
@@ -443,4 +626,58 @@ export class Ambient {
     this.smokeT = 0;
     for (const [x, y] of this.smokePts) emit(x, y);
   }
+}
+
+/** A small era boat on the river, facing `dir`, waterline at (x, y): hull, rig, crew and a wake. */
+function drawBoat(c: Ctx, era: EraId, x: number, y: number, dir: number, t: number, still: boolean) {
+  const bob = still ? 0 : Math.sin(t * 2.1) * 1.2, roll = still ? 0 : Math.sin(t * 1.6) * 0.04;
+  // wake and ripples
+  if (!still) {
+    c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1.5; c.lineCap = 'round';
+    for (let i = 0; i < 3; i++) { const u = (t * 0.9 + i / 3) % 1, wx = x - dir * (22 + u * 34), sp = 3 + u * 10; c.globalAlpha = 0.8 * (1 - u); c.beginPath(); c.moveTo(wx, y - sp * 0.5); c.quadraticCurveTo(wx + dir * 5, y, wx, y + sp * 0.5); c.stroke(); }
+    c.globalAlpha = 1;
+  }
+  c.fillStyle = 'rgba(20,40,70,0.25)'; c.beginPath(); c.ellipse(x, y + 1.5, 36, 6, 0, 0, TAU); c.fill();
+  c.save(); c.translate(x, y + bob); c.rotate(roll); c.scale(dir * 1.35, 1.35);
+  c.strokeStyle = OUT; c.lineWidth = 1.3; c.lineJoin = 'round';
+  const hull = (col: string, len: number, h: number, curl: number) => {
+    c.fillStyle = col; c.beginPath(); c.moveTo(-len, -h - curl); c.quadraticCurveTo(-len + 4, 2, 0, 2); c.quadraticCurveTo(len - 4, 2, len, -h - curl * 1.2); c.lineTo(len - 6, -h); c.lineTo(-len + 6, -h); c.closePath(); c.fill(); c.stroke();
+  };
+  const person = (px: number, col: string) => { c.fillStyle = col; c.beginPath(); c.roundRect(px - 2.4, -h0 - 9, 4.8, 8, 2); c.fill(); c.stroke(); c.fillStyle = '#e8b890'; c.beginPath(); c.arc(px, -h0 - 11, 2.4, 0, TAU); c.fill(); c.stroke(); };
+  const mast = (h: number) => { c.strokeStyle = '#5d4630'; c.lineWidth = 1.8; c.beginPath(); c.moveTo(0, -4); c.lineTo(0, -h); c.stroke(); c.strokeStyle = OUT; c.lineWidth = 1.3; };
+  const squareSail = (h: number, col: string, stripe?: string) => {
+    const fill = still ? 0 : Math.sin(t * 1.3) * 1.5;
+    c.fillStyle = col; c.beginPath(); c.moveTo(-11, -h + 2); c.quadraticCurveTo(-0 + 4 + fill, -h * 0.6, -11, -10); c.lineTo(11, -10); c.quadraticCurveTo(15 + fill, -h * 0.6, 11, -h + 2); c.closePath(); c.fill();
+    if (stripe) { c.save(); c.clip(); c.fillStyle = stripe; for (let i = -10; i < 12; i += 7) c.fillRect(i, -h, 3.5, h); c.restore(); }
+    c.stroke();
+  };
+  let h0 = 5;
+  switch (era) {
+    case 'stone': h0 = 3; hull('#8a5a32', 20, 3, 1); person(4, '#b9652f'); c.strokeStyle = '#5d4630'; c.lineWidth = 1.4; { const sw = still ? 0 : Math.sin(t * 3) * 4; c.beginPath(); c.moveTo(6, -10); c.lineTo(12 + sw, 4); c.stroke(); } break;
+    case 'bronze': h0 = 4; hull('#d9b86a', 22, 4, 6); mast(28); squareSail(28, '#f3ead8'); break;
+    case 'ancient': h0 = 5; hull('#8a5a32', 25, 5, 4); c.fillStyle = '#e8d6a0'; c.fillRect(-18, -7, 36, 2); for (let i = 0; i < 5; i++) { const sw = still ? 0 : Math.sin(t * 3 + i * 0.3) * 3; c.strokeStyle = '#5d4630'; c.lineWidth = 1; c.beginPath(); c.moveTo(-14 + i * 7, -3); c.lineTo(-16 + i * 7 + sw, 6); c.stroke(); } c.strokeStyle = OUT; mast(30); squareSail(30, '#c2372f'); break;
+    case 'norse': h0 = 5; hull('#9a6a44', 26, 5, 10);
+      c.fillStyle = '#c8432e'; c.beginPath(); c.arc(26, -17, 3.4, 0, TAU); c.fill(); c.stroke(); // dragon head
+      for (let i = 0; i < 5; i++) { c.fillStyle = i % 2 ? '#d9b25a' : '#c8432e'; c.beginPath(); c.arc(-14 + i * 7, -6, 2.8, 0, TAU); c.fill(); c.stroke(); }
+      mast(32); squareSail(32, '#f4f1ea', '#c2372f'); break;
+    case 'middle': h0 = 7; hull('#7a5232', 22, 7, 3); c.fillStyle = '#9a6a44'; c.fillRect(-20, -12, 8, 5); c.strokeRect(-20, -12, 8, 5); mast(32); squareSail(30, '#efe6cf'); c.fillStyle = '#2f5fa8'; c.beginPath(); c.moveTo(0, -32); c.lineTo(8, -30); c.lineTo(0, -28); c.fill(); break;
+    case 'renaissance': h0 = 3; hull('#22202a', 24, 3, 9); c.fillStyle = '#e6c25a'; c.beginPath(); c.arc(24, -14, 1.8, 0, TAU); c.fill();
+      c.fillStyle = '#c2372f'; c.beginPath(); c.roundRect(-6, -9, 10, 6, 2); c.fill(); c.stroke();
+      person(-14, '#f4f1ea'); c.fillStyle = '#2f5fd0'; c.fillRect(-16.4, -h0 - 7, 4.8, 1.6);
+      { const sw = still ? 0 : Math.sin(t * 1.4) * 0.25; c.save(); c.translate(-12, -h0 - 8); c.rotate(0.5 + sw); c.strokeStyle = '#5d4630'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(0, 0); c.lineTo(0, 22); c.stroke(); c.restore(); }
+      break;
+    case 'sail': h0 = 8; hull('#6b4a2c', 28, 8, 4); c.fillStyle = '#d9c9a0'; c.fillRect(-24, -10, 46, 2);
+      for (const mx of [-7, 9]) { c.save(); c.translate(mx, 0); mast(40); squareSail(38, '#f7f2e4'); c.restore(); }
+      c.fillStyle = '#f7f2e4'; c.beginPath(); c.moveTo(14, -36); c.lineTo(32, -10); c.lineTo(14, -10); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#c2372f'; c.beginPath(); c.moveTo(-7, -42); c.lineTo(3, -40); c.lineTo(-7, -38); c.fill(); break;
+    case 'steam': h0 = 7; hull('#3a3d43', 26, 7, 2); c.fillStyle = '#f1e6c8'; c.beginPath(); c.roundRect(-16, -16, 26, 9, 2); c.fill(); c.stroke();
+      c.fillStyle = '#c2372f'; c.fillRect(-4, -28, 5, 12); c.strokeRect(-4, -28, 5, 12);
+      c.fillStyle = '#8a5a32'; c.beginPath(); c.arc(-22, -3, 7, Math.PI, 0); c.fill(); c.stroke();
+      if (!still) for (let i = 0; i < 4; i++) { const u = (t * 0.6 + i / 4) % 1; c.fillStyle = `rgba(120,116,112,${0.55 * (1 - u)})`; c.beginPath(); c.arc(-1.5 - u * 18, -32 - u * 26, 3 + u * 7, 0, TAU); c.fill(); }
+      break;
+    case 'jazz': h0 = 4; hull('#a8683c', 22, 4, 2); c.fillStyle = '#f1e6c8'; c.fillRect(-18, -6, 34, 1.6); c.fillStyle = 'rgba(200,232,240,0.9)'; c.beginPath(); c.moveTo(0, -4); c.lineTo(5, -11); c.lineTo(9, -4); c.fill(); c.stroke(); person(-6, '#c2372f'); break;
+    case 'modern': h0 = 4; hull('#f4f6f8', 22, 4, 1); c.fillStyle = '#e0533a'; c.fillRect(-20, -3, 40, 1.8); c.fillStyle = 'rgba(134,192,224,0.9)'; c.beginPath(); c.moveTo(-2, -4); c.lineTo(4, -10); c.lineTo(10, -4); c.fill(); c.stroke(); person(-8, '#2b2f36'); break;
+    case 'future': { h0 = 4; c.drawImage(glowSprite('rgb(126,232,242)'), -26, -8, 52, 18); c.fillStyle = '#e6eef0'; c.beginPath(); c.ellipse(0, -4, 20, 5, 0, 0, TAU); c.fill(); c.stroke(); c.fillStyle = 'rgba(126,232,242,0.85)'; c.beginPath(); c.ellipse(2, -8, 8, 4, 0, Math.PI, 0); c.fill(); c.stroke(); break; }
+  }
+  c.restore();
 }

@@ -21,8 +21,8 @@
   sheet, pause, win and loss sheets, Towers, Chests (with timed reveal and skip), Challenges, Settings, Timeline.
   Two layouts each for navigation and battle controls were sketched; the choice is recorded in the README.
 - Art: eight valley backgrounds, eight tower sheets and four collection sheets generated with Higgsfield from the
-  concept art and processed locally; sources in `ART_SOURCES.md`. Enemies, villagers and effects drawn in code.
-- Audio: procedural music per era and sound effects, started only after a tap.
+  concept art and processed locally; sources in `ART_SOURCES.md`. Enemies are painted sprite sheets (8 roles × 11 eras); villagers and effects drawn in code.
+- Audio: AI-generated soundtrack (7 tracks) and 13 sampled effects, crossfaded and loaded only after a tap; synth fallbacks. Era-themed UI, Field Guide, coach tips and animations throughout.
 - Save: version 3 with migration from v1 and v2, damaged-field recovery, in-memory fallback when storage is blocked.
 
 - Large update: animated enemies, boats and bosses per era; tower wind-up, recoil, level visuals (trim, ring,
@@ -60,6 +60,7 @@
 - Human playtesting of balance, star challenges and pacing across all 55 maps.
 - Checks on physical phones, Safari and assistive technology (the published artifact was opened once in the
   artifact viewer: it loads with no errors).
-- Painted enemy and villager sprites; separate tower turret pieces; recorded music.
+- Painted villager sprites; separate tower turret pieces; frame-by-frame enemy walk cycles.
+- A listening pass on the soundtrack and effects mix, and an iOS audio check.
 - A portrait layout (narrow portrait screens are asked to rotate).
 - Online weekly rotation or shared records (the weekly list is local and follows the device calendar).

@@ -44,7 +44,7 @@ if (args.has('--watch') || args.has('--serve')) {
   await ctx.rebuild();
   if (args.has('--watch')) await ctx.watch();
   if (args.has('--serve')) {
-    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml' };
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml' };
     const port = Number(process.env.PORT || 5173);
     createServer((req, res) => {
       let p = normalize(decodeURIComponent((req.url || '/').split('?')[0]));

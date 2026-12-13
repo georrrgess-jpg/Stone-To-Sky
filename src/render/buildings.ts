@@ -356,9 +356,25 @@ export function paintBuilding(c: Ctx, era: EraId, plot: string, lvl: number, x: 
   if (lvl >= 2 && plot !== 'shrine' && plot !== 'wall') flag(c, -48, 12, 34, lvl >= 3 ? '#f6c12e' : st.accent, t, calm);
   if (lvl >= 3 && plot !== 'shrine' && plot !== 'market') lights(c, -48, -20, 48, -16, t, calm);
   c.restore();
-  // build animation: dust ring and rising sparkles
+  // build animation: a timber scaffold that is struck once the walls are up, a dust ring and rising sparkles
   if (age < BUILD_ANIM) {
     const u = age / BUILD_ANIM;
+    const sa = age < 0.85 ? Math.min(1, age / 0.12) : Math.max(0, 1 - (age - 0.85) / 0.4);
+    if (sa > 0) {
+      const top = -24 - Math.min(1, age / 0.5) * 52, drop = age > 0.85 ? (age - 0.85) * 60 : 0;
+      c.globalAlpha = sa; c.lineCap = 'round';
+      c.strokeStyle = INK; c.lineWidth = 3.4; c.beginPath();
+      for (const px of [-44, -15, 15, 44]) { c.moveTo(px, 10 + drop); c.lineTo(px, top + drop); }
+      c.stroke();
+      c.strokeStyle = '#c9a06a'; c.lineWidth = 2; c.stroke();
+      c.strokeStyle = '#a87a48'; c.lineWidth = 1.6; c.beginPath();
+      for (const [x0, x1] of [[-44, -15], [-15, 15], [15, 44]]) { c.moveTo(x0, 4 + drop); c.lineTo(x1, top * 0.5 + drop); c.moveTo(x0, top * 0.5 + drop); c.lineTo(x1, top + 4 + drop); }
+      c.stroke();
+      c.fillStyle = '#b98d58'; c.strokeStyle = INK; c.lineWidth = 1; for (const py of [top * 0.5, top + 2]) { c.fillRect(-47, py + drop - 2, 94, 4); c.strokeRect(-47, py + drop - 2, 94, 4); }
+      // hammer glints along the planks while it goes up
+      if (age < 0.85) for (let i = 0; i < 3; i++) { const ph = (age * 3.2 + i * 0.37) % 1; if (ph > 0.3) continue; const hx = -36 + ((i * 29 + Math.floor(age * 3.2) * 17) % 72); c.globalAlpha = sa * (1 - ph / 0.3); c.fillStyle = '#fff3b0'; c.beginPath(); c.arc(hx, top * 0.5 - 4, 2 + ph * 8, 0, TAU); c.fill(); }
+      c.globalAlpha = 1;
+    }
     c.globalAlpha = Math.max(0, 1 - u * 1.4);
     c.fillStyle = 'rgba(222,200,160,0.9)';
     for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU, r = 30 + u * 46; c.beginPath(); c.arc(Math.cos(a) * r, 8 + Math.sin(a) * r * 0.25, 7 * (1 - u) + 2, 0, TAU); c.fill(); }

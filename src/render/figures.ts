@@ -3,6 +3,8 @@
 // Painted-cartoon look: dark plum outlines, flat fills with a soft shade on the far side and a top-left highlight.
 import type { EraId, Role } from '../types';
 import { ERA_COLOR } from '../data/eras';
+import { SPRITES } from '../gen/sprites';
+import { image, loaded } from './assets';
 
 type Ctx = CanvasRenderingContext2D;
 export type FigRole = Role | 'crew' | 'villager' | 'flag';
@@ -744,6 +746,71 @@ function paintBoss(c: Ctx, o: PaintOpts) {
   if (ei === 6) wheel(c, -4, -7, 8.5, roll, rim, hub, 3);
 }
 
+// ── painted enemy sprites ────────────────────────────────────────────────────
+// Enemies, boats and most bosses use the painted sheets (assets/enemies/<era>.webp, keys enemy_<era>_<role>,
+// every sprite facing right). The renderer adds the motion (step bob, squash, rocking, hovering, rocking boats).
+/** How a painted sprite moves: on foot, on wheels, gliding (skates, boards), hovering, hopping (a spring leg) or afloat. */
+export type Motion = 'walk' | 'stomp' | 'ride' | 'glide' | 'hover' | 'hop' | 'boat';
+export interface EnemyLook {
+  key: string;
+  /** world units per atlas pixel at figure scale 1 */ k: number;
+  motion: Motion;
+  /** world units travelled per motion cycle (two steps) at figure scale 1 */ stride: number;
+  /** sprite size in world units at figure scale 1 */ w: number; h: number;
+  /** hover height above the ground point, units at figure scale 1 */ lift: number;
+}
+/** Units per atlas pixel by role: people are at most 200 px tall in the atlas, bosses 300, boats 260. */
+const LOOK_K: Record<string, number> = { runner: 0.2, courier: 0.2, scout: 0.18, guard: 0.215, heavy: 0.25, boss: 0.31 };
+/** Boats keep a little of the role's size so a heavy boat still reads as bigger. */
+const BOAT_K: Record<string, number> = { runner: 0.2, courier: 0.2, scout: 0.185, guard: 0.205, heavy: 0.225, boss: 0.31 };
+const MOTION: Record<string, Motion> = {
+  enemy_stone_boss: 'stomp', enemy_future_boss: 'stomp',
+  enemy_bronze_boss: 'ride', enemy_ancient_boss: 'ride', enemy_norse_boss: 'ride', enemy_middle_boss: 'ride', enemy_renaissance_boss: 'ride',
+  enemy_sail_boss: 'ride', enemy_steam_boss: 'ride', enemy_modern_boss: 'ride',
+  enemy_steam_scout: 'ride', enemy_jazz_heavy: 'ride', enemy_modern_heavy: 'ride', enemy_modern_courier: 'ride',
+  enemy_jazz_scout: 'glide', enemy_modern_scout: 'glide', enemy_future_scout: 'glide',
+  enemy_future_courier: 'hover', enemy_jazz_boss: 'hover',
+  enemy_future_runner2: 'hop',
+};
+const lookCache = new Map<string, EnemyLook | null>();
+function spriteSize(key: string): { w: number; h: number } | null { const r = SPRITES[key]; return r ? { w: r.w, h: r.h } : null; }
+/**
+ * The painted look of an enemy, or null when it stays drawn in code (the Renaissance carnival float, or missing art).
+ * Runners alternate between two sprites by unit id. The Jazz Age truck boss uses the jalopy sprite scaled up.
+ */
+export function enemyLook(era: EraId, role: string, id: number, boat: boolean, alt: boolean): EnemyLook | null {
+  if (role === 'crew' || role === 'villager' || role === 'flag') return null;
+  const ck = era + role + (role === 'runner' ? id & 1 : 0) + (boat ? 'b' : '') + (alt ? 'a' : '');
+  const hit = lookCache.get(ck);
+  if (hit !== undefined) return hit;
+  let key: string, k: number, motion: Motion | undefined;
+  if (role === 'boss') {
+    if (era === 'renaissance' && alt) { lookCache.set(ck, null); return null; }
+    if (era === 'jazz' && !alt) { key = 'enemy_jazz_heavy'; k = 0.44; motion = 'ride'; }
+    else { key = `enemy_${era}_boss`; k = LOOK_K.boss; }
+    if (boat) motion = 'boat';
+  } else if (boat) { key = `enemy_${era}_boat`; k = BOAT_K[role] || 0.2; motion = 'boat'; }
+  else { key = `enemy_${era}_${role === 'runner' && id & 1 ? 'runner2' : role}`; k = LOOK_K[role] || 0.2; }
+  const sz = spriteSize(key);
+  if (!sz) { lookCache.set(ck, null); return null; }
+  const mo: Motion = motion || MOTION[key] || (role === 'heavy' ? 'stomp' : 'walk');
+  const w = sz.w * k, h = sz.h * k;
+  const lift = mo === 'hover' ? (role === 'boss' ? 14 : 9) : 0;
+  const stride = mo === 'walk' ? 26 * (k / 0.2) : mo === 'stomp' ? 30 * (k / 0.25) : mo === 'hop' ? 30 : 40;
+  const look: EnemyLook = { key, k, motion: mo, stride, w, h, lift };
+  lookCache.set(ck, look);
+  return look;
+}
+/** Draw a painted enemy straight from its sheet, feet at (0, 0), facing right. False if the art is not loaded yet. */
+export function drawEnemySprite(c: Ctx, look: EnemyLook, lift = look.lift): boolean {
+  const r = SPRITES[look.key];
+  if (!r) return false;
+  const im = image(r.sheet);
+  if (!loaded(im)) return false;
+  c.drawImage(im, r.x, r.y, r.w, r.h, -look.w / 2, -look.h - lift, look.w, look.h);
+  return true;
+}
+
 // ── simple direct drawing (UI cards, valley, crews) ─────────────────────────
 export interface FigureOpts { role: FigRole; era: EraId; t: number; id: number; dir: number; moving: boolean; boat?: boolean; col?: string; col2?: string; hit?: boolean; scale?: number; ph?: number; /** boss only: the alternative finale vehicle */ alt?: boolean }
 
@@ -754,8 +821,18 @@ export function drawFigure(c: Ctx, x: number, y: number, o: FigureOpts) {
   const ph = o.ph !== undefined ? o.ph : (o.t * (o.role === 'boss' ? 0.6 : o.role === 'heavy' ? 1 : 1.7) + o.id * 0.37) % 1;
   c.save();
   c.translate(x, y);
-  c.fillStyle = 'rgba(30,20,40,0.26)'; c.beginPath(); c.ellipse(0, 1, (o.role === 'boss' ? 38 : 9) * s * k, (o.role === 'boss' ? 8 : 3.2) * s * k, 0, 0, TAU); c.fill();
   const bk = o.role === 'boss' ? 0.85 : 1; // bosses are shown smaller in cards and chips than on the map
+  const look = enemyLook(o.era, o.role, o.id, !!o.boat, !!o.alt);
+  if (look && loaded(image(SPRITES[look.key].sheet))) { // painted enemy (new-enemy cards, forecast chips)
+    const sw = look.w * 0.36 * s * bk;
+    c.fillStyle = 'rgba(30,20,40,0.26)'; c.beginPath(); c.ellipse(0, 1, sw, sw * 0.28, 0, 0, TAU); c.fill();
+    c.scale((o.dir < 0 ? -s : s) * bk, s * bk);
+    c.imageSmoothingQuality = 'high';
+    drawEnemySprite(c, look);
+    c.restore();
+    return;
+  }
+  c.fillStyle = 'rgba(30,20,40,0.26)'; c.beginPath(); c.ellipse(0, 1, (o.role === 'boss' ? 38 : 9) * s * k, (o.role === 'boss' ? 8 : 3.2) * s * k, 0, 0, TAU); c.fill();
   c.scale((o.dir < 0 ? -s : s) * bk, s * bk);
   paintFigure(c, { role: o.role, era: o.era, variant: o.id, ph, moving: o.moving, boat: o.boat, col: o.col, col2: o.col2, alt: o.alt });
   c.restore();

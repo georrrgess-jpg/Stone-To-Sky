@@ -17,7 +17,7 @@ export interface Pending { n: number; item: string; viewed: boolean }
 export interface ChestState { unopened: number; opened: number; owned: string[]; replay: number; replayPaid: number; pin: string; pending: Pending | null; log: { n: number; item: string }[] }
 export interface RunState { era: EraId; maps: string[]; leg: number; boons: string[]; retries: number; health: number; spent: number; offer: string[] }
 export interface RunRecord { done: boolean; best?: { health: number; spent: number; date: string }; clean?: { health: number; spent: number; date: string } }
-export interface Settings { music: number; sfx: number; mute: boolean; reduced: boolean; contrast: boolean; fast: boolean; haptics: boolean; pauseInspect: boolean }
+export interface Settings { music: number; sfx: number; mute: boolean; /** Music and Sounds switches (settings page) */ musicOn: boolean; sfxOn: boolean; reduced: boolean; contrast: boolean; fast: boolean; haptics: boolean; pauseInspect: boolean }
 export interface Save {
   v: number;
   created: number;
@@ -69,7 +69,7 @@ export function newSave(): Save {
   return {
     v: SAVE_VERSION, created: Date.now(), maps: {}, towers: ['sling', 'lookout'], proofs: {}, tests: {}, payouts: {}, chests, equipped: {},
     runs: {}, run: null, weekly: { stamps: [], best: {} }, landmark: {}, seen: {}, goal: '', era: 'stone',
-    settings: { music: 0.6, sfx: 0.8, mute: false, reduced: false, contrast: false, fast: false, haptics: true, pauseInspect: false },
+    settings: { music: 0.55, sfx: 0.8, mute: false, musicOn: true, sfxOn: true, reduced: false, contrast: false, fast: false, haptics: true, pauseInspect: false },
     valley: emptyValley(),
     eraPass: [], newEras: [],
     battle: null,
@@ -123,6 +123,8 @@ export function migrate(raw: unknown): Save {
   }
   const s: Save = { ...base, ...r, v: SAVE_VERSION } as Save;
   s.settings = { ...base.settings, ...(r.settings || {}) };
+  // saves from before the separate Music and Sounds switches: an old full mute turns both off
+  { const rs = (r.settings || {}) as Partial<Settings>; if (typeof rs.musicOn !== 'boolean') s.settings.musicOn = !s.settings.mute; if (typeof rs.sfxOn !== 'boolean') s.settings.sfxOn = !s.settings.mute; }
   s.valley = normValley(r.valley);
   // A damaged field falls back to its default instead of costing the whole save.
   const isObj = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x);

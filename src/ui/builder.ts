@@ -10,7 +10,7 @@ import {
 import { BUILD_ANIM, paintBuilding } from '../render/buildings';
 import { eraIsNew } from '../meta/save';
 import { ERA_NAME, mapName, plotName, t } from '../strings';
-import { btn, clear, h, icon, showOnTab } from './dom';
+import { btn, clear, h, icon, scrollTabs, setSkin, showOnTab } from './dom';
 import type { HomeScreen } from './home';
 
 // ── icons (inline SVG, same frame as ui/dom icons) ───────────────────────────
@@ -57,14 +57,12 @@ export function eraPerkLines(s: HomeScreen['app']['save'], era: EraId): string[]
 // ── thumbnails ───────────────────────────────────────────────────────────────
 function thumb(era: EraId, plot: PlotId, lvl: number, ghost: boolean, animate: boolean, calm: boolean): HTMLCanvasElement {
   const W = 132, H = 96;
-  const cv = h('canvas', { class: 'vb-thumb', width: W * 2, height: H * 2, style: `width:${W}px;height:${H}px` });
+  const cv = h('canvas', { class: 'vb-thumb' + (ghost ? ' ghost' : ''), width: W * 2, height: H * 2, style: `width:${W}px;height:${H}px` });
   const c = cv.getContext('2d');
   if (!c) return cv;
   const draw = (age: number, tt: number) => {
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W * 2, H * 2); c.setTransform(2, 0, 0, 2, 0, 0);
-    c.globalAlpha = ghost ? 0.32 : 1;
     paintBuilding(c, era, plot, Math.max(1, lvl), W / 2, H - 16, { t: tt, calm: calm || ghost, age, scale: plot === 'shrine' ? 0.64 : 0.84 });
-    c.globalAlpha = 1;
   };
   if (!animate || calm) { draw(-1, 0.6); return cv; }
   const t0 = performance.now();
@@ -89,6 +87,7 @@ export function openBuilder(home: HomeScreen, era?: EraId, fx?: { plot: PlotId; 
   const app = home.app, s = app.save, day = dayKey(Date.now()), calm = s.settings.reduced;
   ensureDaily(s, day);
   const cur: EraId = era && ERAS[era] ? era : home.era;
+  setSkin(cur);
   const oldBody = home.host.querySelector('.page.builder .page-body') as HTMLElement | null;
   const keepScroll = oldBody ? oldBody.scrollTop : 0;
   const again = (f?: { plot: PlotId; lvl: number }) => openBuilder(home, cur, f);
@@ -120,14 +119,14 @@ export function openBuilder(home: HomeScreen, era?: EraId, fx?: { plot: PlotId; 
     }));
 
   // era tabs: badge = plots you can build now
-  const tabs = h('div', { class: 'tabs', role: 'tablist' }, ERA_ORDER.map((e) => {
+  const tabs = scrollTabs(h('div', { class: 'tabs era-tabs', role: 'tablist' }, ERA_ORDER.map((e) => {
     const n = PLOTS.filter((p) => canBuild(s, e, p) === 'ok').length;
     const open = plotOpen(s, e, 'homes');
     return h('button', { class: 'tab' + (e === cur ? ' on' : '') + (open ? '' : ' dim'), type: 'button', role: 'tab', 'data-era': e, onclick: () => openBuilder(home, e) }, ERA_NAME[e], eraIsNew(s, e) ? h('span', { class: 'new-tag' }, t('tl.new')) : null, n ? h('i', { class: 'badge' }, String(n)) : null);
-  }));
+  })));
   const lines = eraPerkLines(s, cur);
   const summary = h('div', { class: 'vb-sum' }, h('small', { class: 'label' }, t('vb.perks', { era: ERA_NAME[cur] })),
-    h('div', { class: 'chips' }, lines.length ? lines.map((x) => h('span', { class: 'tag' }, x)) : h('span', { class: 'muted' }, '—')));
+    h('div', { class: 'chips' }, lines.length ? lines.map((x) => h('span', { class: 'tag' }, x)) : h('span', { class: 'muted' }, t('vb.noPerks'))));
 
   // plots
   const cards = PLOTS.map((plot) => {

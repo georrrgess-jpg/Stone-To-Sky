@@ -20,7 +20,9 @@ module.exports = async (page, shot, errs) => {
     for (const l of rep) console.log(label + ': ' + l);
     if (!rep.length) console.log(label + ': clean');
   };
-  await page.evaluate(() => window.stoneToSky.home()); await page.waitForTimeout(600); await check('home');
+  await page.evaluate(() => window.stoneToSky.home()); await page.waitForTimeout(1700); await check('home'); // after the markers' entrance pop
+  for (const era of ['jazz', 'future']) { await page.evaluate((e) => { const a = window.stoneToSky; a.home(); a.screen.setEra(e); }, era); await page.waitForTimeout(1700); await check('home ' + era); }
+  await page.evaluate(() => { const a = window.stoneToSky; a.home(); a.screen.setEra('stone'); }); await page.waitForTimeout(400);
   for (const t of ['build', 'towers', 'chests', 'challenges']) { await page.evaluate((t) => window.stoneToSky.home(t), t); await page.waitForTimeout(800); await check(t); }
   await page.evaluate(() => window.stoneToSky.home()); await page.waitForTimeout(400);
   for (const [era, idx] of [['stone', 1], ['jazz', 4], ['sail', 2]]) {

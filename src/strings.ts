@@ -67,10 +67,10 @@ const ui: Record<string, string> = {
   'res.banner': 'Crew banner earned', 'res.mastered': 'Tower mastered', 'res.landmark': 'Choose your landmark', 'res.bothPlans': 'Both projects won. Pick the one to show at home.',
   'res.lost': 'The gate fell.', 'res.reviewBuild': 'Review Build', 'res.replayCount': 'Replay win {a} of 3', 'res.stamp': 'Stamp earned',
   // Menus
-  'set.title': 'Settings', 'set.music': 'Music', 'set.musicVol': 'Music Volume', 'set.soundVol': 'Sound Volume', 'set.sound': 'Sound', 'set.haptics': 'Vibration', 'set.reduced': 'Reduced Motion', 'set.contrast': 'High-Contrast Roads',
-  'set.alwaysPause': 'Pause When Inspecting', 'set.speed': 'Start at 2× Speed', 'set.reset': 'Erase Save', 'set.resetAsk': 'Erase all progress? This cannot be undone.', 'set.resetYes': 'Erase', 'set.credits': 'Art made from the Stone to Sky concept set. Sound is synthesized.',
+  'set.title': 'Settings', 'set.music': 'Music', 'set.musicVol': 'Music Volume', 'set.soundVol': 'Sound Volume', 'set.sound': 'Sound', 'set.sounds': 'Sounds', 'set.haptics': 'Vibration', 'set.reduced': 'Reduced Motion', 'set.contrast': 'High-Contrast Roads',
+  'set.alwaysPause': 'Pause When Inspecting', 'set.speed': 'Start at 2× Speed', 'set.reset': 'Erase Save', 'set.resetAsk': 'Erase all progress? This cannot be undone.', 'set.resetYes': 'Erase', 'set.credits': 'Art made from the Stone to Sky concept set. Original soundtrack and sound effects made for the game.',
   'set.on': 'On', 'set.off': 'Off',
-  'tl.title': 'Timeline', 'tl.next': 'Next tower', 'tl.landmark': 'Landmark', 'tl.locked': 'Finish {name} to open this age.',
+  'tl.title': 'Timeline', 'tl.here': 'You are here', 'cl.groupN': 'Locked tests: {n}', 'cl.groupBanner': 'Earn each tower’s crew banner first.', 'cl.groupTower': 'Unlock the tower and earn its crew banner first.', 'tl.next': 'Next tower', 'tl.landmark': 'Landmark', 'tl.locked': 'Finish {name} to open this age.',
   'tl.new': 'New', 'tl.newAge': 'New age', 'news.eras': 'Three new ages joined the timeline: {names}.', 'news.erasOpen': 'Three new ages joined the timeline. {names} can be played now.',
   'tw.title': 'Towers', 'tw.finals': 'Final upgrades', 'tw.cost': 'Cost {n}', 'tw.lockedBy': 'Win at {name} to unlock.', 'tw.banner': 'Crew Banner', 'tw.mastery': 'Mastered', 'tw.testNeedsBanner': 'Use both upgrades in winning battles to open the test.',
   'tw.previewNote': 'A practice wave. Nothing is saved.', 'tw.used': 'Used in a win', 'tw.notYet': 'Not yet',
@@ -116,7 +116,7 @@ const ui: Record<string, string> = {
   'vb.level': 'Level {n}', 'vb.lockedBy': 'Win at {name} to open this plot.', 'vb.eraLocked': 'Reach this age to build here.', 'vb.need': '{n} more Harvest',
   'vb.built': '{name} built!', 'vb.upgraded': '{name} reached level {n}!', 'vb.perks': 'Active in this age’s story and replay battles',
   'vb.fair': 'Tower Tests, Weekly Challenges and runs ignore valley perks.', 'vb.earn': 'Earn Harvest in battles: enemies, waves and wins. The first win of the day on a map pays ×1.5.',
-  'vb.show': 'See It', 'vb.now': 'Now', 'vb.next': 'Next',
+  'vb.show': 'See It', 'vb.noPerks': 'Nothing built yet in this age.', 'vb.now': 'Now', 'vb.next': 'Next',
   'perk.start': '+{n}% starting supplies', 'perk.grant': '+{n}% wave supplies', 'perk.dmg': '+{n}% tower damage', 'perk.health': '+{n} Gate Health',
   'perk.sells1': 'First sale each battle refunds in full', 'perk.sells': 'First {n} sales each battle refund in full',
   'perk.fest0': 'Villagers hold a festival', 'perk.fest1': 'A bigger festival with banners', 'perk.fest': 'Every second replay win moves the replay chest one extra step',
@@ -150,7 +150,50 @@ const ui: Record<string, string> = {
   'tip.meter': 'See which towers did the most damage.',
   'brief.enemies': 'Enemies coming', 'brief.towers': 'Your towers', 'brief.goals': 'Star goals', 'brief.rewards': 'Rewards', 'brief.firstWin': 'First win',
   'brief.rule': 'Map rule', 'brief.chest': 'River Chest', 'brief.replay': 'Replay track step', 'brief.done': 'Done', 'nextUp': 'Next',
+  // Tower roles (derived from tower data in ui/dom.ts towerRoles)
+  'role.single': 'Single target', 'role.splash': 'Splash', 'role.slows': 'Slows', 'role.snares': 'Snares', 'role.blocks': 'Blocks road', 'role.support': 'Support',
+  'role.patrol': 'Patrol', 'role.pierce': 'Pierces a line', 'role.beam': 'Beam', 'role.marks': 'Marks', 'role.pushes': 'Pushes back', 'role.burns': 'Burns',
+  'role.air': 'Hits air', 'role.boats': 'Hits boats', 'role.stuns': 'Stuns',
+  // Plain-language upgrade effects (tower panel)
+  'fx.dmg': 'hits harder', 'fx.range': 'reaches farther', 'fx.rate': 'attacks faster', 'fx.burst': 'fires more per volley', 'fx.crews': 'hits more targets',
+  'fx.chain': 'chains to more enemies', 'fx.pierce': 'passes through more enemies', 'fx.ap': 'pierces more armor', 'fx.splash': 'splashes wider', 'fx.stagger': 'stuns longer',
+  'fx.slow': 'slows more', 'fx.burn': 'burns hotter', 'fx.mark': 'marks longer', 'fx.push': 'pushes farther', 'fx.radius': 'covers more ground', 'fx.guards': 'adds guards',
+  'fx.hold': 'holds more', 'fx.uses': 'more uses each wave', 'fx.down.rate': 'attacks slower', 'fx.down.dmg': 'hits softer', 'fx.down.range': 'shorter reach', 'fx.and': 'and',
+  'lvl.of': 'Level {a} of {b}', 'lvl.max': 'Fully upgraded',
+  // HUD captions
+  'cap.supplies': 'Supplies', 'cap.gate': 'Gate', 'cap.speed': 'Speed', 'cap.damage': 'Damage', 'cap.pause': 'Pause',
+  // Home
+  'home.progress': 'Era progress', 'home.maps': '{a}/{b} maps', 'home.next': 'Next battle', 'home.resume': 'Battle in progress', 'home.finale': 'Finale',
+  'nav.guide': 'Guide',
+  // Field Guide
+  'guide.title': 'Field Guide', 'guide.how': 'How to play', 'guide.towers': 'Towers', 'guide.enemies': 'Enemies', 'guide.finals': 'Final upgrades',
+  'guide.h.build': 'Tap a tower card, then a glowing spot. Or drag the card onto a spot.',
+  'guide.h.wave': 'Planning is free. Press Start Wave when you are ready.',
+  'guide.h.upgrade': 'Tap a tower to upgrade it, then pick one of two final upgrades.',
+  'guide.h.sell': 'Sell refunds everything in the same planning break, 75% later. Undo steps back.',
+  'guide.h.gate': 'Enemies that reach the gate cost Gate Health. Heavies cost 3, bosses 10.',
+  'guide.h.project': 'Halfway through a map, pick one of two building projects.',
+  'guide.h.stars': 'Win, keep full Gate Health and meet the map challenge for three stars.',
+  'guide.h.hold': 'Hold a tower card, or tap an enemy, to learn what it does.',
+  'guide.costsGate': 'Gate −{n}', 'guide.boat': 'On water they come by boat.', 'guide.locked': 'Not unlocked yet',
+  // Battle info
+  'foe.counter': 'How to stop it', 'foe.health': 'Health',
+  'tip.sell': 'Sell a tower here. Before the next wave starts you get every supply back.',
+  'tip.enemy': 'Tap an enemy to see what it is and how to stop it.',
+  'tip.hold': 'Hold a tower card to see what it does.',
 };
+
+/** Short tower names for the narrowest card rail (phones in short landscape). Names that already fit are left out. */
+export const TOWER_SHORT: Record<string, string> = {
+  rockdrop: 'Rocks', workshop: 'Shop', bow: 'Bow', reedtrap: 'Reeds', canal: 'Canal', storehouse: 'Store', roadguard: 'Guard', shieldwall: 'Shields',
+  bolt: 'Bolt', flag: 'Flag', guardpost: 'Post', axethrower: 'Axes', shieldring: 'Ring', longship: 'Ship', longhouse: 'Feast', archer: 'Archer',
+  gatehouse: 'Gate', catapult: 'Rocks', watermill: 'Mill', pikesquare: 'Pikes', sunmirror: 'Mirror', fireworks: 'Rocket', printhouse: 'Print',
+  dockguard: 'Docks', volley: 'Volley', chaingate: 'Chain', dockcrane: 'Crane', crewhouse: 'Crew', steampress: 'Press', railcart: 'Cart',
+  signalbox: 'Signal', trainshed: 'Shed', hangar: 'Plane', fireengine: 'Hose', mooringmast: 'Blimp', patrolcar: 'Patrol', spotlight: 'Spot',
+  skyguard: 'Sky', radio: 'Radio', controlroom: 'Control', drone: 'Drone', pulse: 'Pulse', laser: 'Laser', rail: 'Rail', powerhub: 'Hub',
+  lookout: 'Lookout', firepot: 'Fire', tarpit: 'Tar', beacon: 'Beacon', klaxon: 'Horn', garage: 'Garage', loggia: 'Loggia', cannon: 'Cannon',
+};
+export const towerShort = (id: string) => TOWER_SHORT[id] || towerName(id);
 
 /** Valley Builder plot names per era, keyed by stable plot id (homes, store, wall, forge, market, shrine). */
 export const PLOT_NAME: Record<EraId, Record<string, string>> = {
@@ -248,6 +291,8 @@ export const ERA_ROLE_TEXT: Partial<Record<EraId, Record<string, [string, string
   jazz: { runner: ['Rascal', 'Rascals'], guard: ['Bodyguard', 'Bodyguards'], scout: ['Speedster', 'Speedsters'], heavy: ['Armored Truck', 'Armored Trucks'], courier: ['Paperboy', 'Paperboys'], boss: ['Iron Zeppelin', 'Iron Zeppelins'] },
 };
 export const eraRoleName = (era: EraId, r: string, plural = false) => { const x = ERA_ROLE_TEXT[era]?.[r]; return x ? x[plural ? 1 : 0] : roleName(r, plural); };
+/** Boss names on maps where the boss is the era's usual vehicle, not the finale's own (the float, the zeppelin). */
+export const BOSS_PLAIN_NAME: Partial<Record<EraId, string>> = { renaissance: 'War Wagon', jazz: 'Gang Jalopy' };
 
 export const MAP_NAME: Record<string, string> = {
   river_camp: 'River Camp', reed_creek: 'Reed Creek', orchard_path: 'Orchard Path', stone_bend: 'Stone Bend', last_harvest: 'Last Harvest',

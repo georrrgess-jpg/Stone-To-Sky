@@ -1,6 +1,8 @@
 // Tiny DOM helpers and the shared icon set (inline SVG, drawn for this game).
 import type { EraId, Role } from '../types';
 import { drawFigure } from '../render/figures';
+import { TOWER } from '../data/towers';
+import { BOSS_PLAIN_NAME, eraRoleName, t } from '../strings';
 
 type Child = Node | string | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | ((e: any) => void) | undefined>;
@@ -62,7 +64,61 @@ const ICONS: Record<string, string> = {
   early: P('M3 6l7 6-7 6zM11 6l7 6-7 6z', 'fill="currentColor"') + P('M20.5 5v14', 'stroke="currentColor" stroke-width="2.6" stroke-linecap="round"'),
   info: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/>' + P('M12 11v6', 'stroke="currentColor" stroke-width="2.6" stroke-linecap="round"') + '<circle cx="12" cy="7.5" r="1.6" fill="currentColor"/>',
   sun: '<circle cx="12" cy="13" r="4.6" fill="#f6b93b"/>' + P('M12 3.5v2.5M4.5 7l1.8 1.6M19.5 7l-1.8 1.6M2.5 14H5M19 14h2.5', 'stroke="#f6b93b" stroke-width="2.2" stroke-linecap="round"'),
+  // tower roles and the field guide
+  splash: '<circle cx="12" cy="12" r="3.6" fill="currentColor"/>' + P('M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M5.3 18.7l2.8-2.8M15.9 8.1l2.8-2.8', 'stroke="currentColor" stroke-width="2.4" stroke-linecap="round"'),
+  snow: P('M12 2.5v19M3.8 7.2l16.4 9.6M3.8 16.8l16.4-9.6M9.5 4l2.5 2.5L14.5 4M9.5 20l2.5-2.5 2.5 2.5', 'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"'),
+  net: P('M4 4l16 16M20 4L4 20M12 3v18M3 12h18', 'stroke="currentColor" stroke-width="1.8" stroke-linecap="round"') + '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.2"/>',
+  pierce: P('M2.5 12h15M13 6.5l6 5.5-6 5.5', 'fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"') + '<circle cx="7" cy="7" r="2" fill="currentColor"/><circle cx="7" cy="17" r="2" fill="currentColor"/>',
+  beam: P('M3 19L17 5', 'stroke="currentColor" stroke-width="3.4" stroke-linecap="round"') + '<circle cx="18.5" cy="5.5" r="3" fill="currentColor"/>' + P('M4 9l2 1M9 4l1 2', 'stroke="currentColor" stroke-width="2" stroke-linecap="round"'),
+  push: P('M14 5l-7 7 7 7M20 5l-7 7 7 7', 'fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"'),
+  fire: P('M12 2.5c1 3.5 5.5 5.5 5.5 11a5.5 5.5 0 01-11 0c0-2.6 1.4-4.2 2.6-5.4.2 1.8 1 2.9 2.2 3.3C10.6 8.6 11 5.2 12 2.5z', 'fill="currentColor"'),
+  air: P('M3 9h11a3 3 0 10-3-3M3 13h15a3 3 0 11-3 3M3 17h7', 'fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"'),
+  plus: P('M12 4v16M4 12h16', 'stroke="currentColor" stroke-width="3.4" stroke-linecap="round"'),
+  stun: P('M12 3l1.8 4.4 4.7.3-3.6 3 1.2 4.6L12 12.8l-4.1 2.5 1.2-4.6-3.6-3 4.7-.3z', 'fill="currentColor"') + P('M5 19.5c2-1.6 4.4-1.6 7 0s5 1.6 7 0', 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"'),
+  book: P('M3.5 5.5c2.8-1.4 5.6-1.4 8.5.5v14c-2.9-1.9-5.7-1.9-8.5-.5z', 'fill="currentColor"') + P('M20.5 5.5c-2.8-1.4-5.6-1.4-8.5.5v14c2.9-1.9 5.7-1.9 8.5-.5z', 'fill="currentColor" opacity=".7"'),
+  heart: P('M12 20.5S3.5 15 3.5 9.2A4.3 4.3 0 0112 7.3a4.3 4.3 0 018.5 1.9C20.5 15 12 20.5 12 20.5z', 'fill="currentColor"'),
+  map: P('M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5z', 'fill="currentColor" opacity=".35"') + P('M9 3.5v14.5M15 6v14.5M3 6l6-2.5 6 2.5 6-2.5v14.5l-6 2.5-6-2.5-6 2.5z', 'fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"'),
+  skull: P('M12 3a7.5 7.5 0 00-7.5 7.5c0 2.6 1.3 4.4 3 5.5V19h9v-3c1.7-1.1 3-2.9 3-5.5A7.5 7.5 0 0012 3z', 'fill="currentColor"') + '<circle cx="9" cy="11" r="1.9" fill="var(--paper)"/><circle cx="15" cy="11" r="1.9" fill="var(--paper)"/>',
 };
+/** What a tower does, read from its data: a main role first, then lanes it also reaches (water, raised roads). */
+export interface RoleTag { id: string; ic: string }
+const ROLE_ICON: Record<string, string> = { single: 'target', splash: 'splash', slows: 'snow', snares: 'net', blocks: 'shield', support: 'link', patrol: 'move', pierce: 'pierce', beam: 'beam', marks: 'eye', pushes: 'push', burns: 'fire', air: 'air', boats: 'boat', stuns: 'stun' };
+const roleCache: Record<string, RoleTag[]> = {};
+export function towerRoles(def: string): RoleTag[] {
+  if (roleCache[def]) return roleCache[def];
+  const d = TOWER[def];
+  if (!d) return [];
+  const b = d.base;
+  let main = 'single';
+  if (d.kind === 'support') main = 'support';
+  else if (d.kind === 'block') main = 'blocks';
+  else if (d.kind === 'zone') main = b.hold ? 'snares' : 'slows';
+  else if (d.kind === 'burst') main = b.slow ? 'slows' : b.push ? 'pushes' : b.burn ? 'burns' : 'splash';
+  else if (d.kind === 'patrol') main = 'patrol';
+  else if (d.kind === 'line') main = 'pierce';
+  else if (d.kind === 'beam') main = b.mark ? 'marks' : 'beam';
+  else if (b.splash) main = 'splash';
+  else if (b.push) main = 'pushes';
+  else if (b.burn) main = 'burns';
+  else if (b.stagger) main = 'stuns';
+  const out: RoleTag[] = [{ id: main, ic: ROLE_ICON[main] }];
+  if (d.kind !== 'support') {
+    if (d.hits.includes('elev')) out.push({ id: 'air', ic: ROLE_ICON.air });
+    else if (d.hits.includes('water')) out.push({ id: 'boats', ic: ROLE_ICON.boats });
+  }
+  return (roleCache[def] = out);
+}
+/** A coloured role chip: icon plus the role's name (the name hides in tight spots through CSS). */
+export function roleTag(r: RoleTag, size = 13, text = true): HTMLElement {
+  return h('span', { class: 'rtag rt-' + r.id, title: t('role.' + r.id) }, icon(r.ic, size), text ? h('span', null, t('role.' + r.id)) : null);
+}
+/** The interface skin follows the era on screen: panels, pills and buttons change material (styles.css [data-era]). */
+export function setSkin(era: EraId) { const root = document.documentElement; if (root.dataset.era !== era) root.dataset.era = era; }
+/** Enemy name as players should read it: the boss of a map without the era's special finale vehicle has a plain name. */
+export function foeName(era: EraId, role: string, rule?: string, plural = false): string {
+  if (role === 'boss' && !altBoss(rule) && BOSS_PLAIN_NAME[era]) return BOSS_PLAIN_NAME[era]!;
+  return eraRoleName(era, role, plural);
+}
 export function icon(name: string, size = 20): HTMLElement {
   return h('span', { class: 'ic', style: `width:${size}px;height:${size}px`, html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name] || ''}</svg>` });
 }
@@ -97,4 +153,15 @@ export function showOnTab(root: HTMLElement) {
     const strip = tab.parentElement!, tr = tab.getBoundingClientRect(), sr = strip.getBoundingClientRect();
     if (tr.left < sr.left || tr.right > sr.right) strip.scrollLeft += tr.left - sr.left - (sr.width - tr.width) / 2;
   }
+}
+/** A sideways tab strip: the chosen tab scrolls into view, and soft fades at the edges show when more tabs sit off screen. */
+export function scrollTabs(el: HTMLElement): HTMLElement {
+  const cue = () => { const m = el.scrollWidth - el.clientWidth; el.classList.toggle('fade-r', m > 2 && el.scrollLeft < m - 2); el.classList.toggle('fade-l', m > 2 && el.scrollLeft > 2); };
+  el.addEventListener('scroll', cue, { passive: true });
+  requestAnimationFrame(() => {
+    const on = el.querySelector('.on') as HTMLElement | null;
+    if (on && el.scrollWidth > el.clientWidth) el.scrollLeft = Math.max(0, on.offsetLeft - el.offsetLeft - (el.clientWidth - on.offsetWidth) / 2);
+    cue();
+  });
+  return el;
 }
