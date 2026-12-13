@@ -91,6 +91,8 @@ export class World {
   private corpses: Corpse[] = [];
   private ghosts: Ghost[] = [];
   private placed = new Map<number, number>();
+  /** When each build spot was last tapped (seconds on the world clock): drives the press, ripple and sparkle on the pad. */
+  private padTaps = new Map<string, number>();
   private frameNo = 0;
   private gateHit = -9;
   private gateHealth = -1;
@@ -218,6 +220,16 @@ export class World {
   toWorld(px: number, py: number) { const r = this.canvas.getBoundingClientRect(); return { x: (px - r.left) / this.scale + this.vx, y: (py - r.top) / this.scale + this.vy }; }
   toScreen(x: number, y: number) { return { x: (x - this.vx) * this.scale, y: (y - this.vy) * this.scale }; }
   private reducedNow = false;
+  /** A build spot was tapped: a ripple, a few sparkles and a squash-and-spring on the pad. `ok` is false for a spot that cannot be used now. */
+  padTap(id: string, x: number, y: number, ok = true) {
+    const st = { x, y };
+    this.padTaps.set(id, this.now);
+    if (this.reducedNow) return;
+    const P = this.parts, col = ok ? 'rgba(255,240,170,0.95)' : 'rgba(255,140,120,0.9)';
+    P.ring(st.x, st.y, 14, col, 70, 0.5);
+    P.ring(st.x, st.y, 8, col, 46, 0.38);
+    if (ok) { P.sparks(st.x, st.y - 4, 10, 5, '#fff2b0', 70); P.dust(st.x, st.y + 4, 4, 8, 'rgba(230,210,160,0.7)', 20); }
+  }
 
   // ── sim events → effects ───────────────────────────────────────────────────
   event(e: SimEvent, now: number) {
@@ -410,7 +422,7 @@ export class World {
     const k = this.scale * this.dpr;
     c.setTransform(k, 0, 0, k, -this.vx * k, -this.vy * k);
     // past the painting's edge (only ever under the card rail, its tray and a safe-area inset): the painting mirrored
-    // across the edge and dimmed, so that strip reads as more valley in shadow rather than an empty dark band
+    // across the edge with a flat tint, so that strip reads as more valley rather than an empty dark band
     const vw = this.w / this.scale, vh = this.h / this.scale;
     c.fillStyle = '#2e2236'; c.fillRect(this.vx - 4, this.vy - 4, vw + 8, vh + 8);
     const bg = image(bgPath(this.era));
@@ -425,18 +437,10 @@ export class World {
       if (R) mirror(WORLD_W, this.vy - 4, x1 - WORLD_W, Math.min(WORLD_H, y1) - this.vy + 4, -1, 1);
       if (B) mirror(this.vx - 4, WORLD_H, Math.min(WORLD_W, x1) - this.vx + 4, y1 - WORLD_H, 1, -1);
       if (R && B) mirror(WORLD_W, WORLD_H, x1 - WORLD_W, y1 - WORLD_H, -1, -1);
-      const shade = (x0: number, y0: number, x2: number, y2: number, rx: number, ry: number, rw: number, rh: number) => {
-        const g = c.createLinearGradient(x0, y0, x2, y2);
-        g.addColorStop(0, 'rgba(34,20,40,0.42)'); g.addColorStop(0.35, 'rgba(34,20,40,0.62)'); g.addColorStop(1, 'rgba(34,20,40,0.78)');
-        c.fillStyle = g; c.fillRect(rx, ry, rw, rh);
-      };
-      const reach = 140 / this.scale;
-      if (R) shade(WORLD_W, 0, WORLD_W + reach, 0, WORLD_W, this.vy - 4, x1 - WORLD_W, y1 - this.vy + 4);
-      if (B) shade(0, WORLD_H, 0, WORLD_H + reach, this.vx - 4, WORLD_H, Math.min(WORLD_W, x1) - this.vx + 4, y1 - WORLD_H);
-      // a soft shadow line where the painting ends
-      c.fillStyle = 'rgba(20,10,26,0.35)';
-      if (R) c.fillRect(WORLD_W, this.vy - 4, 2 / this.scale, vh + 8);
-      if (B) c.fillRect(this.vx - 4, WORLD_H, vw + 8, 2 / this.scale);
+      // the mirrored strip is only a flat, slight tint (no gradient): it reads as more valley under the card rail
+      c.fillStyle = 'rgba(34,20,40,0.14)';
+      if (R) c.fillRect(WORLD_W, this.vy - 4, x1 - WORLD_W, y1 - this.vy + 4);
+      if (B) c.fillRect(this.vx - 4, WORLD_H, Math.min(WORLD_W, x1) - this.vx + 4, y1 - WORLD_H);
     } else { c.fillStyle = '#9dc35a'; c.fillRect(0, 0, WORLD_W, WORLD_H); }
     if (loaded(bg) && this.map) paintLandmark(c, this.era); // later eras build over the Stone Age standing stone
     if (this.map) { c.save(); c.beginPath(); c.rect(0, 0, WORLD_W, WORLD_H); c.clip(); paintRoads(c, this.map, roadStyleFor(this.era, ERAS[this.era].road), contrast); c.restore(); }
@@ -835,9 +839,24 @@ export class World {
         c.fillStyle = can ? `rgba(255,230,120,${0.25 + pulse * 0.25})` : 'rgba(230,80,60,0.22)';
         c.beginPath(); c.ellipse(s.x, s.y, 34 + pulse * 4, 19 + pulse * 2, 0, 0, TAU); c.fill();
       }
-      c.drawImage(spr, s.x - pw / 2, s.y - ph / 2 + 1, pw, ph);
+      // tap: the pad squashes down and springs back, a gold rim flashes and spreads
+      const tapAge = now - (this.padTaps.get(s.id) ?? -9), tapping = !this.reducedNow && tapAge >= 0 && tapAge < 0.55;
+      const hov = v.hoverSite === s.id && active && !this.reducedNow;
+      if (tapping) {
+        const u = tapAge / 0.55, sq = 1 - 0.22 * Math.sin(Math.min(1, u / 0.25) * Math.PI / 2) * (1 - ease(Math.max(0, (u - 0.25) / 0.75)));
+        c.save(); c.translate(s.x, s.y + ph * 0.25); c.scale(1 + (1 - sq) * 0.6, sq); c.translate(-s.x, -s.y - ph * 0.25);
+        c.drawImage(spr, s.x - pw / 2, s.y - ph / 2 + 1, pw, ph); c.restore();
+        c.strokeStyle = `rgba(255,246,200,${(1 - u).toFixed(3)})`; c.lineWidth = 3 * (1 - u) + 1; c.beginPath(); c.ellipse(s.x, s.y, 28 + u * 22, 14.5 + u * 11, 0, 0, TAU); c.stroke();
+      } else if (hov) {
+        const lift = 2 + Math.sin(now * 6) * 0.8;
+        c.fillStyle = 'rgba(30,18,36,0.25)'; c.beginPath(); c.ellipse(s.x, s.y + 4, 27, 11, 0, 0, TAU); c.fill();
+        c.drawImage(spr, s.x - pw / 2, s.y - ph / 2 + 1 - lift, pw, ph);
+      } else c.drawImage(spr, s.x - pw / 2, s.y - ph / 2 + 1, pw, ph);
       if (active) {
-        c.strokeStyle = can ? '#fff6c8' : '#ff8a7a'; c.lineWidth = 2.6; c.beginPath(); c.ellipse(s.x, s.y, 28, 14.5, 0, 0, TAU); c.stroke();
+        c.strokeStyle = can ? '#fff6c8' : '#ff8a7a'; c.lineWidth = 2.6;
+        if (can && !this.reducedNow) { // a slowly turning dashed ring says "this spot is ready"
+          c.save(); c.setLineDash([9, 7]); c.lineDashOffset = -now * 14; c.beginPath(); c.ellipse(s.x, s.y, 28 + (hov ? 3 : 0), 14.5 + (hov ? 1.5 : 0), 0, 0, TAU); c.stroke(); c.restore();
+        } else { c.beginPath(); c.ellipse(s.x, s.y, 28, 14.5, 0, 0, TAU); c.stroke(); }
         if (!this.reducedNow && can) { c.strokeStyle = `rgba(255,255,255,${0.7 - pulse * 0.7})`; c.lineWidth = 2; c.beginPath(); c.ellipse(s.x, s.y, 28 + pulse * 12, 14.5 + pulse * 6, 0, 0, TAU); c.stroke(); }
         // plus sign or a lock-style bar when it costs too much
         c.lineCap = 'round'; c.strokeStyle = OUT; c.lineWidth = 5;

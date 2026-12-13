@@ -347,15 +347,23 @@ export class BattleScreen implements Screen {
     for (const tw of this.b.st.towers) { const dx = Math.abs(tw.x - p.x), dy = p.y - tw.y; if (dx < 52 && dy > -112 && dy < 30) { const d = dx + Math.abs(dy + 40) * 0.5; if (d < bd) { bd = d; best = tw; } } }
     return best;
   }
+  private padFx(site: string, ok: boolean) { const d = this.b.site(site); if (d) this.app.world.padTap(site, d.x, d.y, ok); }
+  /** The tower cards bounce one after another: "pick one of these". */
+  private nudgeRail() {
+    if (this.app.save.settings.reduced) return;
+    [...this.els.rail.children].forEach((c, i) => { const e = c as HTMLElement; e.style.setProperty('--nd', i * 60 + 'ms'); e.classList.remove('nudge'); void e.offsetWidth; e.classList.add('nudge'); });
+  }
   private hover(cx: number, cy: number) { this.view.hoverSite = this.siteAt(cx, cy, 70); }
   private tap(cx: number, cy: number) {
     if (this.done || this.paused || this.held) return;
     const b = this.b, v = this.view;
-    if (v.placing) { const s = this.siteAt(cx, cy); if (s) this.build(v.placing, s); else if (!b.map.lesson || b.st.towers.length) { const tw = this.towerAt(cx, cy); this.cancel(); if (tw) this.select(tw.id); } else this.say('line.pickSpot'); return; }
+    if (v.placing) { const s = this.siteAt(cx, cy); if (s) { this.padFx(s, b.canPlace(v.placing, s) === 'ok'); this.build(v.placing, s); } else if (!b.map.lesson || b.st.towers.length) { const tw = this.towerAt(cx, cy); this.cancel(); if (tw) this.select(tw.id); } else this.say('line.pickSpot'); return; }
     if (v.moving) { const s = this.siteAt(cx, cy); if (s && b.move(v.moving, s)) { v.moving = 0; v.hoverSite = ''; this.refresh(true); } else this.cancel(); return; }
     // lesson, first build: a tap on a free spot with no card chosen builds the only tower on offer
     if (b.map.lesson && b.st.towers.length === 0 && b.st.wave === 0 && b.st.phase === 'plan') { const s = this.siteAt(cx, cy); if (s) { this.build('sling', s); return; } }
     const tw = this.towerAt(cx, cy);
+    // a free spot tapped with no tower chosen: the spot responds and the cards nudge, so it is clear what to do next
+    if (!tw && !v.linkFor && (b.st.phase === 'plan' || b.st.phase === 'wave')) { const s = this.siteAt(cx, cy, 44); if (s && !b.towerAt(s)) { this.padFx(s, true); this.nudgeRail(); this.say('line.pickCard'); return; } }
     if (v.linkFor) { if (tw && tw.id !== v.linkFor && b.toggleLink(v.linkFor, tw.id)) { this.refresh(true); } else { v.linkFor = 0; this.refresh(true); } return; }
     if (tw) this.select(tw.id === v.selected ? 0 : tw.id);
     else { this.select(0); const foe = this.enemyAt(cx, cy); if (foe) this.showFoe(foe); }

@@ -40,6 +40,7 @@ const ui: Record<string, string> = {
   'line.invalid': 'Not enough supplies.',
   'line.siteTaken': 'That spot is taken.',
   'line.pickSpot': 'Tap a glowing spot.',
+  'line.pickCard': 'Pick a tower first, then tap a spot.',
   'line.pickTower': 'Tap a tower to link it.',
   'line.moveSpot': 'Tap a spot to move there.',
   'line.cleared': 'Wave {w} cleared. +{n} supplies',
