@@ -482,3 +482,26 @@ button.pill { min-height: var(--tap); }
 .era-card.fresh { box-shadow: 0 0 0 3px var(--ink), 0 0 0 6px var(--red), 0 6px 0 rgba(40, 20, 50, .4); }
 .chip.foe small { max-width: 88px; } .chip small { max-width: 88px; } /* tower names such as Mooring Mast */
 .brief-col > .brief-rule:first-child { margin-top: 0; }
+
+/* Short landscape frames (a phone in landscape inside the artifact viewer, or with browser bars showing):
+   keep the five tower cards on screen, under the top buttons, and the home dock clear of the era pill. */
+.rail > :first-child { margin-top: auto; } .rail > :last-child { margin-bottom: auto; } .rail { justify-content: flex-start; overflow-y: auto; scrollbar-width: none; }
+@media (max-height: 400px) and (min-aspect-ratio: 3/2) {
+  .rail { top: calc(var(--st) + 54px); bottom: calc(var(--sb) + 4px); gap: 4px; }
+  .rail .card { width: 60px; padding: 2px 2px 3px; }
+  #ui .rail .card .spr { zoom: .66; } .rail .card-name { display: none; }
+  .dock { top: calc(var(--st) + 54px); transform: none; gap: 2px; padding: 4px; border-radius: 18px; }
+  .dock-b { width: 54px; min-height: 40px; font-size: .66em; border-radius: 13px; }
+  .node-name { font-size: .68em; padding: 0 7px; } .node.next .node-name { font-size: .74em; padding: 1px 8px; }
+  .playcard { padding: 4px; gap: 6px; border-radius: 18px; } .pc-art { display: none; } .pc-info small { display: none; }
+  .playcard .btn.big { min-height: 44px; min-width: calc(var(--u) * 11); font-size: 1.3em; }
+}
+@media (max-height: 290px) and (min-aspect-ratio: 3/2) {
+  .dock-b { width: 44px; min-height: 36px; } .dock-b > span:not(.ic) { display: none; } .dock { padding: 3px; }
+  .pc-card, .pc-done { display: none; } .playcard { padding: 3px; bottom: 3px; right: 6px; } #ui .rail .card .spr { zoom: .45; } .rail .card { width: 50px; } .rail { gap: 3px; } .playcard .btn.big { min-height: 40px; min-width: 96px; font-size: 1.15em; }
+  .node-name { font-size: .62em; padding: 0 5px; }
+}
+@media (max-height: 340px) and (min-aspect-ratio: 3/2) {
+  #ui .rail .card .spr { zoom: .55; } .rail .card { width: 56px; } .rail .card-cost { font-size: .9em; }
+  .dock-b { min-height: 38px; } .dock-b .ic svg { width: 20px; height: 20px; }
+}
