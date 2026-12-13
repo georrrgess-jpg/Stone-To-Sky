@@ -1,5 +1,6 @@
 // Valley home: the living map, district markers joined by a path, dock, Play card and the map briefing.
 import type { EraId } from '../types';
+import { logoCanvas, titleFonts } from './logo';
 import { ERA_ORDER } from '../types';
 import type { App, Screen } from '../app';
 import { ERAS, ENEMY, ITEM, MAP_ERA, itemsOfEra } from '../data/eras';
@@ -304,7 +305,10 @@ export class HomeScreen implements Screen {
     setSkin(era);
     // title: the game's name in stone-to-sky lettering, the age and its year on a ribbon
     const words = t('title').split(' ');
-    clear(E.title); E.title.append(h('div', { class: 'logo' }, h('i', { class: 'lg-stone' }, words[0]), h('i', { class: 'lg-to' }, words[1] || ''), h('i', { class: 'lg-sky' }, words.slice(2).join(' '))), h('div', { class: 'era-ribbon' }, ERA_NAME[era] + ' · ' + e.year));
+    const logo = h('div', { class: 'logo' });
+    clear(E.title); E.title.append(logo, h('div', { class: 'era-ribbon' }, ERA_NAME[era] + ' · ' + e.year));
+    const paintLogo = () => { const px = parseFloat(getComputedStyle(logo).fontSize) || 26; clear(logo); logo.append(logoCanvas(px, t('title'), [words[0], words[1] || '', words.slice(2).join(' ')])); };
+    paintLogo(); titleFonts().then(() => { if (logo.isConnected) paintLogo(); });
     // top pills
     clear(E.era); E.era.append(icon('timeline', 18), h('span', null, h('b', null, ERA_NAME[era]), h('small', null, e.year)));
     // a new age waiting on the timeline: a dot on the era pill until it is opened
