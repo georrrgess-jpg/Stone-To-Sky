@@ -9,6 +9,7 @@ import { botPlan } from './sim/bot';
 import * as meta from './meta/save';
 import { ERAS } from './data/eras';
 import { rigSheet } from './render/rigsheet';
+import { chestSVG } from './ui/chestart';
 import { ERA_ORDER } from './types';
 
 declare const __DEV__: boolean;
@@ -21,7 +22,7 @@ function boot() {
   app.makers = { home: makeHome, battle: makeBattle };
   // test hook: lets the automated UI checks hand planning to the test bot
   (window as unknown as { stoneToSky: App }).stoneToSky = app;
-  (app as unknown as { dev: unknown }).dev = { botPlan, meta, ERAS, rigSheet };
+  (app as unknown as { dev: unknown }).dev = { botPlan, meta, ERAS, rigSheet, chestSVG };
   const s = app.save;
   const reduced = s.settings.reduced || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const intro = startIntro(ui, {

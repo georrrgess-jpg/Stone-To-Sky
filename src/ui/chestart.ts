@@ -109,6 +109,30 @@ function rope(d: string, w = 5.6): string {
 }
 const knot = (p: P2) => `<ellipse cx="${n1(p[0])}" cy="${n1(p[1])}" rx="6" ry="5" fill="${ROPE}" stroke="${PLUM}" stroke-width="2"/><path d="M${n1(p[0] - 3.5)},${n1(p[1] - 2)}q3.5,4 7,0" fill="none" stroke="${ROPE_D}" stroke-width="1.6"/>`;
 
+/** faceted cushion-cut gem in the skin's gem colour */
+function facetGem(a: Art, c: P2, r: number): string {
+  const ring = (k: number, dx = 0, dy = 0): P2[] => Array.from({ length: 8 }, (_, i) => { const q = Math.PI / 8 + (i * Math.PI) / 4; return [c[0] + dx + Math.cos(q) * r * 1.12 * k, c[1] + dy + Math.sin(q) * r * k] as P2; });
+  const o = ring(1), t = ring(0.52, -r * 0.08, -r * 0.1);
+  let s = fill(pathOf(o), M(a, 'gm'), 1.6);
+  s += o.map((p, i) => line(pathOf([p, t[i]], false), PLUM, 0.8, 0.4)).join('');
+  s += tone(pathOf(t), '#ffffff', 0.32) + `<path d="${pathOf(t)}" fill="none" stroke="${PLUM}" stroke-width="0.8" opacity="0.4"/>`;
+  s += `<ellipse cx="${n1(c[0] - r * 0.38)}" cy="${n1(c[1] - r * 0.42)}" rx="${n1(r * 0.28)}" ry="${n1(r * 0.18)}" fill="#fff" opacity="0.9" transform="rotate(-30 ${n1(c[0] - r * 0.38)} ${n1(c[1] - r * 0.42)})"/>`;
+  return s;
+}
+/** four-point twinkle star; animated by .ch-twinkle */
+const twinkle = (p: P2, r: number, delay: number) => `<path class="ch-twinkle" style="animation-delay:${delay}s" d="M${n1(p[0])},${n1(p[1] - r)}Q${n1(p[0] + r * 0.18)},${n1(p[1] - r * 0.18)} ${n1(p[0] + r)},${n1(p[1])}Q${n1(p[0] + r * 0.18)},${n1(p[1] + r * 0.18)} ${n1(p[0])},${n1(p[1] + r)}Q${n1(p[0] - r * 0.18)},${n1(p[1] + r * 0.18)} ${n1(p[0] - r)},${n1(p[1])}Q${n1(p[0] - r * 0.18)},${n1(p[1] - r * 0.18)} ${n1(p[0])},${n1(p[1] - r)}Z" fill="#fffbe6"/>`;
+/** ornate metal guard on a front corner (cx, cy: 0 = left/top, 1 = right/bottom) with a set gem */
+function cornerGuard(a: Art, cx: number, cy: number): string {
+  const P = (x: number, y: number) => front(cx ? 1 - x : x, cy ? 1 - y : y);
+  const pts = [P(0, 0), P(0.13, 0), P(0.1, 0.05), P(0.05, 0.075), P(0.032, 0.16), P(0, 0.25)];
+  const d = roundPoly(pts, [3, 2, 5, 4, 3, 2]);
+  return metalBand(a, d, false, 2.2) + line(roundPoly([P(0.012, 0.03), P(0.085, 0.03), P(0.04, 0.05), P(0.02, 0.15)], [1, 2, 3, 1]), '#fff', 1.2, 0.45) + gem(a, P(0.026, 0.06), 2.8);
+}
+/** bun feet under the case; drawn behind the body so only their lower half shows */
+function feetMarkup(a: Art): string {
+  return ([[88, 239], [276, 239], [52, 217]] as P2[]).map(([x, y]) => { a.metal.push(`M${x - 13},${y - 8}h26v16h-26z`); return `<ellipse cx="${x}" cy="${y}" rx="13" ry="8" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="2.4"/><ellipse cx="${x - 4}" cy="${y - 2}" rx="5" ry="2.2" fill="#fff" opacity="0.45"/>`; }).join('');
+}
+
 function defsMarkup(a: Art): string {
   const { id, sk } = a;
   const st = (o: number, c: string, op = 1) => `<stop offset="${o}" stop-color="${c}"${op < 1 ? ` stop-opacity="${op}"` : ''}/>`;
@@ -228,6 +252,7 @@ function bodyMarkup(a: Art): string {
   s += `<rect x="151.5" y="197.5" width="61" height="34" rx="4.5" fill="${PLUM}" opacity="0.55"/>`;
   s += `<path d="M153,199h58" stroke="#000" stroke-width="2" opacity="0.18"/>`;
   [203.5, 214.5, 225.5].forEach((y, i) => { s += `<path class="ch-wave ch-wave${i + 1}" d="M156,${y} q4.3,-5 8.7,0 t8.7,0 t8.7,0 t8.7,0 t8.7,0 t8.7,0" fill="none" stroke-width="3.4" stroke-linecap="round"/>`; });
+  for (const cx of [0, 1]) for (const cy of [0, 1]) s += cornerGuard(a, cx, cy);
   if (sk.bodyStyle !== 'seam' && sk.bodyStyle !== 'ribbed') for (const [x, y] of [[150.5, 196.5], [213.5, 196.5], [150.5, 232.5], [213.5, 232.5]]) s += `<circle cx="${x}" cy="${y}" r="1.7" fill="${sk.trimHi}" stroke="${PLUM}" stroke-width="0.9"/>`;
   return s;
 }
@@ -284,8 +309,15 @@ function lidOutMarkup(a: Art): string {
   // rim band
   d += metalBand(a, bandT(sk, 0, tb)) + tone(bandT(sk, tb * 0.62, tb), '#fff', 0.4);
   if (sk.meander) { const z: string[] = []; for (let i = 0; i < 22; i++) { const p = lidPt(sk, (i + 0.5) / 22, tb * 0.5); z.push(`M${n1(p[0] - 3.2)},${n1(p[1] + 2.4)}v-4.8h6.4v2.8h-3.2`); } d += line(z.join(''), PLUM, 1.4, 0.7); }
+  d += line(row(th - 0.04), '#ffffff', 3, 0.35);
   s += `<g clip-path="url(#${id}l)">${d}</g>`;
   s += `<path d="${surf}" fill="none" stroke="${PLUM}" stroke-width="3" stroke-linejoin="round"/>`;
+  for (const xf of [0.23, 0.77]) {
+    const c = lidPt(sk, xf, th * 0.5);
+    a.metal.push(`M${n1(c[0] - 10)},${n1(c[1] - 9)}h20v18h-20z`);
+    for (const [dx, dy] of [[-6, 0], [6, 0], [0, -5.5], [0, 5.5]]) s += `<circle cx="${n1(c[0] + dx)}" cy="${n1(c[1] + dy)}" r="4.6" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="1.8"/>`;
+    s += `<circle cx="${n1(c[0])}" cy="${n1(c[1])}" r="6.6" fill="${M(a, 'mt')}"/>` + facetGem(a, c, 4.6);
+  }
   if (sk.rope) for (const x of [0.16, 0.84]) s += rope(pathOf(arc(sk, x, 0, th, 10), false));
   if (sk.brackets || sk.lidStyle === 'rivets') for (let i = 1; i < 10; i++) { if (i > 3 && i < 7) continue; if (sk.lidStyle !== 'rivets' && i !== 1 && i !== 9) continue; s += rivet(a, lidPt(sk, i / 10, tb * 0.5), 2.6); }
   if (sk.lidStyle === 'ribbed') { s += metalBand(a, bandX(sk, -0.01, 0.1, 0, th * 0.42)) + metalBand(a, bandX(sk, 0.9, 1.0, 0, th * 0.42)); const h0 = lidPt(sk, 0.38, th * 0.9), h1 = lidPt(sk, 0.62, th * 0.9); s += line(`M${pp(h0)}v-9h${n1(h1[0] - h0[0])}v9`, PLUM, 8) + line(`M${pp(h0)}v-9h${n1(h1[0] - h0[0])}v9`, sk.trimShade, 4) + line(`M${n1(h0[0])},${n1(h0[1] - 10)}h${n1(h1[0] - h0[0])}`, '#fff', 1.2, 0.8); }
@@ -314,7 +346,9 @@ function lidInMarkup(a: Art): string {
 function claspMarkup(a: Art): string {
   const sk = a.sk, id = a.id, cx = 182, cy = 136;
   a.metal.push(`M${cx - 30},${cy}a30,30 0 1 0 60,0a30,30 0 1 0 -60,0Z`);
-  let s = `<circle cx="${cx}" cy="${cy}" r="30" fill="${M(a, 'rg')}" stroke="${PLUM}" stroke-width="3"/>`;
+  const star: P2[] = Array.from({ length: 32 }, (_, i) => { const q = (i * Math.PI) / 16 - Math.PI / 2, rr = i % 2 ? 33 : i % 4 ? 38 : 42; return [cx + Math.cos(q) * rr, cy + Math.sin(q) * rr * 0.94] as P2; });
+  let s = fill(pathOf(star), M(a, 'mt'), 2.4) + `<circle cx="${cx}" cy="${cy}" r="34" fill="none" stroke="${PLUM}" stroke-width="1.2" opacity="0.35"/>`;
+  s += `<circle cx="${cx}" cy="${cy}" r="30" fill="${M(a, 'rg')}" stroke="${PLUM}" stroke-width="3"/>`;
   s += `<circle cx="${cx}" cy="${cy}" r="26.2" fill="none" stroke="${PLUM}" stroke-width="1.2" opacity="0.45"/>`;
   s += `<path d="M159.5,123 A26,26 0 0 1 187,110.5" fill="none" stroke="${sk.ringHi}" stroke-width="3.2" stroke-linecap="round"/>`;
   for (const ang of [-135, -45, 45, 135]) { const q = (ang * Math.PI) / 180; s += gem(a, [cx + Math.cos(q) * 26.4, cy + Math.sin(q) * 26.4], 2.6); }
@@ -369,10 +403,10 @@ function layers(era: EraId): Layers {
   shadow += `<ellipse class="ch-shadow" cx="166" cy="240" rx="150" ry="17" fill="url(#${id}sh)"/>`;
   const lidIn = lidInMarkup(a);
   const hinge = [84, 206].map((x) => `<rect x="${x - 11}" y="104" width="22" height="15" rx="3" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="2.2"/><path d="M${x - 11},111.5h22" stroke="${PLUM}" stroke-width="1.6" opacity="0.6"/>`).join('');
-  const back = `<g class="ch-hinge">${hinge}</g><g class="ch-body">${bodyMarkup(a)}</g><g class="ch-glow" clip-path="url(#${id}o)"><ellipse cx="163" cy="112" rx="128" ry="92" fill="url(#${id}g)"/><ellipse cx="163" cy="122" rx="104" ry="13" fill="#fffbe0" opacity="0.9"/></g>`;
+  const back = `<g class="ch-feet">${feetMarkup(a)}</g><g class="ch-hinge">${hinge}</g><g class="ch-body">${bodyMarkup(a)}</g><g class="ch-glow" clip-path="url(#${id}o)"><ellipse cx="163" cy="112" rx="128" ry="92" fill="url(#${id}g)"/><ellipse cx="163" cy="122" rx="104" ry="13" fill="#fffbe0" opacity="0.9"/></g>`;
   const lidOut = lidOutMarkup(a);
   const seam = seamMarkup(a);
-  const front = `<g class="ch-catch ch-catch-l">${catchMarkup(a, 127)}</g><g class="ch-catch ch-catch-r">${catchMarkup(a, 237)}</g><g class="ch-clasp">${claspMarkup(a)}</g>`;
+  const front = `<g class="ch-catch ch-catch-l">${catchMarkup(a, 127)}</g><g class="ch-catch ch-catch-r">${catchMarkup(a, 237)}</g><g class="ch-clasp">${claspMarkup(a)}</g>` + `<g class="ch-twinkles">${twinkle([158, 108], 7, 0)}${twinkle([80, 134], 5.5, 1.1)}${twinkle([276, 230], 5, 2)}${twinkle([lidPt(sk, 0.77, 0.6)[0] + 6, lidPt(sk, 0.77, 0.6)[1] - 6], 5, 0.6)}</g>`;
   return { defs, shadow, lidIn, back, lidOut, seam, front, glint: glintMarkup(a) };
 }
 
@@ -684,6 +718,8 @@ const CSS = `
 @keyframes ch-poke{0%{transform:none}12%{transform:translate(0,-7px) rotate(-3deg)}26%{transform:translate(2px,-3px) rotate(2.6deg)}40%{transform:translate(-2px,-4px) rotate(-2deg)}55%{transform:translate(1px,0) rotate(1.2deg)}72%{transform:translateY(1px) scale(1.02,.97)}100%{transform:none}}
 @keyframes ch-pokeseam{0%{opacity:.2}20%{opacity:1}100%{opacity:.2}}
 .ch-svg .ch-bob,.ch-svg .ch-glint{transform-box:view-box}
+.ch-twinkle{transform-box:fill-box;transform-origin:center;opacity:0;animation:ch-tw 3s ease-in-out infinite}
+@keyframes ch-tw{0%,60%,100%{opacity:0;transform:scale(.2) rotate(0)}75%{opacity:1;transform:scale(1) rotate(45deg)}88%{opacity:.4;transform:scale(.5) rotate(80deg)}}
 html.reduced .ch-svg *,html.reduced .rv-root *{animation:none!important}
 
 /* ---------- reveal ---------- */

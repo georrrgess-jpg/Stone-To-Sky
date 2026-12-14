@@ -167,7 +167,7 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
   const goal = c.owned.length + c.unopened >= 12 ? (c.owned.length >= 12 ? t('ch.onDisplay') : '') : !nextSource ? t('ch.goalReplay')
     : nextSource.kind === 'map' ? t('ch.goalMap', { name: mapName(nextSource.ref) }) : nextSource.kind === 'test' ? t('ch.goalTest', { name: towerName(nextSource.ref) }) : nextSource.kind === 'other' ? t('ch.goalOther') : nextSource.kind === 'run' ? t('ch.goalRun') : t('ch.goalStars');
   const chest = h('div', { class: 'chest-box' + (c.unopened ? ' ready' : '') }, chestSVG(cur, c.owned.length >= 12 ? 'open' : 'closed'));
-  const left = h('div', { class: 'chest-left' + (c.unopened ? ' is-ready' : '') }, h('div', { class: 'chest-stage' }, h('i', { class: 'cs-rays', 'aria-hidden': 'true' }), h('i', { class: 'cs-ped', 'aria-hidden': 'true' }), chest),
+  const left = h('div', { class: 'chest-left' + (c.unopened ? ' is-ready' : '') }, h('div', { class: 'chest-stage', 'aria-hidden': 'true' }, h('i', { class: 'cs-spot' }), h('i', { class: 'cs-rays' }), h('i', { class: 'cs-motes' }, [0, 1, 2, 3, 4, 5, 6, 7].map((i) => h('b', { style: `--i:${i}` }))), h('i', { class: 'cs-ped' }, h('i', { class: 'cs-ring' })), chest),
     h('b', { class: 'chest-count' }, c.unopened ? t('ready', { n: c.unopened }) : t('ch.empty')),
     h('div', { class: 'col' },
       btn(isPick(s, cur) && c.unopened ? t('yourPick') : t('openChest'), 'primary big' + (c.unopened || (c.pending && !c.pending.viewed) ? '' : ' poor'), () => { if (!c.unopened && !(c.pending && !c.pending.viewed)) { app.sfx('invalid'); app.toast(t('why.noChest') + (goal ? ' ' + goal : ''), 2600, true); return; } openOne(again); }, 'chests', { id: 'open-chest' }),
@@ -177,7 +177,7 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
     h('small', { class: 'muted' }, goal));
   const grid = h('div', { class: 'coll' }, h('div', { class: 'coll-head' }, h('b', null, t('collection')), h('span', { class: 'coll-meter', title: t('nOfTwelve', { n: c.owned.length }) }, h('span', { class: 'coll-bar' }, h('i', { style: `width:${Math.round((c.owned.length / 12) * 100)}%` })), h('small', null, t('nOfTwelve', { n: c.owned.length })))),
     c.owned.length ? null : h('p', { class: 'empty-note' }, icon('info', 16), t('empty.coll')),
-    h('div', { class: 'coll-grid' }, items.map((it) => { const own = c.owned.includes(it.id); return h('button', { class: 'tile t-' + it.tier + (own ? '' : ' missing') + (isEquipped(s, it.id) ? ' on' : '') + (c.pin === it.id ? ' pinned' : ''), type: 'button', onclick: () => detail(it.id) }, itemArt(it.id, 64, 56), h('small', null, itemName(cur, it.index)), c.pin === it.id ? icon('pin', 14) : null); })));
+    h('div', { class: 'coll-grid' }, items.map((it) => { const own = c.owned.includes(it.id); return h('button', { class: 'tile t-' + it.tier + (own ? '' : ' missing') + (isEquipped(s, it.id) ? ' on' : '') + (c.pin === it.id ? ' pinned' : ''), type: 'button', onclick: () => detail(it.id) }, h('i', { class: 'tile-tier', 'aria-hidden': 'true' }, tierSymbol(it.tier, 14)), itemArt(it.id, 64, 56), h('small', null, itemName(cur, it.index)), c.pin === it.id ? icon('pin', 14) : null); })));
   page(home, t('ch.title'), 'chests', [], [eraTabs(s, cur, (x) => openChests(home, x), (x) => (s.chests[x].unopened ? String(s.chests[x].unopened) : '')), h('div', { class: 'chest-cols' }, left, grid)], t('pg.chests'), 'chests');
   if (interrupted || autoOpen) setTimeout(() => openOne(again), 50);
 }

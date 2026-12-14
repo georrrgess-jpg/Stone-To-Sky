@@ -72,6 +72,14 @@
   climbs through the rarities up to the one inside (shake, colour, ring and tier badge per step, each with a note);
   then the lid, water and item as before. The old tile strip is gone. Skip and reduced motion still jump to the end.
 
+## Chest vault update
+
+- Chest art: ornate corner guards with set gems, metal bun feet, a starburst lock plate behind the medallion,
+  faceted gems on the lid, a rim light along the lid and twinkling glints, on all eleven era skins.
+- Chests page: the chest sits in a dark spotlit vault on a stone pedestal with a rarity-coloured rune ring that
+  spins and glows when a chest is ready, rising motes, a pulsing count, a moody dimmed state when none is ready;
+  collection tiles carry their rarity mark in the corner.
+
 ## Pending / not done
 
 - Renaissance difficulty comes from gentle enemies, not tower power; the lazy bot wins Carnival Night.
