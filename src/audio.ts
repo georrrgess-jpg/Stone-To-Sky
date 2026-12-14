@@ -23,8 +23,12 @@ export type SfxName =
   // a rising tone for defeats in quick succession (pitch = step up the D major pentatonic scale)
   | 'combo'
   // layers used inside other sounds
-  | 'knock' | 'motif' | 'l_place' | 'l_upgrade' | 'l_final' | 'l_sell' | 'l_lid';
-export interface SfxOpts { pan?: number; pitch?: number; vol?: number; material?: 'wood' | 'clay' | 'stone' | 'iron' | 'steel' | 'tech' }
+  | 'knock' | 'motif' | 'l_place' | 'l_upgrade' | 'l_final' | 'l_sell' | 'l_lid' | 'l_poof' | 'l_hit';
+export interface SfxOpts {
+  pan?: number; pitch?: number; vol?: number; material?: 'wood' | 'clay' | 'stone' | 'iron' | 'steel' | 'tech';
+  /** body size of the enemy a defeat or hit belongs to: 0 small, 1 heavy, 2 boss; water = it was a boat */
+  size?: number; water?: boolean;
+}
 
 type TrackId = EraId | 'menu' | 'chests';
 /** Shot sounds for the inserted eras' projectiles (merged into the app's projectile → sound table). */
@@ -37,26 +41,42 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 // ---------------------------------------------------------------- engine
 
+/**
+ * Level of the effects bus after the glue compressor. Every effect is trimmed to a loudness target (TRIM, measured
+ * with tools/audio/sfxmeter.cjs: rewards about -26, shots -33, hits -36 LUFS momentary before the master), and this
+ * lift places those targets against the music (about -25 LUFS at the default volumes): rewards level with it, combat
+ * several dB under, so a long wave never wears and no sound ever jumps out.
+ */
+const EFFECTS_LIFT = 1.45;
+
 class Engine {
   ctx: BaseAudioContext;
   master: GainNode; music: GainNode; sfx: GainNode; bus: GainNode; duckG: GainNode;
   /** recorded music: stream → duckS → out (bypasses the effects compressor, still limited) */
   stream: GainNode; duckS: GainNode; out: GainNode;
+  /** send to a small shared room (a generated impulse response) for the effects: rewards get more of it than combat */
+  room: GainNode;
   noise: AudioBuffer;
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx;
+    // Web Audio compressors add automatic make-up gain (0.6 x the gain lost at full scale); each stage here cancels it
+    // with a fixed gain after it, so the compressor only ever turns peaks down and never lifts quiet sounds or hiss.
+    const makeup = (thr: number, ratio: number) => Math.pow(10, (0.6 * -thr * (1 - 1 / ratio)) / 20);
+    // effects glue: a gentle 3:1 above -18 dBFS, so a burst of rewards over a busy wave stays rounded
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 6;
-    comp.attack.value = 0.004; comp.release.value = 0.18;
-    // brick-wall-ish limiter on everything, so a busy wave over loud music never clips
+    comp.threshold.value = -18; comp.knee.value = 8; comp.ratio.value = 3;
+    comp.attack.value = 0.003; comp.release.value = 0.16;
+    const post = ctx.createGain(); post.gain.value = EFFECTS_LIFT / makeup(-18, 3);
+    // a limiter on everything: nothing leaves the game above about -2 dBFS, however busy the wave
     const lim = ctx.createDynamicsCompressor();
-    lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20;
+    lim.threshold.value = -2.5; lim.knee.value = 0; lim.ratio.value = 20;
     lim.attack.value = 0.001; lim.release.value = 0.09;
-    this.out = ctx.createGain(); this.out.connect(lim); lim.connect(ctx.destination);
+    const ceil = ctx.createGain(); ceil.gain.value = 1 / makeup(-2.5, 20);
+    this.out = ctx.createGain(); this.out.connect(lim); lim.connect(ceil); ceil.connect(ctx.destination);
     // synthesised sound (effects and fallback music): a gentle high-shelf cut keeps long sessions easy on the ears
     this.master = ctx.createGain(); this.master.gain.value = 0.9;
     const shelf = ctx.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 7500; shelf.gain.value = -2;
-    this.master.connect(shelf); shelf.connect(comp); comp.connect(this.out);
+    this.master.connect(shelf); shelf.connect(comp); comp.connect(post); post.connect(this.out);
     this.duckS = ctx.createGain(); this.duckS.connect(this.out);
     // recorded music: rumble cut, a soft high-shelf cut and a touch of low-pass, so hours of it never feel sharp
     const mHp = ctx.createBiquadFilter(); mHp.type = 'highpass'; mHp.frequency.value = 32; mHp.Q.value = 0.6;
@@ -65,6 +85,14 @@ class Engine {
     this.stream = ctx.createGain(); this.stream.connect(mHp); mHp.connect(mShelf); mShelf.connect(mLp); mLp.connect(this.duckS);
     this.music = ctx.createGain(); this.music.connect(this.master);
     this.sfx = ctx.createGain(); this.sfx.connect(this.master);
+    this.room = ctx.createGain();
+    try {
+      const conv = ctx.createConvolver(); conv.buffer = roomIR(ctx); conv.normalize = true;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200; lp.Q.value = 0.5;
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 180; hp.Q.value = 0.5;
+      const back = ctx.createGain(); back.gain.value = 0.55;
+      this.room.connect(hp); hp.connect(conv); conv.connect(lp); lp.connect(back); back.connect(this.sfx);
+    } catch { /* no convolver: the effects stay dry */ }
     this.duckG = ctx.createGain(); this.duckG.connect(this.music);
     this.bus = ctx.createGain(); this.bus.connect(this.duckG);
     // Small feedback-delay "room" for the music only.
@@ -85,6 +113,26 @@ class Engine {
     const n = this.ctx.createBufferSource(); n.buffer = this.noise; n.loop = true;
     n.start(t, Math.random() * 1.5); n.stop(stop); return n;
   }
+}
+
+/**
+ * A small warm room: 0.9 s of decorrelated stereo noise with an exponential decay, a soft 12 ms onset and a tail that
+ * darkens as it fades (a one-pole low-pass closing over time), so effects sit in one space instead of in a vacuum.
+ */
+function roomIR(ctx: BaseAudioContext): AudioBuffer {
+  const fs = ctx.sampleRate, len = Math.floor(fs * 0.9), b = ctx.createBuffer(2, len, fs);
+  let seed = 0x1234567;
+  const r = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return ((seed >>> 0) / 0xffffffff) * 2 - 1; };
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / fs, k = 0.55 - 0.45 * Math.min(1, t / 0.7); // the filter closes from bright to dark
+      lp += (r() - lp) * k;
+      d[i] = lp * Math.exp(-t / 0.2) * Math.min(1, t / 0.012);
+    }
+  }
+  return b;
 }
 
 // ---------------------------------------------------------------- instruments
@@ -566,6 +614,10 @@ const pent = (i: number, base = 74) => base + 12 * Math.floor(i / 5) + PENT[((i 
 const COMBAT = new Set<SfxName>(['shot_sling', 'shot_arrow', 'shot_bolt', 'shot_pot', 'shot_cannon', 'shot_gun', 'shot_steam', 'shot_net', 'shot_laser',
   'shot_rail', 'shot_pulse', 'drop', 'shot_axe', 'shot_fire', 'shot_water', 'shot_rocket', 'shot_klaxon', 'shot_sandbag', 'shot_beam',
   'hit_soft', 'hit_hard', 'hit_metal', 'splash', 'burn', 'block', 'stun', 'poof', 'zap', 'bell']);
+/** How much of a sound goes to the shared room: combat stays tight and dry, rewards and calls bloom. */
+const BLOOM = new Set<SfxName>(['place', 'upgrade', 'final', 'sell', 'star', 'unlock', 'wave_clear', 'project', 'chest_common', 'chest_rare', 'chest_epic', 'chest_legend', 'chest_lid', 'equip', 'coin', 'ding', 'bell']);
+const CALL = new Set<SfxName>(['boss_arrive', 'wave_start', 'horn', 'gate_hit', 'leak']);
+function roomSend(n: SfxName): number { return BLOOM.has(n) ? 0.32 : CALL.has(n) ? 0.26 : COMBAT.has(n) ? (n === 'poof' ? 0.14 : 0.08) : 0.06; }
 const COMBAT_VOICES = 7;      // at once
 const COMBAT_PER_SEC = 14;    // started in any one second
 
@@ -618,6 +670,18 @@ function render(v: V, name: SfxName, op: SfxOpts) {
     case 'invalid': // not available: a soft low double bump on D, never harsh
       o(v, 'square', F(50), F(50) * 0.98, 0, 0.07, 0.04, 0.004, 600); o(v, 'square', F(50), F(50) * 0.98, 0.11, 0.085, 0.04, 0.004, 600);
       o(v, 'sine', F(38), F(38) * 0.96, 0, 0.2, 0.12, 0.004); break;
+    case 'l_poof': { // under the defeat sample: a body that matches the enemy: a round bloop, a heavy thud, a boss boom, a splash
+      const z = op.size ?? 0;
+      if (op.water) { n(v, 0, 0.32, 0.1, 'bandpass', 1400, 380, 0.9, 0.01); o(v, 'sine', 640, 1050, 0.07, 0.05, 0.03); o(v, 'sine', 820, 1350, 0.15, 0.04, 0.022); o(v, 'sine', 110, 60, 0, 0.2, 0.12); }
+      if (z >= 2) { // boss: a deep boom, a falling brass sigh and dust settling
+        o(v, 'sine', 82, 34, 0, 0.9, 0.5, 0.004); n(v, 0, 0.7, 0.2, 'lowpass', 900, 140, 0.7, 0.01); inst(v, brassPad, 0.08, 50, 0.6, 0.7); inst(v, brassPad, 0.3, 45, 0.9, 0.6);
+        for (let i = 0; i < 5; i++) n(v, 0.15 + i * 0.09 + rnd(0, 0.04), 0.05, 0.04, 'bandpass', rnd(1800, 3200), 1500, 2);
+      } else if (z >= 1) { o(v, 'sine', 120 * pm, 52 * pm, 0, 0.3, 0.32, 0.003); n(v, 0, 0.28, 0.12, 'lowpass', 1100, 220, 0.7, 0.006); n(v, 0.06, 0.05, 0.035, 'bandpass', 2400, 2000, 2); }
+      else { o(v, 'sine', 600 * pm, 250 * pm, 0, 0.09, 0.1, 0.002); o(v, 'sine', 150 * pm, 90 * pm, 0, 0.1, 0.12, 0.002); n(v, 0.01, 0.06, 0.03, 'highpass', 5000, 7000, 0.7, 0.004); }
+      break;
+    }
+    case 'l_hit': // over the hit sample: a crisp contact click and a little body, so hits read even under music
+      n(v, 0, 0.012, 0.05, 'bandpass', 3400 * pm, 2600 * pm, 2.2, 0.0006); o(v, 'sine', 210 * pm, 120 * pm, 0, 0.06, 0.07, 0.0015); break;
     case 'poof': // enemy defeated (fallback when the sample is missing): a little puff
       n(v, 0, 0.15, 0.09, 'bandpass', 950 * pm, 320 * pm, 0.8, 0.008); o(v, 'sine', 520 * pm, 240 * pm, 0, 0.08, 0.06, 0.002); break;
     case 'zap': o(v, 'sine', 1900 * pm, 420 * pm, 0, 0.1, 0.07, 0.002); n(v, 0, 0.06, 0.06, 'bandpass', 3200 * pm, 1600 * pm, 2, 0.002); break;
@@ -723,11 +787,13 @@ const stats = { played: 0, gap: 0, voices: 0, combat: 0, sample: 0 };
 const LOOKAHEAD = 0.35;
 /** Recorded music sits a little under the effects; the synthesised fallback has its own level. */
 const STREAM_K = 0.72;
+/** Level of the synthesised fallback music (before the glue compressor lost its make-up gain it sat about 5 dB higher). */
+const SYNTH_MUSIC = 0.85;
 
 function applyVolumes() {
   if (!E) return;
   const t = E.ctx.currentTime;
-  E.music.gain.setTargetAtTime(musicOn ? musicVol * 0.5 : 0, t, 0.03);
+  E.music.gain.setTargetAtTime(musicOn ? musicVol * SYNTH_MUSIC : 0, t, 0.03);
   E.stream.gain.setTargetAtTime(musicOn ? musicVol * STREAM_K : 0, t, 0.03);
   E.sfx.gain.setTargetAtTime(sfxOn ? sfxVol * 0.85 : 0, t, 0.03);
   E.out.gain.setTargetAtTime(muted ? 0 : 1, t, 0.03);
@@ -1087,9 +1153,21 @@ const SAMPLE: Partial<Record<SfxName, [Smp, number, number, number, number]>> = 
   shot_laser: ['zap', 0.22, 1, 3, 3400], shot_pulse: ['zap', 0.26, 0.78, 3, 3000], shot_rail: ['zap', 0.32, 0.68, 3, 3200], zap: ['zap', 0.17, 1.25, 3, 3600],
   hit_soft: ['hit', 0.16, 1, 3, 0], hit_hard: ['hit', 0.26, 0.84, 3, 0],
 };
+/** Per-sound level trims (from tools/audio/sfxmeter.cjs), so each event lands near its category's loudness target. */
+const TRIM: Partial<Record<SfxName, number>> = {
+  tap: 2.2, back: 2.2, invalid: 1.48, place: 1.08, upgrade: 0.29, final: 0.35, sell: 0.73, undo: 1.42, link: 0.74,
+  wave_start: 0.31, wave_clear: 0.46, leak: 1.21, gate_hit: 0.39, star: 0.6, unlock: 0.43, project: 0.51, coin: 1.85,
+  shot_sling: 1.84, shot_arrow: 1.58, shot_bolt: 1.61, shot_pot: 2.34, shot_cannon: 0.35, shot_gun: 1.46,
+  shot_steam: 0.86, shot_net: 2.13, shot_laser: 0.83, shot_rail: 0.37, shot_pulse: 0.53, drop: 0.36, horn: 0.51,
+  bell: 1.38, shot_axe: 1.59, shot_fire: 1.71, shot_water: 1.99, shot_rocket: 0.54, shot_klaxon: 2.06,
+  shot_sandbag: 2.67, shot_beam: 2.78, hit_soft: 1.91, hit_hard: 0.78, hit_metal: 1.04, splash: 0.93, burn: 2.87,
+  block: 1.41, stun: 1.64, pop: 1.86, chest_clasp: 1.3, chest_lid: 0.67, chest_wave: 0.3, chest_tile: 2.4,
+  chest_common: 0.55, chest_rare: 0.32, chest_epic: 0.4, chest_legend: 0.3, equip: 0.6, click: 2.2, whoosh: 2.2,
+  ding: 0.67, poof: 0.72, boss_arrive: 0.34, zap: 1.15, combo: 0.93
+};
 /** Synthesised layers kept on top of a sample: material knocks, tuned sparkles, the motif, the chest fanfares. */
 const LAYER: Partial<Record<SfxName, SfxName>> = {
-  place: 'l_place', upgrade: 'l_upgrade', final: 'l_final', sell: 'l_sell', chest_lid: 'l_lid',
+  place: 'l_place', upgrade: 'l_upgrade', final: 'l_final', sell: 'l_sell', chest_lid: 'l_lid', poof: 'l_poof', hit_soft: 'l_hit', hit_hard: 'l_hit',
   chest_rare: 'chest_rare', chest_epic: 'chest_epic', chest_legend: 'chest_legend',
 };
 const MAT_RATE: Record<Mat, number> = { wood: 1, clay: 1.07, stone: 0.9, iron: 1.12, steel: 1.18, tech: 1.26 };
@@ -1116,7 +1194,8 @@ function playSample(name: SfxName, op: SfxOpts, dest: AudioNode, at: number): nu
   const src = live.createBufferSource(); src.buffer = buf;
   // combat sounds vary more in pitch and level, so a hundred arrows never sound like one sample on repeat
   const wide = COMBAT.has(name);
-  const rate = sp[2] * (op.material && (name === 'hit_soft' || name === 'hit_hard') ? MAT_RATE[op.material] : 1) * (wide ? rnd(0.9, 1.1) : rnd(0.96, 1.04));
+  const big = name === 'poof' && op.size ? (op.size >= 2 ? 0.7 : 0.84) : 1; // bigger bodies fall lower
+  const rate = sp[2] * big * (op.material && (name === 'hit_soft' || name === 'hit_hard') ? MAT_RATE[op.material] : 1) * (wide ? rnd(0.9, 1.1) : rnd(0.96, 1.04));
   src.playbackRate.value = rate;
   const g = live.createGain(); g.gain.value = sp[1] * (wide ? rnd(0.75, 1) : rnd(0.9, 1));
   if (sp[4] > 0) {
@@ -1143,7 +1222,7 @@ export const audio = {
         live = new AC();
         E = new Engine(live);
         const t = live.currentTime;
-        E.music.gain.setValueAtTime(musicOn ? musicVol * 0.5 : 0, t); E.stream.gain.setValueAtTime(musicOn ? musicVol * STREAM_K : 0, t);
+        E.music.gain.setValueAtTime(musicOn ? musicVol * SYNTH_MUSIC : 0, t); E.stream.gain.setValueAtTime(musicOn ? musicVol * STREAM_K : 0, t);
         E.sfx.gain.setValueAtTime(sfxOn ? sfxVol * 0.85 : 0, t); E.out.gain.setValueAtTime(muted ? 0 : 1, t);
         live.addEventListener('statechange', () => { if (live && live.state === 'running') pump(); });
         note('context created');
@@ -1237,12 +1316,13 @@ export const audio = {
       rep[name] = { n: r, t: now };
       const tame = combat || name === 'coin' || name === 'combo' ? Math.max(0.45, 1 / (1 + 0.16 * (r - 1))) : 1;
       lastPlay[name] = now;
-      const out = live.createGain(); out.gain.value = Math.max(0, Math.min(1.5, (op.vol ?? 1) * tame));
+      const out = live.createGain(); out.gain.value = Math.max(0, Math.min(3, (op.vol ?? 1) * tame * (TRIM[name] ?? 1)));
       let tail: AudioNode = out;
       if (op.pan && typeof live.createStereoPanner === 'function') {
         const p = live.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, op.pan)); out.connect(p); tail = p;
       }
       tail.connect(E.sfx);
+      const send = live.createGain(); send.gain.value = roomSend(name); tail.connect(send); send.connect(E.room);
       const at = now + 0.005;
       const smp = playSample(name, op, out, at);
       const v: V = { e: E, out, t: at, k: speed >= 2 ? 0.72 : 1, last: null, end: now };
@@ -1255,8 +1335,8 @@ export const audio = {
       if (end > now) {
         voiceEnds.push(Math.min(end, now + (combat ? 0.6 : 1.2)));
         if (combat) { combatEnds.push(Math.min(end, now + 0.6)); combatStarts.push(now); }
-        setTimeout(() => { try { out.disconnect(); if (tail !== out) tail.disconnect(); } catch { /* gone */ } }, (end - now) * 1000 + 300);
-      } else { out.disconnect(); if (tail !== out) tail.disconnect(); }
+        setTimeout(() => { try { out.disconnect(); if (tail !== out) tail.disconnect(); send.disconnect(); } catch { /* gone */ } }, (end - now) * 1000 + 1200);
+      } else { out.disconnect(); if (tail !== out) tail.disconnect(); send.disconnect(); }
     } catch { /* never throw into game code */ }
   },
   suspend(): void {
@@ -1317,4 +1397,68 @@ export async function audioSelfTest(track: EraId | 'menu' | 'chests', seconds = 
     for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; sum += d[i] * d[i]; count++; }
   }
   return { peak, rms: Math.sqrt(sum / Math.max(1, count)) };
+}
+
+/**
+ * Development aid: renders each sound effect alone through the effects chain (offline, samples included) and
+ * measures it: peak (dBFS) and the loudest 400 ms window, K-weighted (an approximate momentary LUFS, per ITU-R BS.1770).
+ * `pre` measures before the master compressor and limiter (the event's own level).
+ */
+export async function audioSfxMeter(names: SfxName[], vols: Partial<Record<SfxName, number>> = {}, pre = true): Promise<Record<string, { peak: number; lufs: number; len: number }>> {
+  const res: Record<string, { peak: number; lufs: number; len: number }> = {};
+  const rate = 44100;
+  if (!live) { const w = window as unknown as { AudioContext: typeof AudioContext }; live = new w.AudioContext(); }
+  loadBank();
+  for (let i = 0; i < 80 && SMPS.some((k) => !bank[k]); i++) await new Promise((r) => setTimeout(r, 100));
+  for (const name of names) {
+    const off = new OfflineAudioContext(2, Math.floor(rate * 4), rate);
+    const e = new Engine(off);
+    e.sfx.gain.value = 0.85;
+    if (pre) { e.sfx.disconnect(); e.sfx.connect(off.destination); }
+    const keepL: AudioContext | null = live, keepE: Engine | null = E, keepV = { ...smpVoices };
+    live = off as unknown as AudioContext; E = e;
+    try {
+      const out = off.createGain(); out.gain.value = (vols[name] ?? 1) * (TRIM[name] ?? 1); out.connect(e.sfx);
+      const send = off.createGain(); send.gain.value = roomSend(name); out.connect(send); send.connect(e.room);
+      const v: V = { e, out, t: 0.05, k: 1, last: null, end: 0 };
+      const op: SfxOpts = {};
+      const smp = playSample(name, op, out, 0.05);
+      if (smp === false) render(v, name, op); else if (LAYER[name]) render(v, LAYER[name]!, op);
+    } finally { live = keepL; E = keepE; for (const k of Object.keys(smpVoices) as Smp[]) smpVoices[k] = keepV[k] || 0; }
+    const buf = await off.startRendering();
+    res[name] = kMeter(buf);
+  }
+  return res;
+}
+/** Peak and loudest-400 ms K-weighted loudness of a rendered buffer. */
+function kMeter(buf: AudioBuffer): { peak: number; lufs: number; len: number } {
+  const fs = buf.sampleRate, N = buf.length;
+  // K-weighting: a +4 dB high shelf near 1.7 kHz and a high-pass at 38 Hz (RBJ biquads)
+  const shelf = (() => { const A = Math.pow(10, 4 / 40), w = 2 * Math.PI * 1681 / fs, cs = Math.cos(w), al = Math.sin(w) / 2 * Math.SQRT2, sA = 2 * Math.sqrt(A) * al;
+    const a0 = (A + 1) - (A - 1) * cs + sA; return [A * ((A + 1) + (A - 1) * cs + sA) / a0, -2 * A * ((A - 1) + (A + 1) * cs) / a0, A * ((A + 1) + (A - 1) * cs - sA) / a0, 2 * ((A - 1) - (A + 1) * cs) / a0, ((A + 1) - (A - 1) * cs - sA) / a0]; })();
+  const hp = (() => { const w = 2 * Math.PI * 38 / fs, cs = Math.cos(w), al = Math.sin(w) / (2 * 0.5), a0 = 1 + al;
+    return [(1 + cs) / 2 / a0, -(1 + cs) / a0, (1 + cs) / 2 / a0, -2 * cs / a0, (1 - al) / a0]; })();
+  const sq = new Float64Array(N);
+  let peak = 0, last = 0;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0, u1 = 0, u2 = 0, z1 = 0, z2 = 0;
+    for (let i = 0; i < N; i++) {
+      const x = d[i]; const ax = Math.abs(x); if (ax > peak) peak = ax; if (ax > 0.001 && i > last) last = i;
+      const y = shelf[0] * x + shelf[1] * x1 + shelf[2] * x2 - shelf[3] * y1 - shelf[4] * y2; x2 = x1; x1 = x; y2 = y1; y1 = y;
+      const z = hp[0] * y + hp[1] * u1 + hp[2] * u2 - hp[3] * z1 - hp[4] * z2; u2 = u1; u1 = y; z2 = z1; z1 = z;
+      sq[i] += z * z;
+    }
+  }
+  const W = Math.floor(fs * 0.4), step = Math.floor(fs * 0.05);
+  let best = 0, acc = 0;
+  for (let i = 0; i < Math.min(W, N); i++) acc += sq[i];
+  best = acc;
+  for (let s = step; s + W <= N; s += step) {
+    for (let i = s - step; i < s; i++) acc -= sq[i];
+    for (let i = s + W - step; i < s + W; i++) acc += sq[i];
+    if (acc > best) best = acc;
+  }
+  const lufs = -0.691 + 10 * Math.log10(Math.max(1e-12, best / W));
+  return { peak: 20 * Math.log10(Math.max(1e-9, peak)), lufs, len: last / fs };
 }

@@ -1,6 +1,6 @@
 // App shell: owns the save, the canvas world, the frame loop and screen switching.
 import type { EraId } from './types';
-import { audio, audioDebug, audioSeekEnd, ERA_SHOT_SFX, SfxName, SfxOpts } from './audio';
+import { audio, audioDebug, audioSeekEnd, audioSfxMeter, ERA_SHOT_SFX, SfxName, SfxOpts } from './audio';
 import { ERA_COLOR, FINISH_COLOR, MAP_ERA } from './data/eras';
 import { MAPS, fullRiverCamp, BuiltMap, savedSitesFit, validateMaps } from './data/maps';
 import { SAVE_KEY, Save, cleared, equippedIn, loadSave, persist, interruptedReveal } from './meta/save';
@@ -258,7 +258,7 @@ export class App {
         case 'hit': this.sfx('hit_soft', { pan, vol: 0.5 }); break;
         case 'burst': this.sfx(e.s === 'pot' ? 'burn' : 'hit_hard', { pan, vol: 0.7 }); break;
         case 'kill': {
-          this.sfx('poof', { pan, vol: e.s === 'boss' ? 1 : 0.6 });
+          this.sfx('poof', { pan, vol: e.s === 'boss' ? 1 : 0.6, size: e.s === 'boss' ? 2 : e.s === 'heavy' || e.s === 'guard' ? 1 : 0, water: this.world.lastKillBoat });
           // a run of defeats close together climbs the pentatonic scale, one soft step per defeat
           this.killRun = now - this.killAt < 0.6 ? this.killRun + 1 : 0; this.killAt = now;
           if (this.killRun >= 2) this.sfx('combo', { pitch: this.killRun - 2, pan: pan * 0.5, vol: 0.65 });
@@ -288,5 +288,6 @@ export class App {
   /** Test hook: what the audio is doing (music cue, sting, samples loaded, recent decisions). */
   audioDebug = audioDebug;
   audioSeekEnd = audioSeekEnd;
+  audioSfxMeter = audioSfxMeter;
 }
 export { DT };

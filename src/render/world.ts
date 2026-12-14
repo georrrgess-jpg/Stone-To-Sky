@@ -86,6 +86,8 @@ export class World {
   private amb = new Ambient();
   private figs = new FigCache();
   private evis = new Map<number, EVis>();
+  /** Whether the last defeated enemy was a boat (the defeat sound adds a splash). */
+  lastKillBoat = false;
   private pz: Pose = { dx: 0, dy: 0, rot: 0, sx: 1, sy: 1, pop: 1, fade: 1, turn: 1, sq: 0, lift: 0, flash: 0 };
   private tvis = new Map<number, TVis>();
   private corpses: Corpse[] = [];
@@ -361,6 +363,7 @@ export class World {
     let best: EVis | null = null, bid = -1, bd = 60;
     for (const [id, v] of this.evis) { if (v.role !== e.s) continue; const d = Math.hypot(v.x - e.x!, v.y - e.y!); if (d < bd) { bd = d; best = v; bid = id; } }
     const x = best ? best.x : e.x!, y = best ? best.y : e.y!;
+    this.lastKillBoat = !!best && !!best.boat;
     if (best) { this.evis.delete(bid); this.corpses.push({ role: best.role, variant: best.variant, boat: best.boat, face: best.face, x, y, t0: now, frame: Math.floor((best.ph % 1) * FRAMES), look: best.look }); }
     if (this.corpses.length > 40) this.corpses.shift();
     if (this.reducedNow) return;
