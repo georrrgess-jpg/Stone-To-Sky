@@ -34,7 +34,7 @@ module.exports = async (page, shot, errs) => {
       const modals = [...document.querySelectorAll('#ui .reveal-host, #ui .overlay.center, #ui .overlay.win, #ui .overlay.lose, #ui .host.brief')].filter(vis);
       const top = modals.length ? modals.sort((a, b) => (+getComputedStyle(a).zIndex || 0) - (+getComputedStyle(b).zIndex || 0) || (a.compareDocumentPosition(b) & 4 ? -1 : 1))[modals.length - 1] : null;
       const live = (e) => !top || top.contains(e);
-      const sel = '#ui button, #ui .pill, #ui .panel, #ui .dock, #ui .rail, #ui .card, #ui .playcard, #ui .hud-bl > *, #ui .hud-tl > *, #ui .hud-tr > *, #ui .sheet, #ui .tip, #ui .banner, #ui .toast, #ui .hint, #ui .node-name, #ui .coming, #ui .brief-col, #ui .era-card, #ui .page, #ui .home-title, #ui .tag, #ui .newrole';
+      const sel = '#ui button, #ui .pill, #ui .panel, #ui .dock, #ui .card, #ui .playcard, #ui .hud-bl > *, #ui .hud-tl > *, #ui .hud-tr > *, #ui .sheet, #ui .tip, #ui .banner, #ui .toast, #ui .hint, #ui .node-name, #ui .coming, #ui .brief-col, #ui .era-card, #ui .page, #ui .home-title, #ui .tag, #ui .newrole';
       const els = [...document.querySelectorAll(sel)].filter((e) => vis(e) && live(e));
       // a scroller only "holds" an element when the element is clipped by it (inside its box or scrolled within it)
       for (const e of els) { const r = e.getBoundingClientRect(); if (r.left < -2 || r.top < -2 || r.right > vw + 2 || r.bottom > vh + 2) { if (!scroller(e)) out.push('OFF ' + nm(e) + ' ' + [r.left, r.top, r.right, r.bottom].map(Math.round)); } }

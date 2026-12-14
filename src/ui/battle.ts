@@ -203,6 +203,13 @@ export class BattleScreen implements Screen {
    * Short side rails: every card must show without scrolling. When the cards' natural height does not fit, they get a
    * compact layout (smaller art, the name dropped below about 50 px a card) sized from the room there is.
    */
+  /** The rail's visible box: its padding (room for card lift and glow so nothing is clipped) is not part of the HUD it takes up. */
+  private railRect() {
+    const e = this.els.rail, r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0, pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+    const left = r.left + pl, right = r.right - pr, top = r.top + pt, bottom = r.bottom - pb;
+    return { left, right, top, bottom, x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) } as DOMRect;
+  }
   private fitRail() {
     const R = this.els.rail, n = R.childElementCount;
     R.classList.remove('fit', 'noname'); R.style.removeProperty('--cz');
@@ -218,7 +225,7 @@ export class BattleScreen implements Screen {
   }
   /** The tray behind the rail runs to the screen edge (through the safe-area inset), the full height or width. */
   private placeTray() {
-    const T = this.els.tray, r = this.els.rail.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
+    const T = this.els.tray, r = this.railRect(), ui = this.el.getBoundingClientRect();
     if (!r.width) { T.style.display = 'none'; return; }
     T.style.display = '';
     const bottom = this.railBottom();
@@ -229,7 +236,7 @@ export class BattleScreen implements Screen {
   resize() {
     this.fitRail();
     this.placeTray();
-    const r = this.els.rail.getBoundingClientRect(), ui = this.el.getBoundingClientRect();
+    const r = this.railRect(), ui = this.el.getBoundingClientRect();
     const bottom = this.railBottom();
     this.app.world.setView(this.b.map.era, this.b.map.cam, this.b.map, bottom ? { l: 6, t: 44, r: 6, b: ui.bottom - r.top + 4 } : { l: 6, t: 44, r: ui.right - r.left + 4, b: 6 });
     this.placePanel();
@@ -526,7 +533,7 @@ export class BattleScreen implements Screen {
     const xs = this.b.map.built.map((r) => Math.max(0, Math.min(ui.width, w.toScreen(r.pts[0][0], r.pts[0][1]).x)));
     const avg = xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length);
     const right = avg < ui.width / 2;
-    const rail = this.els.rail.getBoundingClientRect();
+    const rail = this.railRect();
     const sideRail = !this.railBottom() && rail.width > 0;
     const host = right ? this.els.sideR : this.els.side;
     if (right) host.style.right = Math.round((sideRail ? ui.right - rail.left : 0) + 8) + 'px';
@@ -908,7 +915,7 @@ export class BattleScreen implements Screen {
     const ui = this.el.getBoundingClientRect(), E = this.els;
     // the panel may cover the forecast strip; it stops above the bottom-left buttons
     const blRow = E.bl.querySelector(':scope > .row, :scope > .btn') as HTMLElement | null;
-    const rail = E.rail.getBoundingClientRect(), bl = blRow ? blRow.getBoundingClientRect() : null;
+    const rail = this.railRect(), bl = blRow ? blRow.getBoundingClientRect() : null;
     const tops = [E.tl.getBoundingClientRect(), (this.el.querySelector('.hud-tr') as HTMLElement).getBoundingClientRect()];
     const top = Math.max(...tops.map((r) => r.bottom - ui.top)) + 6;
     const sideRail = !this.railBottom() && rail.width > 0;
