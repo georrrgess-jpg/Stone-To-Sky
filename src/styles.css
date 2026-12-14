@@ -1399,7 +1399,8 @@ html, body { overscroll-behavior: none; }
   .btn.upbig { padding: 5px 8px 6px 6px; }
   .btn.upbig .dl { padding: 1px 6px; }
 }
-@media (max-height: 340px) { .panel .panel-body > .panel-note { display: none; } .btn.final .dl:nth-child(n+3) { display: none; } .btn.upbig .dl:nth-child(n+3) { display: none; } }
+@media (max-height: 340px) { .panel .panel-body > .panel-note { display: none; } }
+@media (max-height: 340px) { .btn.final .dl:nth-child(n+3) { display: none; } .btn.upbig .dl:nth-child(n+3) { display: none; } }
 .wave-pips i:not(.done):not(.run):not(.next) { background: color-mix(in srgb, var(--ink) 26%, transparent); box-shadow: inset 0 1px 1px rgba(0, 0, 0, .2), 0 1px 0 color-mix(in srgb, var(--frame-hi) 60%, transparent); }
 .wave-pips i.boss:not(.done):not(.run):not(.next) { background: color-mix(in srgb, var(--red) 45%, transparent); }
 .wave-call.band { top: calc(var(--st) + var(--u) + 2px); }
@@ -1588,3 +1589,5 @@ html, body { overscroll-behavior: none; }
 .card:active, .rail .card:active { transform: scale(.94) !important; transition-duration: .07s; animation: none; }
 @media (prefers-reduced-motion: reduce) { .rail .card.on, .rail .card.on .spr, .rail .card:hover .spr, .rail .card.nudge { animation: none !important; } }
 .reduced .rail .card.on::before, .reduced .rail .card.on .spr, .reduced .rail .card .spr, .reduced .rail .card.nudge { animation: none !important; }
+/* final-upgrade cards on short screens: both cards share the taller one's height, with the cost tab along the bottom */
+@media (max-height: 420px) { .btn.final { align-content: stretch; } }

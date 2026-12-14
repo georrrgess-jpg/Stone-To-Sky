@@ -214,8 +214,9 @@ export class BattleScreen implements Screen {
     const R = this.els.rail, n = R.childElementCount;
     R.classList.remove('fit', 'noname'); R.style.removeProperty('--cz');
     if (!n || this.railBottom()) return;
-    const room = R.clientHeight;
-    if (!room || R.scrollHeight <= room + 1) return;
+    const cs = getComputedStyle(R), pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const room = R.clientHeight - pad; // the padding is room for the cards' lift and glow, not space for cards
+    if (room <= 0 || R.scrollHeight - pad <= room + 1) return;
     const gap = 3, per = (room - gap * (n - 1)) / n;
     // compact card: 4 px padding, the art (46 px tall at zoom 1), a 10 px name line, a 13 px cost tab overlapping the art by 3
     const noname = per < 52;
@@ -949,7 +950,10 @@ export class BattleScreen implements Screen {
   /** A soft fade at the bottom of the scrolling part when more options sit below. */
   private panelCue() {
     const body = this.els.panel.querySelector('.panel-body') as HTMLElement | null;
-    if (body) body.classList.toggle('more', body.scrollHeight - body.scrollTop - body.clientHeight > 4);
+    if (!body) return;
+    // re-measured as the panel settles (fonts, sprites and the card pop-in change its height), so a stale fade never covers the cost tabs
+    const upd = () => body.classList.toggle('more', body.scrollHeight - body.scrollTop - body.clientHeight > 4);
+    upd(); requestAnimationFrame(upd); setTimeout(upd, 450);
   }
   private costBtn(label: string, cost: number, ic: string, fn: () => void): HTMLElement {
     return h('button', { class: 'btn primary wide' + (this.b.st.supplies < cost ? ' poor' : ''), type: 'button', onclick: fn }, icon(ic, 18), h('span', { class: 'cb-label' }, label), h('span', { class: 'card-cost' }, cost ? icon('supplies', 12) : null, cost ? String(cost) : t('free')));
