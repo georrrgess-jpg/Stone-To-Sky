@@ -173,7 +173,7 @@ export function openBuilder(home: HomeScreen, era?: EraId, fx?: { plot: PlotId; 
   const el = h('div', { class: 'page builder' + (oldBody ? ' again' : '') },
     h('i', { class: 'page-motes', 'aria-hidden': 'true' }),
     h('div', { class: 'page-head' }, btn(null, 'round small', () => home.close(), 'back', { 'aria-label': t('back') }),
-      h('div', { class: 'page-title' }, h('h2', null, vbIcon('build', 20), t('vb.title')), h('small', { class: 'page-sub' }, t('pg.builder'))),
+      h('div', { class: 'page-title' }, h('span', { class: 'pt-emblem', 'aria-hidden': 'true' }, vbIcon('build', 22)), h('div', { class: 'pt-text' }, h('h2', null, t('vb.title')), h('small', { class: 'page-sub' }, t('pg.builder')))),
       h('span', { class: 'pill pill-num vb-bal', title: t('harvest') }, harvestIcon(22), bal)),
     h('div', { class: 'page-body' },
       h('div', { class: 'vb-daily' }, basket, tasks),

@@ -479,6 +479,13 @@ export function playReveal(host: HTMLElement, opts: RevealOpts): { skip(): void;
   const root = el('div', 'rv-root rv-t-' + tier);
   vars(root, { tier: TIER_COLOR[tier], tl: TIER_LIGHT[tier], td: TIER_DARK[tier], seam: TIER_LIGHT[tier], k: [0.55, 0.8, 1, 1.3][lvl] });
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', opts.tierName + ': ' + opts.itemName);
+  // ---- backdrop: dark stage, one tint per rarity step (the reveal climbs through them), motes and a vignette ----
+  const ORDER: Tier[] = ['common', 'rare', 'epic', 'legendary'];
+  const bg = el('div', 'rv-bg', root);
+  ORDER.slice(0, lvl + 1).forEach((tr, i) => { const g = el('div', 'rv-bgt rv-bgt' + i, bg); g.style.setProperty('--ec', TIER_COLOR[tr]); g.style.setProperty('--el', TIER_LIGHT[tr]); });
+  const motes = el('div', 'rv-motes', bg);
+  for (let i = 0; i < 16; i++) { const m = el('i', '', motes); m.style.left = (3 + rnd() * 94).toFixed(1) + '%'; m.style.setProperty('--s', (0.6 + rnd() * 1.2).toFixed(2)); m.style.animationDelay = (-rnd() * 7).toFixed(2) + 's'; m.style.animationDuration = (5 + rnd() * 4).toFixed(2) + 's'; }
+  el('div', 'rv-vig', root);
   const inner = el('div', 'rv-inner', root);
   const stage = el('div', 'rv-stage', inner);
 
@@ -491,6 +498,15 @@ export function playReveal(host: HTMLElement, opts: RevealOpts): { skip(): void;
   if (tier === 'common') { el('div', 'rv-flash', fx); el('div', 'rv-enamel', fx); }
   if (tier === 'rare') { el('div', 'rv-ring', fx); el('div', 'rv-ring2', fx); }
   if (tier === 'epic') for (const sideCls of ['rv-rib-l', 'rv-rib-r']) { const r = el('div', 'rv-rib ' + sideCls, fx); r.innerHTML = `<svg viewBox="0 0 60 120" preserveAspectRatio="none" aria-hidden="true"><path d="M52,4 C10,18 54,44 20,62 C-4,76 40,92 14,116" fill="none" stroke="${PLUM}" stroke-width="15" stroke-linecap="round"/><path d="M52,4 C10,18 54,44 20,62 C-4,76 40,92 14,116" fill="none" stroke="#8b4fd9" stroke-width="10" stroke-linecap="round"/><path d="M40,12 C20,24 46,42 24,58" fill="none" stroke="#c7a6ff" stroke-width="3.5" stroke-linecap="round" opacity="0.8"/></svg>`; }
+
+  // ---- podium the chest lands on, with a rim lit by the current rarity ----
+  const pod = el('div', 'rv-pod', stage); el('div', 'rv-pod-glow', pod); el('div', 'rv-pod-top', pod); el('div', 'rv-pod-rim', pod); el('div', 'rv-dust', pod);
+  const esc = el('div', 'rv-esc', stage);
+  const escSyms = ORDER.slice(0, lvl + 1).map((tr, i) => {
+    const g = el('div', 'rv-eglow rv-eg' + i, esc); g.style.setProperty('--ec', TIER_COLOR[tr]); g.style.setProperty('--el', TIER_LIGHT[tr]);
+    const r = el('div', 'rv-ering rv-er' + i, esc); r.style.setProperty('--el', TIER_LIGHT[tr]);
+    const sy = el('div', 'rv-esym', esc); sy.style.setProperty('--ec', TIER_COLOR[tr]); sy.appendChild(tierSymbol(tr, 30)); return sy;
+  });
 
   // ---- the chest, as stacked layers so the lid swings in 3D ----
   const chestBox = el('div', 'rv-chest', stage);
@@ -516,11 +532,6 @@ export function playReveal(host: HTMLElement, opts: RevealOpts): { skip(): void;
   rig.appendChild(svgEl('ch-layer ch-seam3', L.seam));
   rig.appendChild(svgEl('ch-layer', L.front));
 
-  // ---- tile strip ----
-  const strip = el('div', 'rv-strip', stage); const track = el('div', 'rv-track', strip);
-  const TILES = 16, SEL = 12; let selTile: HTMLElement | null = null;
-  for (let i = 0; i < TILES; i++) { const t = archiveTile(i === SEL ? tier : undefined); if (i === SEL) selTile = t; track.appendChild(t); }
-  el('div', 'rv-slot', stage);
 
   // ---- miniature ----
   const mini = el('div', 'rv-mini', stage); el('div', 'rv-mshadow', mini);
@@ -592,8 +603,9 @@ export function playReveal(host: HTMLElement, opts: RevealOpts): { skip(): void;
     if (done || dead) return; done = true;
     timers.forEach((t) => clearTimeout(t)); timers.length = 0;
     rig.classList.add('ch-unlatched', 'ch-open'); [1, 2, 3].forEach(litWave);
-    selTile?.classList.add('rv-up'); miniIn.classList.add('mini-signature');
-    root.classList.add('rv-s1', ...STATES, 'rv-done');
+    miniIn.classList.add('mini-signature');
+    escSyms.forEach((sy) => sy.classList.remove('on'));
+    root.classList.add('rv-s0', 'rv-landed', ...ORDER.slice(0, lvl + 1).map((_, i) => 'rv-e' + i), 'rv-s1', ...STATES, 'rv-done');
     beat('done');
   };
   const jump = () => { if (done || dead) return; root.classList.remove('rv-anim'); finish(); };
@@ -604,18 +616,22 @@ export function playReveal(host: HTMLElement, opts: RevealOpts): { skip(): void;
     void root.offsetWidth; // commit start styles before the first transition
     root.classList.add('rv-anim');
     const at = (ms: number, fn: () => void) => { timers.push(window.setTimeout(() => { if (!done && !dead) fn(); }, ms)); };
-    at(0, () => { root.classList.add('rv-s1'); rig.classList.add('ch-unlatched'); beat('clasp'); });
-    at(350, () => { root.classList.add('rv-s2'); rig.classList.add('ch-open'); beat('lid'); });
-    [450, 600, 750].forEach((ms, i) => at(ms, () => { litWave(i + 1); beat('wave' + (i + 1)); }));
-    [470, 560, 660, 780].forEach((ms) => at(ms, () => beat('tile')));
-    at(880, () => selTile?.classList.add('rv-up'));
-    at(980, () => beat('settle'));
-    at(1050, () => { root.classList.add('rv-s3'); miniIn.classList.add('mini-signature'); beat('assemble'); });
-    at(1450, () => { root.classList.add('rv-s4'); beat('tier'); });
-    at(1620, () => root.classList.add('rv-s5'));
-    at(1780, () => root.classList.add('rv-s6'));
-    at(1920, () => root.classList.add('rv-s7'));
-    at(2100, finish);
+    // drop onto the podium, then climb through the rarities up to the one inside, then the original opening
+    at(0, () => root.classList.add('rv-s0'));
+    at(330, () => { root.classList.add('rv-landed'); beat('drop'); });
+    const STEP = 430, E0 = 560;
+    for (let i = 0; i <= lvl; i++) at(E0 + i * STEP, () => { root.classList.add('rv-e' + i); escSyms.forEach((sy, j) => sy.classList.toggle('on', j === i)); beat('esc' + i); });
+    const T = E0 + lvl * STEP + 470;
+    at(T, () => { escSyms.forEach((sy) => sy.classList.remove('on')); root.classList.add('rv-s1'); rig.classList.add('ch-unlatched'); beat('clasp'); });
+    at(T + 350, () => { root.classList.add('rv-s2'); rig.classList.add('ch-open'); beat('lid'); });
+    [450, 600, 750].forEach((ms, i) => at(T + ms, () => { litWave(i + 1); beat('wave' + (i + 1)); }));
+    at(T + 980, () => beat('settle'));
+    at(T + 1050, () => { root.classList.add('rv-s3'); miniIn.classList.add('mini-signature'); beat('assemble'); });
+    at(T + 1450, () => { root.classList.add('rv-s4'); beat('tier'); });
+    at(T + 1620, () => root.classList.add('rv-s5'));
+    at(T + 1780, () => root.classList.add('rv-s6'));
+    at(T + 1920, () => root.classList.add('rv-s7'));
+    at(T + 2100, finish);
   }
   return {
     skip: jump,
@@ -672,7 +688,7 @@ html.reduced .ch-svg *,html.reduced .rv-root *{animation:none!important}
 
 /* ---------- reveal ---------- */
 .rv-root{position:absolute;inset:0;overflow:hidden;z-index:50;box-sizing:border-box;font-family:'Nunito',system-ui,-apple-system,'Segoe UI',sans-serif;color:${PLUM};--u:4px;--fs:15px;--iw:300px;--rx:200px;--ry:120px;--hr:140px;--tier:#2bb6b0;--tl:#a9f3ec;--td:#157f7c;--k:1;
- background:radial-gradient(125% 125% at 30% 60%,#ffe296 0%,#e28650 36%,#702e52 68%,#3a142c 100%);
+ background:#0d0714;
  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .rv-anim.rv-root{animation:rv-in .22s ease-out both}
 @keyframes rv-in{from{opacity:0}}
@@ -697,7 +713,7 @@ html.reduced .ch-svg *,html.reduced .rv-root *{animation:none!important}
 .rv-rig .ch-seam3{opacity:0}
 .rv-rig .ch-seam{opacity:1}
 .rv-s3 .rv-rig .ch-glow{opacity:.7}
-.rv-anim .rv-rig{animation:rv-rattle .35s linear both}
+.rv-anim.rv-s1 .rv-rig{animation:rv-rattle .35s linear both}
 @keyframes rv-rattle{0%{transform:scale(.94)}10%{transform:translateY(calc(var(--u)*-1.4*var(--k))) rotate(calc(-2.2deg*var(--k))) scale(1)}22%{transform:translateY(calc(var(--u)*-.4*var(--k))) rotate(calc(2.4deg*var(--k)))}34%{transform:rotate(calc(-2deg*var(--k)))}46%{transform:translateY(calc(var(--u)*-.8*var(--k))) rotate(calc(1.8deg*var(--k)))}58%{transform:rotate(calc(-1.4deg*var(--k)))}70%{transform:translateY(calc(var(--u)*-1.8*var(--k))) rotate(calc(.8deg*var(--k)))}86%{transform:translateY(calc(var(--u)*.5)) scale(1.03,.95)}100%{transform:none}}
 .rv-anim .rv-rig .ch-clasp{transition:transform .3s cubic-bezier(.3,1.5,.5,1) .04s}
 .rv-anim .rv-rig .ch-catch-l{transition:transform .2s cubic-bezier(.3,1.7,.5,1) .06s}
@@ -903,4 +919,70 @@ html.reduced .ch-svg *,html.reduced .rv-root *{animation:none!important}
 .rv-skip{position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));min-width:72px;min-height:44px;padding:0 16px;font:400 17px/1 'Lilita One','Passion One','Arial Black',Impact,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--ink,${PLUM});background:var(--surf,#fbf1dc);border:2px solid var(--frame-2,${PLUM});border-radius:22px;box-shadow:inset 0 1px 0 var(--frame-hi,rgba(255,255,255,.7)),0 3px 0 var(--frame-2,${PLUM});cursor:pointer;-webkit-appearance:none;appearance:none;z-index:5}
 .rv-done .rv-skip{display:none}
 .rv-port .rv-info{gap:.4em}
+
+/* ---------- stage: dark room, rarity tints, motes, vignette ---------- */
+.rv-bg{position:absolute;inset:0;pointer-events:none;background:radial-gradient(130% 95% at 50% 60%,#2c1a3c 0%,#170d22 52%,#07040b 100%)}
+.rv-bg::before{content:'';position:absolute;inset:0;background:repeating-conic-gradient(from 0deg at 50% 62%,rgba(255,255,255,.035) 0 6deg,transparent 6deg 18deg);-webkit-mask-image:radial-gradient(closest-side at 50% 62%,#000,transparent);mask-image:radial-gradient(closest-side at 50% 62%,#000,transparent)}
+.rv-bgt{position:absolute;inset:0;opacity:0;background:radial-gradient(75% 65% at 50% 62%,color-mix(in srgb,var(--ec) 62%,transparent) 0%,color-mix(in srgb,var(--ec) 20%,transparent) 45%,transparent 75%)}
+.rv-anim .rv-bgt{transition:opacity .4s ease-out}
+.rv-e0 .rv-bgt0,.rv-e1 .rv-bgt1,.rv-e2 .rv-bgt2,.rv-e3 .rv-bgt3{opacity:1}
+.rv-s4:not(.rv-port) .rv-bgt{transform:translateX(calc(var(--iw)/-2));transition:opacity .4s,transform .4s cubic-bezier(.3,.9,.3,1)}
+.rv-motes{position:absolute;inset:0;overflow:hidden}
+.rv-motes i{position:absolute;bottom:-3%;width:calc(var(--u)*var(--s)*1.1);height:calc(var(--u)*var(--s)*1.1);border-radius:50%;background:var(--tl);box-shadow:0 0 calc(var(--u)*1.6) var(--tl);opacity:0;animation:rv-mote 7s linear infinite}
+@keyframes rv-mote{0%{opacity:0;transform:translate(0,0)}15%{opacity:.7}70%{opacity:.45}100%{opacity:0;transform:translate(calc(var(--u)*6),-105vh)}}
+.rv-still .rv-motes{display:none}
+.rv-vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 75% 70% at 50% 55%,transparent 55%,rgba(0,0,0,.6) 100%)}
+
+/* ---------- podium ---------- */
+.rv-pod{--rc:#a9f3ec;--rd:#2bb6b0;position:absolute;left:10%;width:80%;bottom:-7%;height:17%;pointer-events:none}
+.rv-pod-top{position:absolute;left:0;right:0;top:0;height:62%;border-radius:50%;background:radial-gradient(ellipse 60% 70% at 50% 40%,#5b4470 0%,#33233f 60%,#1f1428 100%);box-shadow:inset 0 calc(var(--u)*.5) 0 rgba(255,255,255,.12),0 calc(var(--u)*2.2) 0 #140c1b,0 calc(var(--u)*2.2) 0 calc(var(--u)*.2) rgba(0,0,0,.4)}
+.rv-pod-rim{position:absolute;left:-1%;right:-1%;top:-3%;height:68%;border-radius:50%;border:calc(var(--u)*.7) solid var(--rc);box-shadow:0 0 calc(var(--u)*3) var(--rd),inset 0 0 calc(var(--u)*2.4) color-mix(in srgb,var(--rd) 70%,transparent);opacity:.35}
+.rv-e0 .rv-pod-rim{opacity:1}
+.rv-anim .rv-pod-rim{transition:border-color .3s,box-shadow .3s,opacity .3s}
+.rv-pod-glow{position:absolute;left:5%;right:5%;bottom:45%;height:420%;background:radial-gradient(ellipse 50% 60% at 50% 100%,color-mix(in srgb,var(--rc) 55%,transparent),transparent 75%);opacity:0}
+.rv-e0 .rv-pod-glow{opacity:.7}
+.rv-anim .rv-pod-glow{transition:opacity .4s,background .3s}
+.rv-s3 .rv-pod-glow{opacity:.35}
+.rv-dust{position:absolute;left:10%;right:10%;top:5%;height:55%;border-radius:50%;border:calc(var(--u)*1.2) solid rgba(255,240,220,.55);opacity:0}
+.rv-anim.rv-landed .rv-dust{animation:rv-dust .5s ease-out both}
+@keyframes rv-dust{0%{opacity:.9;transform:scale(.6)}100%{opacity:0;transform:scale(1.35,1.5)}}
+.rv-anim:not(.rv-s0) .rv-pod{opacity:0}
+.rv-anim .rv-pod{transition:opacity .25s}
+.rv-e0 .rv-pod{--rc:#a9f3ec;--rd:#2bb6b0}
+.rv-e1 .rv-pod{--rc:#c3d4ff;--rd:#2f5fd0}
+.rv-e2 .rv-pod{--rc:#e2cdff;--rd:#8b4fd9}
+.rv-e3 .rv-pod{--rc:#ffd95e;--rd:#f5b52e}
+
+/* ---------- drop and rarity climb ---------- */
+.rv-anim:not(.rv-s0) .rv-chest{opacity:0}
+.rv-anim.rv-s0 .rv-chest{animation:rv-dropin .46s both}
+@keyframes rv-dropin{0%{opacity:0;transform:translateY(calc(var(--u)*-80)) scale(.9);animation-timing-function:cubic-bezier(.55,0,.9,.45)}
+ 12%{opacity:1}
+ 72%{transform:translateY(0) scale(1.1,.86);animation-timing-function:cubic-bezier(.2,.9,.4,1)}
+ 86%{transform:translateY(calc(var(--u)*-2)) scale(.96,1.05)}
+ 100%{opacity:1;transform:none}}
+.rv-anim.rv-landed .rv-inner{animation:rv-thump .3s ease-out}
+@keyframes rv-thump{0%{transform:translateY(0)}30%{transform:translateY(calc(var(--u)*1.2))}60%{transform:translateY(calc(var(--u)*-.4))}100%{transform:none}}
+.rv-esc{position:absolute;inset:0;pointer-events:none}
+.rv-s3 .rv-esc{opacity:.35}
+.rv-anim .rv-esc{transition:opacity .4s}
+.rv-eglow{position:absolute;left:50%;top:66%;width:calc(var(--u)*86);height:calc(var(--u)*70);margin:calc(var(--u)*-35) 0 0 calc(var(--u)*-43);border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--el) 85%,#fff) 0%,var(--ec) 38%,color-mix(in srgb,var(--ec) 30%,transparent) 65%,transparent 100%);opacity:0;transform:scale(.7)}
+.rv-anim .rv-eglow{transition:opacity .35s,transform .45s cubic-bezier(.2,1.4,.4,1)}
+.rv-e0 .rv-eg0,.rv-e1 .rv-eg1,.rv-e2 .rv-eg2,.rv-e3 .rv-eg3{opacity:.75;transform:none}
+.rv-ering{position:absolute;left:50%;top:66%;width:calc(var(--u)*60);height:calc(var(--u)*40);margin:calc(var(--u)*-20) 0 0 calc(var(--u)*-30);border-radius:50%;border:calc(var(--u)*1.1) solid var(--el);box-shadow:0 0 calc(var(--u)*3) var(--el);opacity:0}
+.rv-anim.rv-e0 .rv-er0,.rv-anim.rv-e1 .rv-er1,.rv-anim.rv-e2 .rv-er2,.rv-anim.rv-e3 .rv-er3{animation:rv-ering .7s cubic-bezier(.2,.8,.4,1) both}
+@keyframes rv-ering{0%{opacity:1;transform:scale(.35)}100%{opacity:0;transform:scale(1.7)}}
+.rv-esym{position:absolute;left:50%;top:8%;width:calc(var(--u)*14);height:calc(var(--u)*14);margin-left:calc(var(--u)*-7);border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 40% 32%,#fff,#fbf1dc 60%,#ecdcbc);border:calc(var(--u)*.9) solid var(--ec);box-shadow:0 0 0 calc(var(--u)*.5) rgba(0,0,0,.35),0 0 calc(var(--u)*5) var(--ec);opacity:0;transform:translateY(calc(var(--u)*6)) scale(.3)}
+.rv-esym svg{width:72%;height:72%}
+.rv-anim .rv-esym{transition:opacity .16s,transform .32s cubic-bezier(.2,1.7,.4,1)}
+.rv-esym.on{opacity:1;transform:none}
+@keyframes rv-shk0{0%{transform:none}12%{transform:translateY(calc(var(--u)*-0.90)) rotate(-1.60deg) scale(1.02)}28%{transform:rotate(1.80deg)}44%{transform:translateY(calc(var(--u)*-0.50)) rotate(-1.40deg)}60%{transform:rotate(1.00deg)}76%{transform:scale(1.03,.96)}100%{transform:none}}
+.rv-anim.rv-e0:not(.rv-s1) .rv-rig{animation:rv-shk0 .4s linear both}
+@keyframes rv-shk1{0%{transform:none}12%{transform:translateY(calc(var(--u)*-1.35)) rotate(-2.40deg) scale(1.02)}28%{transform:rotate(2.70deg)}44%{transform:translateY(calc(var(--u)*-0.75)) rotate(-2.10deg)}60%{transform:rotate(1.50deg)}76%{transform:scale(1.03,.96)}100%{transform:none}}
+.rv-anim.rv-e1:not(.rv-s1) .rv-rig{animation:rv-shk1 .4s linear both}
+@keyframes rv-shk2{0%{transform:none}12%{transform:translateY(calc(var(--u)*-1.89)) rotate(-3.36deg) scale(1.02)}28%{transform:rotate(3.78deg)}44%{transform:translateY(calc(var(--u)*-1.05)) rotate(-2.94deg)}60%{transform:rotate(2.10deg)}76%{transform:scale(1.03,.96)}100%{transform:none}}
+.rv-anim.rv-e2:not(.rv-s1) .rv-rig{animation:rv-shk2 .4s linear both}
+@keyframes rv-shk3{0%{transform:none}12%{transform:translateY(calc(var(--u)*-2.52)) rotate(-4.48deg) scale(1.02)}28%{transform:rotate(5.04deg)}44%{transform:translateY(calc(var(--u)*-1.40)) rotate(-3.92deg)}60%{transform:rotate(2.80deg)}76%{transform:scale(1.03,.96)}100%{transform:none}}
+.rv-anim.rv-e3:not(.rv-s1) .rv-rig{animation:rv-shk3 .4s linear both}
+.rv-strip,.rv-slot{display:none}
 `;

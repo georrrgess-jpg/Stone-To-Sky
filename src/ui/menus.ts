@@ -27,7 +27,8 @@ function page(home: HomeScreen, title: string, cls: string, head: (Node | null)[
   const el = h('div', { class: 'page ' + cls + (again ? ' again' : '') },
     h('i', { class: 'page-motes', 'aria-hidden': 'true' }),
     h('div', { class: 'page-head' }, btn(null, 'round small', () => home.close(), 'back', { 'aria-label': t('back') }),
-      h('div', { class: 'page-title' }, h('h2', null, ic ? icon(ic, 20) : null, title), sub ? h('small', { class: 'page-sub' }, sub) : null), ...head),
+      h('div', { class: 'page-title' }, ic ? h('span', { class: 'pt-emblem', 'aria-hidden': 'true' }, icon(ic, 22)) : null,
+        h('div', { class: 'pt-text' }, h('h2', null, title), sub ? h('small', { class: 'page-sub' }, sub) : null)), ...head),
     h('div', { class: 'page-body' }, ...body));
   home.host.append(el);
   showOnTab(el);
@@ -39,7 +40,7 @@ function firstHint(home: HomeScreen, id: 'pg_towers' | 'pg_challenges' | 'pg_tim
   setTimeout(() => { if (home.host.querySelector(sel)) home.tips.show({ id, anchor: () => home.host.querySelector(sel) }); }, 420);
 }
 function eraTabs(s: Save, cur: EraId, pick: (e: EraId) => void, note?: (e: EraId) => string): HTMLElement {
-  return scrollTabs(h('div', { class: 'tabs era-tabs', role: 'tablist' }, ERA_ORDER.map((e) => h('button', { class: 'tab' + (e === cur ? ' on' : '') + (eraOpen(s, e) ? '' : ' dim'), type: 'button', role: 'tab', 'aria-selected': String(e === cur), 'data-era': e, onclick: () => pick(e) }, ERA_NAME[e],
+  return scrollTabs(h('div', { class: 'tabs era-tabs', role: 'tablist' }, ERA_ORDER.map((e) => h('button', { class: 'tab' + (e === cur ? ' on' : '') + (eraOpen(s, e) ? '' : ' dim'), type: 'button', role: 'tab', 'aria-selected': String(e === cur), 'data-era': e, onclick: () => pick(e) }, eraOpen(s, e) ? null : icon('lock', 12), ERA_NAME[e],
     eraIsNew(s, e) ? h('span', { class: 'new-tag' }, t('tl.new')) : null, note && note(e) ? h('i', { class: 'badge' }, note(e)) : null))));
 }
 
@@ -101,7 +102,9 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
       era: cur, tier: it.tier, miniature: miniature(it.id), itemName: itemName(cur, it.index), tierName: t(it.tier), destination: itemPlace(cur, it.index) + (ERAS[cur].maps.some((m) => cleared(s, m)) ? '' : ' ' + t('willAppear')),
       labels: { skip: t('skip'), equip: t('equip'), later: t('later') }, reducedMotion: s.settings.reduced,
       onBeat: (beat) => {
-        if (beat === 'clasp') app.sfx('chest_clasp'); else if (beat === 'lid') app.sfx('chest_lid'); else if (beat === 'tile') app.sfx('chest_tile');
+        if (beat === 'drop') app.sfx('place', { vol: 1.15, material: 'wood' });
+        else if (beat.startsWith('esc')) { const i = parseInt(beat.slice(3), 10); if (i >= 3) app.sfx('ding'); else app.sfx('chest_wave', { pitch: i }); }
+        else if (beat === 'clasp') app.sfx('chest_clasp'); else if (beat === 'lid') app.sfx('chest_lid'); else if (beat === 'tile') app.sfx('chest_tile');
         else if (beat.startsWith('wave')) app.sfx('chest_wave', { pitch: parseInt(beat.slice(4), 10) - 1 }); else if (beat === 'tier') app.sfx(TIER_SFX[it.tier]);
       },
       onChoice: (choice) => { if (choice === 'equip') { equip(s, it.id); app.sfx('equip'); } markViewed(s, cur); ctl.destroy(); host.remove(); busy = false; then(); },
@@ -115,8 +118,8 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
     const paint = () => {
       clear(grid); clear(prev);
       for (const it of unowned(s, cur)) grid.append(h('button', { class: 'tile t-' + it.tier + (chosen === it.id ? ' on' : '') + (c.pin === it.id ? ' pinned' : ''), type: 'button', onclick: () => { chosen = it.id; app.sfx('tap'); paint(); } }, itemArt(it.id, 60, 52), h('small', null, itemName(cur, it.index))));
-      if (chosen) prev.append(itemArt(chosen, 150, 130), h('b', null, itemName(cur, ITEM[chosen].index)), h('small', null, t(ITEM[chosen].tier) + ' · ' + itemPlace(cur, ITEM[chosen].index)));
-      else prev.append(h('p', { class: 'muted' }, t('pickAny')));
+      if (chosen) { const it = ITEM[chosen]; prev.className = 'pick-prev has t-' + it.tier; prev.style.setProperty('--tc', TIER_COLOR[it.tier]); prev.append(h('span', { class: 'pp-tier' }, tierSymbol(it.tier, 18), t(it.tier)), h('div', { class: 'pp-art' }, itemArt(chosen, 150, 130)), h('b', null, itemName(cur, it.index)), h('small', null, itemPlace(cur, it.index))); }
+      else { prev.className = 'pick-prev'; prev.append(h('div', { class: 'pp-empty' }, h('span', { class: 'pp-q' }, '?'), h('p', null, t('pickAny')))); }
       confirm.classList.toggle('poor', !chosen);
     };
     const sheet = h('div', { class: 'overlay center' }, h('div', { class: 'sheet pick', role: 'dialog' }, h('div', { class: 'sheet-title' }, t('yourPick'), h('small', null, t('pickAny'))), h('div', { class: 'pick-cols' }, grid, prev), h('div', { class: 'row end' }, btn(t('later'), 'ghost', () => { sheet.remove(); busy = false; again(); }), confirm)));
@@ -164,12 +167,12 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
   const goal = c.owned.length + c.unopened >= 12 ? (c.owned.length >= 12 ? t('ch.onDisplay') : '') : !nextSource ? t('ch.goalReplay')
     : nextSource.kind === 'map' ? t('ch.goalMap', { name: mapName(nextSource.ref) }) : nextSource.kind === 'test' ? t('ch.goalTest', { name: towerName(nextSource.ref) }) : nextSource.kind === 'other' ? t('ch.goalOther') : nextSource.kind === 'run' ? t('ch.goalRun') : t('ch.goalStars');
   const chest = h('div', { class: 'chest-box' + (c.unopened ? ' ready' : '') }, chestSVG(cur, c.owned.length >= 12 ? 'open' : 'closed'));
-  const left = h('div', { class: 'chest-left' }, chest,
+  const left = h('div', { class: 'chest-left' + (c.unopened ? ' is-ready' : '') }, h('div', { class: 'chest-stage' }, h('i', { class: 'cs-rays', 'aria-hidden': 'true' }), h('i', { class: 'cs-ped', 'aria-hidden': 'true' }), chest),
     h('b', { class: 'chest-count' }, c.unopened ? t('ready', { n: c.unopened }) : t('ch.empty')),
     h('div', { class: 'col' },
       btn(isPick(s, cur) && c.unopened ? t('yourPick') : t('openChest'), 'primary big' + (c.unopened || (c.pending && !c.pending.viewed) ? '' : ' poor'), () => { if (!c.unopened && !(c.pending && !c.pending.viewed)) { app.sfx('invalid'); app.toast(t('why.noChest') + (goal ? ' ' + goal : ''), 2600, true); return; } openOne(again); }, 'chests', { id: 'open-chest' }),
-      c.unopened > 1 ? btn(t('openAll'), 'ghost', openAll, 'chests') : null,
-      btn(t('seeOdds'), 'ghost', showOdds, 'eye')),
+      h('div', { class: 'chest-sub' + (c.unopened > 1 ? '' : ' one') }, c.unopened > 1 ? btn(t('openAll'), 'ghost', openAll, 'chests') : null,
+        btn(t('seeOdds'), 'ghost', showOdds, 'eye'))),
     hasBadge(s, cur) && c.owned.length + c.unopened < 12 ? h('div', { class: 'track', title: t('ch.replayTrack') }, [0, 1, 2].map((i) => { const w = icon('wave', 22); w.classList.add(i < c.replay ? 'on' : 'off'); return w; }), h('small', null, t('nextChestIn', { n: 3 - c.replay }))) : null,
     h('small', { class: 'muted' }, goal));
   const grid = h('div', { class: 'coll' }, h('div', { class: 'coll-head' }, h('b', null, t('collection')), h('span', { class: 'coll-meter', title: t('nOfTwelve', { n: c.owned.length }) }, h('span', { class: 'coll-bar' }, h('i', { style: `width:${Math.round((c.owned.length / 12) * 100)}%` })), h('small', null, t('nOfTwelve', { n: c.owned.length })))),
@@ -272,7 +275,7 @@ export function openChallenges(home: HomeScreen, tab?: string) {
     };
     const n = s.weekly.stamps.length;
     body = h('div', { class: 'list' }, h('h3', null, t('cl.weeklyNow')), row(feat, true),
-      h('h3', null, t('cl.stamps')), h('div', { class: 'stamps' }, WEEKLIES.map((w) => h('span', { class: 'stamp' + (s.weekly.stamps.includes(w.id) ? ' on' : '') }, s.weekly.stamps.includes(w.id) ? icon('check', 18) : null))), h('small', { class: 'muted' }, t('cl.stampSet', { n: n % 4 })),
+      h('h3', null, t('cl.stamps')), h('div', { class: 'stamps' }, Array.from({ length: Math.ceil(WEEKLIES.length / 4) }, (_, g) => h('div', { class: 'stamp-set' }, WEEKLIES.slice(g * 4, g * 4 + 4).map((w, j) => h('span', { class: 'stamp' + (s.weekly.stamps.includes(w.id) ? ' on' : '') }, s.weekly.stamps.includes(w.id) ? icon('check', 16) : h('b', null, String(g * 4 + j + 1))))))), h('small', { class: 'muted' }, t('cl.stampSet', { n: n % 4 })),
       h('h3', null, t('cl.archive')), ...WEEKLIES.filter((w) => w.id !== feat.id).map((w) => row(w, false)));
   }
   page(home, t('cl.title'), 'challenges', [], [tabs, intro, body], t('pg.challenges'), 'challenges');

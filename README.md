@@ -62,7 +62,8 @@ npm test
 - Challenges: 44 tower tests (opened by a tower's crew banner), three-map runs with boosts after each first
   finale, 12 weekly challenges with a stamp book.
 - River Chests: 12 per era from 12 sources, no duplicates, opening six is always Your Pick, live odds, pin,
-  defer, open-all, a reveal that survives closing the game, and a replay track after the finale.
+  defer, open-all, a reveal that survives closing the game, and a replay track after the finale. The reveal drops
+  the chest onto a podium and climbs through the rarities before the lid opens.
 - **Valley Builder**: wins, first clears, stars and daily tasks earn Harvest, which builds and upgrades six
   buildings per era on the home valley. Each gives a small perk (starting supplies, wave supplies, gate health and
   so on) in that era's story and replay battles only — tests, weeklies and previews are unaffected. A daily Harvest

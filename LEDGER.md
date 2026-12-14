@@ -62,6 +62,16 @@
 - Enemies: automatic cut-out rigs with skinned meshes, 12 posed frames per sprite baked lazily per zoom (a few per
   frame), checked on contact sheets for all eras and in battles at 60 fps with no console errors.
 
+## Menu and chest update
+
+- Menus: one calmer page surface (era pattern kept faint), headers with an accent emblem instead of the ribbon,
+  tab tracks with a raised chosen tab and padlocks on locked ages, softer cards and callouts, section rules,
+  a chest hero on a pedestal (rays when a chest is ready, buttons side by side so none are cut off), rarity-tinted
+  collection tiles, a Your Pick showcase card, numbered stamp sets in the stamp book, tinted odds rows.
+- Chest opening: a dark stage with floating motes and a vignette; the chest drops onto a podium with a thump, then
+  climbs through the rarities up to the one inside (shake, colour, ring and tier badge per step, each with a note);
+  then the lid, water and item as before. The old tile strip is gone. Skip and reduced motion still jump to the end.
+
 ## Pending / not done
 
 - Renaissance difficulty comes from gentle enemies, not tower power; the lazy bot wins Carnival Night.
