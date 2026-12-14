@@ -9,7 +9,7 @@ import { botPlan } from './sim/bot';
 import * as meta from './meta/save';
 import { ERAS } from './data/eras';
 import { rigSheet } from './render/rigsheet';
-import { chestSVG } from './ui/chestart';
+import { chestSVG, playReveal } from './ui/chestart';
 import { ERA_ORDER } from './types';
 
 declare const __DEV__: boolean;
@@ -22,7 +22,7 @@ function boot() {
   app.makers = { home: makeHome, battle: makeBattle };
   // test hook: lets the automated UI checks hand planning to the test bot
   (window as unknown as { stoneToSky: App }).stoneToSky = app;
-  (app as unknown as { dev: unknown }).dev = { botPlan, meta, ERAS, rigSheet, chestSVG };
+  (app as unknown as { dev: unknown }).dev = { botPlan, meta, ERAS, rigSheet, chestSVG, revealTest: (era: string, tier: string) => { const host = document.createElement('div'); host.style.cssText = 'position:fixed;inset:0;z-index:9999'; document.body.append(host); const mini = document.createElement('div'); mini.style.cssText = 'background:radial-gradient(circle,#ffe27a,#c7821a);border-radius:50%'; const c = playReveal(host, { era: era as never, tier: tier as never, miniature: mini, itemName: 'Test Find', tierName: tier, destination: 'Somewhere nice', labels: { skip: 'Skip', equip: 'Equip', later: 'Later' }, reducedMotion: false, onChoice: () => { c.destroy(); host.remove(); } }); return c; } };
   const s = app.save;
   const reduced = s.settings.reduced || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const intro = startIntro(ui, {

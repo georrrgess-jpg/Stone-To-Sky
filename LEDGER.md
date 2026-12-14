@@ -80,6 +80,17 @@
   spins and glows when a chest is ready, rising motes, a pulsing count, a moody dimmed state when none is ready;
   collection tiles carry their rarity mark in the corner.
 
+## Era chests and unboxings
+
+- Every age has its own chest silhouette: mammoth tusks and feathers (Stone), ram-horn spirals and a sun disc
+  (Bronze), a pediment (Ancient), dragon-prow heads (Norse), battlements and a pennant (Middle Ages), a fleur-de-lis
+  (Renaissance), a ship's wheel (Sail), smokestacks with steam (Steam), a rooftop beacon and stickers (Modern), an
+  art-deco fan (Jazz), a floating halo (Future), plus cave-paint hands on the Stone case.
+- Every age has its own unboxing: a themed room, podium and its own arrival (strike of lightning, rising from the
+  water, velvet curtains parting, a materialising scan, a rocking wave ...), ambient and falling particles, a burst
+  from the lid in the age's own material (embers, laurel, runes, ribbons, notes, data), and set pieces such as
+  torches, columns, banners, gears, searchlights or a marquee. The tier climb and finale are shared.
+
 ## Pending / not done
 
 - Renaissance difficulty comes from gentle enemies, not tower power; the lazy bot wins Carnival Night.

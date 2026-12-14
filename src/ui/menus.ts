@@ -80,6 +80,7 @@ function miniature(id: string): HTMLElement {
   if (r) { const im = image(r.sheet); const draw = () => { const k = Math.min(440 / r.w, 330 / r.h); cv.getContext('2d')!.drawImage(im, r.x, r.y, r.w, r.h, 240 - (r.w * k) / 2, 350 - r.h * k, r.w * k, r.h * k); }; if (im.complete) draw(); else im.addEventListener('load', draw, { once: true }); }
   return cv;
 }
+const ERA_MAT: Partial<Record<EraId, 'wood' | 'clay' | 'stone' | 'iron' | 'steel' | 'tech'>> = { stone: 'stone', bronze: 'clay', ancient: 'stone', norse: 'iron', middle: 'iron', renaissance: 'wood', sail: 'wood', steam: 'steel', modern: 'steel', jazz: 'iron', future: 'tech' };
 const TIER_SFX: Record<Tier, 'chest_common' | 'chest_rare' | 'chest_epic' | 'chest_legend'> = { common: 'chest_common', rare: 'chest_rare', epic: 'chest_epic', legendary: 'chest_legend' };
 
 export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
@@ -102,7 +103,7 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
       era: cur, tier: it.tier, miniature: miniature(it.id), itemName: itemName(cur, it.index), tierName: t(it.tier), destination: itemPlace(cur, it.index) + (ERAS[cur].maps.some((m) => cleared(s, m)) ? '' : ' ' + t('willAppear')),
       labels: { skip: t('skip'), equip: t('equip'), later: t('later') }, reducedMotion: s.settings.reduced,
       onBeat: (beat) => {
-        if (beat === 'drop') app.sfx('place', { vol: 1.15, material: 'wood' });
+        if (beat === 'drop') app.sfx('place', { vol: 1.15, material: ERA_MAT[cur] || 'wood' });
         else if (beat.startsWith('esc')) { const i = parseInt(beat.slice(3), 10); if (i >= 3) app.sfx('ding'); else app.sfx('chest_wave', { pitch: i }); }
         else if (beat === 'clasp') app.sfx('chest_clasp'); else if (beat === 'lid') app.sfx('chest_lid'); else if (beat === 'tile') app.sfx('chest_tile');
         else if (beat.startsWith('wave')) app.sfx('chest_wave', { pitch: parseInt(beat.slice(4), 10) - 1 }); else if (beat === 'tier') app.sfx(TIER_SFX[it.tier]);

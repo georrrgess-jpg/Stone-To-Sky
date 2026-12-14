@@ -98,7 +98,7 @@ function roundPoly(pts: P2[], radii: number[]): string {
 let uid = 0;
 
 /** One chest drawing: markup per layer plus the shared ids. `metal` collects the shapes the glint sweeps across. */
-interface Art { id: string; sk: Skin; metal: string[] }
+interface Art { id: string; sk: Skin; metal: string[]; era: EraId }
 const M = (a: Art, f: 'mt' | 'mv' | 'bf' | 'bs' | 'lf' | 'gm' | 'rg') => `url(#${a.id}${f})`;
 const rivet = (a: Art, p: P2, r = 3.2) => `<circle cx="${n1(p[0])}" cy="${n1(p[1])}" r="${r}" fill="${a.sk.trimHi}" stroke="${PLUM}" stroke-width="1.5"/><circle cx="${n1(p[0] - r * 0.3)}" cy="${n1(p[1] - r * 0.3)}" r="${n1(r * 0.35)}" fill="#fff" opacity="0.8"/>`;
 const gem = (a: Art, p: P2, r = 4) => `<circle cx="${n1(p[0])}" cy="${n1(p[1])}" r="${n1(r + 1.4)}" fill="${a.sk.trimShade}" stroke="${PLUM}" stroke-width="1.5"/><circle cx="${n1(p[0])}" cy="${n1(p[1])}" r="${r}" fill="${M(a, 'gm')}" stroke="${PLUM}" stroke-width="1.2"/><path d="M${n1(p[0] - r * 0.55)},${n1(p[1] - r * 0.1)}a${n1(r * 0.55)},${n1(r * 0.55)} 0 0 1 ${n1(r * 0.6)},-${n1(r * 0.5)}" fill="none" stroke="#fff" stroke-width="${n1(Math.max(1, r * 0.32))}" stroke-linecap="round" opacity="0.9"/>`;
@@ -131,6 +131,134 @@ function cornerGuard(a: Art, cx: number, cy: number): string {
 /** bun feet under the case; drawn behind the body so only their lower half shows */
 function feetMarkup(a: Art): string {
   return ([[88, 239], [276, 239], [52, 217]] as P2[]).map(([x, y]) => { a.metal.push(`M${x - 13},${y - 8}h26v16h-26z`); return `<ellipse cx="${x}" cy="${y}" rx="13" ry="8" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="2.4"/><ellipse cx="${x - 4}" cy="${y - 2}" rx="5" ry="2.2" fill="#fff" opacity="0.45"/>`; }).join('');
+}
+
+/** era signature standing on the lid crest (it tilts with the lid) */
+const sc = (m: string, x: number, y: number, k: number) => `<g transform="translate(${n1(x)} ${n1(y)}) scale(${k}) translate(${n1(-x)} ${n1(-y)})">${m}</g>`;
+function eraCrest(a: Art, th: number): string {
+  const sk = a.sk, era = a.era, N = n1;
+  const C = (xf: number): P2 => lidPt(sk, xf, th);
+  let s = '';
+  if (era === 'stone') {
+    for (const m of [-1, 1]) {
+      const b = C(m < 0 ? 0.03 : 0.97), x = b[0], y = b[1] + 4; const st0 = s; s = '';
+      s += fill(`M${N(x)},${N(y)}C${N(x + m * 4)},${N(y - 16)} ${N(x + m * 18)},${N(y - 30)} ${N(x + m * 32)},${N(y - 26)}C${N(x + m * 22)},${N(y - 20)} ${N(x + m * 17)},${N(y - 8)} ${N(x + m * 15)},${N(y + 6)}Z`, '#f1e6c8', 2.4);
+      s += line(`M${N(x + m * 4)},${N(y - 4)}C${N(x + m * 8)},${N(y - 16)} ${N(x + m * 18)},${N(y - 24)} ${N(x + m * 27)},${N(y - 24)}`, '#ffffff', 1.4, 0.85);
+      s += line(`M${N(x + m * 2)},${N(y - 2)}l${N(m * 12)},1`, ROPE_D, 3.4) + line(`M${N(x + m * 2)},${N(y - 2)}l${N(m * 12)},1`, ROPE, 1.6);
+      s = st0 + sc(s, x, y + 6, 1.35);
+    }
+    const c = C(0.5);
+    for (const f of [{ dx: -9, col: '#b8492e', r: -24 }, { dx: 0, col: '#e2952a', r: 0 }, { dx: 9, col: '#1f9aa3', r: 24 }]) {
+      const fx = c[0] + f.dx, fy = c[1] - 10;
+      s += `<ellipse cx="${N(fx)}" cy="${N(fy)}" rx="3.8" ry="13" fill="${f.col}" stroke="${PLUM}" stroke-width="1.8" transform="rotate(${f.r} ${N(fx - f.dx * 0.3)} ${N(c[1] + 3)})"/>` + `<path d="M${N(fx)},${N(fy - 10)}V${N(fy + 8)}" stroke="#fff" stroke-width="1" opacity="0.5" transform="rotate(${f.r} ${N(fx - f.dx * 0.3)} ${N(c[1] + 3)})"/>`;
+    }
+  }
+  if (era === 'bronze') {
+    for (const m of [-1, 1]) {
+      const b = C(m < 0 ? 0.05 : 0.95), x = b[0], y = b[1] + 3;
+      const st0 = s; s = '';
+      const d = `M${N(x)},${N(y)}c${N(m * 2)},-14 ${N(m * 16)},-20 ${N(m * 24)},-12c${N(m * 8)},8 ${N(m * 2)},18 ${N(m * -8)},15c${N(m * -8)},-2 ${N(m * -8)},-11 ${N(m * -1)},-12`;
+      s += line(d, PLUM, 8.6) + line(d, sk.trim, 5.2) + line(d, sk.trimHi, 1.4, 0.8);
+      s = st0 + sc(s, x, y, 1.3);
+    }
+    const c = C(0.5), cx = c[0], cy = c[1] - 4;
+    for (let k = 0; k < 9; k++) { const q = -Math.PI + (k + 0.5) * Math.PI / 9; const d = `M${N(cx + Math.cos(q) * 10)},${N(cy + Math.sin(q) * 10)}L${N(cx + Math.cos(q) * 18)},${N(cy + Math.sin(q) * 18)}`; s += line(d, PLUM, 5.4) + line(d, sk.trim, 3); }
+    s += `<circle cx="${N(cx)}" cy="${N(cy)}" r="10" fill="${M(a, 'rg')}" stroke="${PLUM}" stroke-width="2.4"/><circle cx="${N(cx)}" cy="${N(cy)}" r="4.2" fill="${sk.accent}" stroke="${PLUM}" stroke-width="1.4"/>`;
+  }
+  if (era === 'ancient') {
+    const l = C(0.24), r = C(0.76), c = C(0.5); const st0 = s; s = '';
+    s += fill(pathOf([[l[0], l[1] + 3], [r[0], r[1] + 3], [c[0], c[1] - 28]]), '#f6f1e6', 2.6);
+    s += tone(pathOf([[l[0] + 14, l[1] - 1], [r[0] - 14, r[1] - 1], [c[0], c[1] - 20]]), sk.lidShade, 0.55);
+    s += metalBand(a, pathOf([[l[0] - 3, l[1] + 4], [r[0] + 3, r[1] + 4], [r[0] + 3, r[1] - 3], [l[0] - 3, l[1] - 3]]), false, 2);
+    s += gem(a, [c[0], c[1] - 10], 4.2);
+    for (const q of [[c[0], c[1] - 31, 3.6], [l[0] - 1, l[1] - 6, 3], [r[0] + 1, r[1] - 6, 3]]) s += `<circle cx="${N(q[0])}" cy="${N(q[1])}" r="${q[2]}" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="1.8"/>`;
+    s = st0 + sc(s, c[0], c[1] + 4, 1.3);
+  }
+  if (era === 'norse') {
+    for (const m of [-1, 1]) {
+      const b = C(m < 0 ? 0.04 : 0.96), x = b[0], y = b[1] + 4;
+      const st0 = s; s = '';
+      const neck = `M${N(x)},${N(y)}C${N(x)},${N(y - 14)} ${N(x + m * 6)},${N(y - 22)} ${N(x + m * 2)},${N(y - 32)}`;
+      s += line(neck, PLUM, 11) + line(neck, '#5b6068', 7) + line(neck, '#aab3bb', 1.6, 0.7);
+      s += fill(pathOf([[x - m * 4, y - 30], [x - m * 2, y - 41], [x + m * 10, y - 43], [x + m * 26, y - 36], [x + m * 21, y - 29], [x + m * 9, y - 30]]), '#6a7078', 2.2);
+      s += line(`M${N(x + m)},${N(y - 42)}Q${N(x - m * 4)},${N(y - 50)} ${N(x - m * 9)},${N(y - 56)}`, PLUM, 5) + line(`M${N(x + m)},${N(y - 42)}Q${N(x - m * 4)},${N(y - 50)} ${N(x - m * 9)},${N(y - 56)}`, '#c9d1d7', 2.4);
+      s += `<circle cx="${N(x + m * 9)}" cy="${N(y - 37)}" r="2" fill="${sk.accent}" stroke="${PLUM}" stroke-width="1"/>` + `<path d="M${N(x + m * 22)},${N(y - 31)}l${N(-m * 2)},4l${N(-m * 3)},-4M${N(x + m * 14)},${N(y - 30)}l${N(-m * 2)},4l${N(-m * 3)},-4" fill="#fff" stroke="${PLUM}" stroke-width="1"/>`;
+      s = st0 + sc(s, x, y + 4, 1.55);
+    }
+  }
+  if (era === 'middle') {
+    for (const xf of [0.15, 0.32, 0.68, 0.85]) { const p = C(xf); s += `<rect x="${N(p[0] - 7)}" y="${N(p[1] - 6)}" width="14" height="11" rx="1.5" fill="#e3dccb" stroke="${PLUM}" stroke-width="2"/><path d="M${N(p[0] - 7)},${N(p[1] - 0.5)}h14M${N(p[0])},${N(p[1] - 6)}v5.5" stroke="${PLUM}" stroke-width="1" opacity="0.4"/>`; }
+    const c = C(0.5), x = c[0], y = c[1];
+    s += line(`M${N(x)},${N(y + 2)}V${N(y - 42)}`, PLUM, 4.6) + line(`M${N(x)},${N(y + 2)}V${N(y - 42)}`, sk.trim, 2.2);
+    s += `<g class="ch-flag">` + fill(pathOf([[x, y - 42], [x + 30, y - 39], [x + 21, y - 33], [x + 30, y - 27], [x, y - 26]]), sk.lid, 2.2) + `<circle cx="${N(x + 9)}" cy="${N(y - 34)}" r="3" fill="${sk.trim}" stroke="${PLUM}" stroke-width="1.2"/></g>`;
+    s += `<circle cx="${N(x)}" cy="${N(y - 43)}" r="3.2" fill="${M(a, 'rg')}" stroke="${PLUM}" stroke-width="1.6"/>`;
+  }
+  if (era === 'renaissance') {
+    const c = C(0.5), x = c[0], y = c[1] + 2; const st0 = s; s = '';
+    const mirror = (d: (m: number) => string) => d(-1) + d(1);
+    const petal = (m: number) => `M${N(x)},${N(y - 6)}C${N(x - m * 2)},${N(y - 10)} ${N(x - m * 18)},${N(y - 8)} ${N(x - m * 16)},${N(y - 22)}C${N(x - m * 8)},${N(y - 22)} ${N(x - m * 5)},${N(y - 14)} ${N(x)},${N(y - 14)}Z`;
+    s += mirror((m) => fill(petal(m), M(a, 'mt'), 2));
+    s += fill(`M${N(x)},${N(y - 4)}C${N(x - 8)},${N(y - 14)} ${N(x - 4)},${N(y - 26)} ${N(x)},${N(y - 34)}C${N(x + 4)},${N(y - 26)} ${N(x + 8)},${N(y - 14)} ${N(x)},${N(y - 4)}Z`, M(a, 'mt'), 2.2);
+    s += `<rect x="${N(x - 9)}" y="${N(y - 9)}" width="18" height="5" rx="2" fill="${M(a, 'rg')}" stroke="${PLUM}" stroke-width="1.8"/>` + gem(a, [x, y - 6.5], 2.2);
+    for (const m of [-1, 1]) { const p = C(m < 0 ? 0.2 : 0.8), d = `M${N(p[0])},${N(p[1] + 2)}c0,-8 ${N(m * 9)},-12 ${N(m * 13)},-6c${N(m * 3)},5 ${N(m * -3)},8 ${N(m * -6)},5`; s += line(d, PLUM, 6.2) + line(d, sk.trim, 3.2); }
+    s = st0 + sc(s, x, y + 2, 1.45);
+  }
+  if (era === 'sail') {
+    const c = C(0.5), cx = c[0], cy = c[1] - 10, R = 13; const st0 = s; s = '';
+    for (let k = 0; k < 8; k++) { const q = (k * Math.PI) / 4, ex = cx + Math.cos(q) * (R + 6), ey = cy + Math.sin(q) * (R + 6); const d = `M${N(cx)},${N(cy)}L${N(ex)},${N(ey)}`; s += line(d, PLUM, 5.2) + line(d, sk.trim, 2.8) + `<circle cx="${N(ex)}" cy="${N(ey)}" r="2.8" fill="${sk.trimHi}" stroke="${PLUM}" stroke-width="1.4"/>`; }
+    s += `<circle cx="${N(cx)}" cy="${N(cy)}" r="${R}" fill="none" stroke="${PLUM}" stroke-width="7"/><circle cx="${N(cx)}" cy="${N(cy)}" r="${R}" fill="none" stroke="${sk.trim}" stroke-width="3.6"/>`;
+    s += `<circle cx="${N(cx)}" cy="${N(cy)}" r="5" fill="${M(a, 'rg')}" stroke="${PLUM}" stroke-width="2"/><circle cx="${N(cx)}" cy="${N(cy)}" r="1.8" fill="${sk.lining}"/>`;
+    s = st0 + sc(s, cx, cy + R, 1.4);
+  }
+  if (era === 'steam') {
+    for (const xf of [0.2, 0.8]) {
+      const p = C(xf), x = p[0], y = p[1] + 3;
+      s += `<rect x="${N(x - 5.5)}" y="${N(y - 24)}" width="11" height="27" rx="2" fill="${M(a, 'mv')}" stroke="${PLUM}" stroke-width="2.2"/><rect x="${N(x - 8)}" y="${N(y - 28)}" width="16" height="6" rx="2.5" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="2"/><rect x="${N(x - 6.5)}" y="${N(y - 12)}" width="13" height="4" rx="1.5" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="1.6"/>`;
+      [0, 0.9, 1.8].forEach((dl) => { s += `<circle class="ch-puff" style="animation-delay:${dl}s" cx="${N(x)}" cy="${N(y - 30)}" r="5" fill="#f4f1e8"/>`; });
+    }
+    const c = C(0.5), x = c[0], y = c[1];
+    s += `<rect x="${N(x - 2.6)}" y="${N(y - 12)}" width="5.2" height="14" fill="${M(a, 'mv')}" stroke="${PLUM}" stroke-width="1.8"/><circle cx="${N(x)}" cy="${N(y - 15)}" r="7" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="2"/><circle cx="${N(x)}" cy="${N(y - 15)}" r="4.4" fill="#f6ecd2" stroke="${PLUM}" stroke-width="1.2"/><path d="M${N(x)},${N(y - 15)}l3,-2.4" stroke="#d8432e" stroke-width="1.6" stroke-linecap="round"/>`;
+  }
+  if (era === 'modern') {
+    const c = C(0.5), x = c[0], y = c[1]; const st0 = s; s = '';
+    s += `<circle class="ch-beacon" cx="${N(x)}" cy="${N(y - 5)}" r="16" fill="#ff6a4a"/><rect x="${N(x - 12)}" y="${N(y - 3)}" width="24" height="6" rx="2" fill="${M(a, 'mt')}" stroke="${PLUM}" stroke-width="2"/><path d="M${N(x - 8.5)},${N(y - 3)}a8.5,8.5 0 0 1 17,0Z" fill="#e8452e" stroke="${PLUM}" stroke-width="2"/><path d="M${N(x - 5)},${N(y - 7)}a5,5 0 0 1 5,-3" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity="0.8"/>`;
+    s = st0 + sc(s, x, y + 3, 1.35);
+    const p = C(0.84);
+    s += line(`M${N(p[0])},${N(p[1] + 2)}V${N(p[1] - 22)}`, PLUM, 4) + line(`M${N(p[0])},${N(p[1] + 2)}V${N(p[1] - 22)}`, sk.trim, 1.8) + `<circle cx="${N(p[0])}" cy="${N(p[1] - 23)}" r="3" fill="${sk.accent}" stroke="${PLUM}" stroke-width="1.4"/>`;
+  }
+  if (era === 'jazz') {
+    const c = C(0.5), cx = c[0], cy = c[1] - 8; const st0 = s; s = '';
+    for (let k = 0; k < 7; k++) {
+      const q0 = (-170 + k * 22.5) * Math.PI / 180, q1 = (-170 + (k + 1) * 22.5) * Math.PI / 180, R = 30;
+      s += fill(pathOf([[cx, cy], [cx + Math.cos(q0) * R, cy + Math.sin(q0) * R], [cx + Math.cos(q1) * R, cy + Math.sin(q1) * R]]), k % 2 ? sk.trimHi : sk.trim, 1.6);
+    }
+    s += fill(roundPoly([[cx - 14, cy + 6], [cx + 14, cy + 6], [cx + 10, cy - 2], [cx - 10, cy - 2]], [2, 2, 1, 1]), M(a, 'mt'), 2) + fill(roundPoly([[cx - 18, cy + 12], [cx + 18, cy + 12], [cx + 14, cy + 5], [cx - 14, cy + 5]], [2, 2, 1, 1]), M(a, 'mt'), 2);
+    s += gem(a, [cx, cy - 4], 3.6);
+    s = st0 + sc(s, cx, cy + 12, 1.3);
+  }
+  if (era === 'future') {
+    const c = C(0.5), x = c[0], y = c[1], cy = y - 26;
+    s += `<g class="ch-float">`;
+    for (const xf of [0.3, 0.7]) { const p = C(xf); s += line(`M${N(p[0])},${N(p[1] + 2)}V${N(cy + 3)}`, '#7ee7ff', 2.2, 0.8); }
+    s += `<ellipse cx="${N(x)}" cy="${N(cy)}" rx="46" ry="9" fill="none" stroke="#59e6ff" stroke-width="7" opacity="0.28"/><ellipse cx="${N(x)}" cy="${N(cy)}" rx="46" ry="9" fill="none" stroke="${PLUM}" stroke-width="5.4"/><ellipse cx="${N(x)}" cy="${N(cy)}" rx="46" ry="9" fill="none" stroke="${sk.trim}" stroke-width="3"/><ellipse cx="${N(x)}" cy="${N(cy)}" rx="46" ry="9" fill="none" stroke="#fff" stroke-width="1" opacity="0.7" stroke-dasharray="6 9"/>`;
+    for (const q of [-46, 46]) s += `<circle cx="${N(x + q)}" cy="${N(cy)}" r="4" fill="#59e6ff" stroke="${PLUM}" stroke-width="1.6"/>`;
+    s += `<circle cx="${N(x)}" cy="${N(cy - 9)}" r="3.4" fill="#fff" stroke="${PLUM}" stroke-width="1.4"/></g>`;
+  }
+  return s;
+}
+/** era marks on the case front: cave-paint hands, luggage stickers */
+function eraBody(a: Art): string {
+  const N = n1; let s = '';
+  if (a.era === 'stone') {
+    const hand = (c: P2, sc: number, rot: number) => `<g transform="translate(${N(c[0])} ${N(c[1])}) rotate(${rot}) scale(${sc})" fill="#b8492e" opacity="0.88"><ellipse cx="0" cy="3" rx="6.5" ry="7"/><rect x="-7.6" y="-9" width="3.2" height="10" rx="1.6" transform="rotate(-14 -6 -4)"/><rect x="-3.4" y="-13" width="3.2" height="12" rx="1.6"/><rect x="0.8" y="-13" width="3.2" height="12" rx="1.6"/><rect x="4.8" y="-10" width="3.2" height="10" rx="1.6" transform="rotate(14 6.4 -5)"/><rect x="-11.6" y="0" width="3.2" height="8" rx="1.6" transform="rotate(-62 -10 4)"/></g>`;
+    s += hand(front(0.11, 0.5), 0.9, -8) + hand(front(0.9, 0.42), 0.8, 10) + hand(front(0.82, 0.74), 0.62, -14);
+  }
+  if (a.era === 'modern') {
+    for (const [x, y, w, h, c, r] of [[0.1, 0.34, 36, 22, '#f08a2c', -8], [0.86, 0.3, 30, 30, '#fff', 7], [0.09, 0.7, 30, 20, '#31b6a6', 5], [0.88, 0.7, 34, 18, '#ffd23f', -5]] as [number, number, number, number, string, number][]) {
+      const p = front(x, y); s += `<rect x="${N(p[0] - w / 2)}" y="${N(p[1] - h / 2)}" width="${w}" height="${h}" rx="4" fill="${c}" stroke="${PLUM}" stroke-width="1.8" transform="rotate(${r} ${N(p[0])} ${N(p[1])})"/><path d="M${N(p[0] - w / 2 + 6)},${N(p[1])}h${w - 12}" stroke="${PLUM}" stroke-width="2" opacity="0.45" stroke-linecap="round" transform="rotate(${r} ${N(p[0])} ${N(p[1])})"/>`;
+    }
+  }
+  return s;
 }
 
 function defsMarkup(a: Art): string {
@@ -245,6 +373,7 @@ function bodyMarkup(a: Art): string {
   if (sk.brackets && sk.bodyStyle === 'scroll') for (const x of [0.043, 0.957]) s += gem(a, front(x, 0.5), 3.4);
   if (sk.bodyStyle === 'rivets') for (let i = 1; i < 10; i++) { if (i > 3 && i < 7) continue; s += rivet(a, front(i / 10, 0.065), 2.6) + rivet(a, front(i / 10, 0.935), 2.6); }
   if (sk.bodyStyle === 'bands') for (const x of [0.05, 0.95]) for (const y of [0.065, 0.935]) s += rivet(a, front(x, y), 3.4);
+  s += eraBody(a);
   // escutcheon with the three inlaid waves
   const plate = sk.bodyStyle === 'seam' ? '#e9e2d4' : M(a, 'mt');
   if (sk.bodyStyle !== 'seam') a.metal.push('M147,193h70v43h-70z');
@@ -321,6 +450,7 @@ function lidOutMarkup(a: Art): string {
   if (sk.rope) for (const x of [0.16, 0.84]) s += rope(pathOf(arc(sk, x, 0, th, 10), false));
   if (sk.brackets || sk.lidStyle === 'rivets') for (let i = 1; i < 10; i++) { if (i > 3 && i < 7) continue; if (sk.lidStyle !== 'rivets' && i !== 1 && i !== 9) continue; s += rivet(a, lidPt(sk, i / 10, tb * 0.5), 2.6); }
   if (sk.lidStyle === 'ribbed') { s += metalBand(a, bandX(sk, -0.01, 0.1, 0, th * 0.42)) + metalBand(a, bandX(sk, 0.9, 1.0, 0, th * 0.42)); const h0 = lidPt(sk, 0.38, th * 0.9), h1 = lidPt(sk, 0.62, th * 0.9); s += line(`M${pp(h0)}v-9h${n1(h1[0] - h0[0])}v9`, PLUM, 8) + line(`M${pp(h0)}v-9h${n1(h1[0] - h0[0])}v9`, sk.trimShade, 4) + line(`M${n1(h0[0])},${n1(h0[1] - 10)}h${n1(h1[0] - h0[0])}`, '#fff', 1.2, 0.8); }
+  s += eraCrest(a, th);
   return s;
 }
 
@@ -395,7 +525,7 @@ function glintMarkup(a: Art): string {
 interface Layers { defs: string; shadow: string; lidIn: string; back: string; lidOut: string; seam: string; front: string; glint: string }
 function layers(era: EraId): Layers {
   const sk = SKINS[era] || SKINS.middle;
-  const a: Art = { id: 'ch' + ++uid, sk, metal: [] };
+  const a: Art = { id: 'ch' + ++uid, sk, metal: [], era };
   const id = a.id;
   const defs = defsMarkup(a);
   let shadow = '';
@@ -489,6 +619,63 @@ export interface RevealOpts {
   onChoice: (choice: 'equip' | 'later') => void;
 }
 
+// ---------- era unboxing: each age gets its own room, entrance, particles and signature effect ----------
+interface FxCfg { room: [string, string]; pod: [string, string, string]; pal: string[]; amb: [string, number]; burst: [string, number][]; fall: [string, number] }
+const FXC: Record<EraId, FxCfg> = {
+  stone: { room: ['#4a2814', '#1a0c06'], pod: ['#8a6a44', '#52381f', '#2c1c0e'], pal: ['#ffb347', '#ff7a2f', '#ffd98a'], amb: ['ember', 16], burst: [['ember', 20], ['spark', 6], ['smoke', 5]], fall: ['leaf', 10] },
+  bronze: { room: ['#14525a', '#06191d'], pod: ['#3a8f8a', '#1f5555', '#0f2c2e'], pal: ['#8ff0e4', '#f2b632', '#c3f7f0'], amb: ['bubble', 14], burst: [['drop', 20], ['coin', 8], ['spark', 6]], fall: ['coin', 8] },
+  ancient: { room: ['#3a3552', '#10101c'], pod: ['#f0e8d4', '#b9ae96', '#6e6650'], pal: ['#ffe27a', '#fff7d6', '#d6a23c'], amb: ['spark', 12], burst: [['leaf', 18], ['spark', 8]], fall: ['leaf', 12] },
+  norse: { room: ['#17365a', '#050c18'], pod: ['#7488a0', '#43546a', '#212c3a'], pal: ['#cfeaff', '#ffffff', '#8fd0ff'], amb: ['snow', 24], burst: [['rune', 9], ['spark', 8], ['snow', 10]], fall: ['snow', 18] },
+  middle: { room: ['#521a24', '#16070b'], pod: ['#8e8e98', '#585862', '#2c2c34'], pal: ['#f2b632', '#cb523b', '#1f8f88', '#fff0c8'], amb: ['spark', 9], burst: [['confetti', 26], ['spark', 8]], fall: ['confetti', 18] },
+  renaissance: { room: ['#5a1c2c', '#180810'], pod: ['#a65c3c', '#6c3524', '#3a1a10'], pal: ['#e0b450', '#f6c9d0', '#fde7a0', '#d98a7a'], amb: ['petal', 10], burst: [['ribbon', 14], ['petal', 14], ['spark', 6]], fall: ['petal', 14] },
+  sail: { room: ['#0f3a66', '#040f1e'], pod: ['#8c6c48', '#5c422a', '#2c1e10'], pal: ['#c4ecff', '#ffffff', '#55c3de'], amb: ['bubble', 12], burst: [['drop', 24], ['bubble', 8]], fall: ['drop', 14] },
+  steam: { room: ['#3a3a26', '#12110a'], pod: ['#8e6e3c', '#5c4626', '#2c2210'], pal: ['#ece6d4', '#d8a846', '#ffffff'], amb: ['smoke', 10], burst: [['smoke', 14], ['gear', 5], ['spark', 8]], fall: ['gear', 6] },
+  modern: { room: ['#2a3c52', '#0a1018'], pod: ['#929daa', '#586374', '#2c343e'], pal: ['#f08a2c', '#5596de', '#ffffff', '#e8452e'], amb: ['spark', 9], burst: [['confetti', 32], ['spark', 8]], fall: ['confetti', 26] },
+  jazz: { room: ['#2c1850', '#08040f'], pod: ['#caa94e', '#6e5c2c', '#2c240f'], pal: ['#d9c27a', '#f6e7aa', '#c85aa0', '#59d6c8'], amb: ['note', 12], burst: [['note', 14], ['spark', 8], ['confetti', 14]], fall: ['confetti', 18] },
+  future: { room: ['#0a3644', '#020a10'], pod: ['#2e4e5a', '#183440', '#09181e'], pal: ['#59e6ff', '#f08a2c', '#ffffff'], amb: ['data', 18], burst: [['data', 20], ['spark', 10]], fall: ['data', 14] },
+};
+const FALLERS = new Set(['snow', 'leaf', 'petal', 'data', 'confetti', 'coin', 'drop', 'ribbon', 'gear']);
+const mkEl = (tag: string, cls: string, parent?: HTMLElement): HTMLElement => { const e = document.createElement(tag); e.className = cls; if (parent) parent.appendChild(e); return e; };
+function particle(kind: string, group: 'amb' | 'fall' | 'burst', i: number, host: HTMLElement, F: FxCfg, rnd: () => number): void {
+  const p = mkEl('i', 'rv-p pk-' + kind + ' pg-' + group + (group === 'amb' && FALLERS.has(kind) ? ' dn' : ''), host), st = p.style;
+  st.setProperty('--pc', F.pal[i % F.pal.length]); st.setProperty('--s', (0.7 + rnd() * 0.9).toFixed(2));
+  if (kind === 'note') p.textContent = '♪♫♩'[i % 3]; else if (kind === 'rune') p.textContent = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺ'[i % 9]; else if (kind === 'data') p.textContent = rnd() < 0.5 ? '0' : '1';
+  st.setProperty('--rot', ((rnd() * 2 - 1) * 220).toFixed(0) + 'deg');
+  if (group === 'burst') {
+    const ang = rnd() * Math.PI * 2, sp = 16 + rnd() * 44;
+    st.setProperty('--dx', (Math.cos(ang) * sp * 1.25).toFixed(1)); st.setProperty('--dy', (-Math.abs(Math.sin(ang)) * sp * 1.05 - 8).toFixed(1));
+    st.setProperty('--d', (1.1 + rnd() * 0.8).toFixed(2) + 's'); st.setProperty('--dl', (rnd() * 0.2).toFixed(2) + 's');
+  } else {
+    st.setProperty('--x', (3 + rnd() * 94).toFixed(1) + '%'); st.setProperty('--sx', ((rnd() * 2 - 1) * 8).toFixed(1));
+    st.setProperty('--d', (group === 'amb' ? 5.5 + rnd() * 4 : 3 + rnd() * 2).toFixed(2) + 's'); st.setProperty('--dl', (-rnd() * 6).toFixed(2) + 's');
+  }
+}
+/** behind the chest: room tint, ambient and falling particles, and the age's signature set pieces */
+function eraBack(era: EraId, root: HTMLElement, bg: HTMLElement, fx: HTMLElement, inner: HTMLElement, rnd: () => number): void {
+  const F = FXC[era]; root.classList.add('rv-era-' + era);
+  const sv = (k: string, v: string) => root.style.setProperty(k, v);
+  sv('--r1', F.room[0]); sv('--r2', F.room[1]); sv('--p1', F.pod[0]); sv('--p2', F.pod[1]); sv('--p3', F.pod[2]);
+  const amb = mkEl('div', 'rv-eamb', bg); for (let i = 0; i < F.amb[1]; i++) particle(F.amb[0], 'amb', i, amb, F, rnd);
+  const fall = mkEl('div', 'rv-efall'); root.insertBefore(fall, inner); for (let i = 0; i < F.fall[1]; i++) particle(F.fall[0], 'fall', i, fall, F, rnd);
+  const X = (cls: string, parent: HTMLElement = fx) => mkEl('div', cls, parent);
+  if (era === 'stone') for (const sd of ['l', 'r']) { const t = X('rx-torch ' + sd); X('rx-fglow', t); X('rx-stick', t); X('rx-flame', t); }
+  if (era === 'bronze') for (let i = 0; i < 3; i++) X('rx-rip').style.animationDelay = (i * 0.9) + 's';
+  if (era === 'ancient') { X('rx-col l'); X('rx-col r'); X('rx-lbeam'); }
+  if (era === 'norse') { X('rx-bolt').innerHTML = '<svg viewBox="0 0 40 100" preserveAspectRatio="none"><path d="M24,0L8,44H20L10,100L34,36H22L30,0Z" fill="#eaf7ff"/></svg>'; X('rx-flash', root); }
+  if (era === 'middle') for (const sd of ['l', 'r']) { const b = X('rx-ban ' + sd); X('rx-emb', b); }
+  if (era === 'renaissance') { root.appendChild(mkEl('div', 'rx-cur l')); root.appendChild(mkEl('div', 'rx-cur r')); }
+  if (era === 'sail') { X('rx-fog'); X('rx-sea s1'); X('rx-sea s2'); }
+  if (era === 'steam') { X('rx-gear g1'); X('rx-gear g2'); X('rx-gear g3'); X('rx-pipe l'); X('rx-pipe r'); }
+  if (era === 'modern') { X('rx-bm l'); X('rx-bm r'); X('rx-cam', root); }
+  if (era === 'jazz') { X('rx-dsun'); for (let i = 0; i < 15; i++) { const q = Math.PI * (1 + i / 14), b = X('rx-bulb'); b.style.left = (50 + Math.cos(q) * 44).toFixed(1) + '%'; b.style.top = (62 + Math.sin(q) * 52).toFixed(1) + '%'; b.style.animationDelay = (i % 2 ? '-.6s' : '0s'); } }
+  if (era === 'future') { X('rx-grid'); X('rx-hr h1'); X('rx-hr h2'); X('rx-scan'); }
+}
+/** in front of the chest: the burst that leaves the open lid */
+function eraFront(era: EraId, fx2: HTMLElement, rnd: () => number): void {
+  const F = FXC[era], host = mkEl('div', 'rv-eburst', fx2); let i = 0;
+  for (const [kind, n] of F.burst) for (let k = 0; k < n; k++) particle(kind, 'burst', i++, host, F, rnd);
+}
+
 const STATES = ['rv-s2', 'rv-s3', 'rv-s4', 'rv-s5', 'rv-s6', 'rv-s7'];
 const CONFETTI: Record<Tier, string[]> = {
   common: ['#2bb6b0', '#a9f3ec', '#fbf1dc', '#f5b52e'],
@@ -525,6 +712,7 @@ export function playReveal(host: HTMLElement, opts: RevealOpts): { skip(): void;
 
   // ---- back effects (behind the chest) ----
   const fx = el('div', 'rv-fx', stage);
+  eraBack(opts.era, root, bg, fx, inner, rnd);
   el('div', 'rv-cglow', fx);
   const rays = el('div', 'rv-rays', fx); el('div', 'rv-rays-in', rays); if (lvl === 3) el('div', 'rv-rays-in rv-rays-b', rays);
   el('div', 'rv-halo', fx);
@@ -573,6 +761,7 @@ export function playReveal(host: HTMLElement, opts: RevealOpts): { skip(): void;
 
   // ---- front effects ----
   const fx2 = el('div', 'rv-fx2', stage);
+  eraFront(opts.era, fx2, rnd);
   const burst = el('div', 'rv-burst', fx2);
   el('div', 'rv-pulse', burst); if (lvl >= 2) el('div', 'rv-pulse rv-pulse2', burst);
   const sparks = [6, 8, 10, 14][lvl];
@@ -718,6 +907,14 @@ const CSS = `
 @keyframes ch-poke{0%{transform:none}12%{transform:translate(0,-7px) rotate(-3deg)}26%{transform:translate(2px,-3px) rotate(2.6deg)}40%{transform:translate(-2px,-4px) rotate(-2deg)}55%{transform:translate(1px,0) rotate(1.2deg)}72%{transform:translateY(1px) scale(1.02,.97)}100%{transform:none}}
 @keyframes ch-pokeseam{0%{opacity:.2}20%{opacity:1}100%{opacity:.2}}
 .ch-svg .ch-bob,.ch-svg .ch-glint{transform-box:view-box}
+.ch-flag{transform-box:fill-box;transform-origin:0 50%;animation:ch-flagw 2.2s ease-in-out infinite alternate}
+@keyframes ch-flagw{0%{transform:skewY(-5deg) scaleX(1)}100%{transform:skewY(5deg) scaleX(.9)}}
+.ch-puff{transform-box:fill-box;transform-origin:center;opacity:0;animation:ch-puffa 2.7s ease-out infinite}
+@keyframes ch-puffa{0%{opacity:0;transform:translate(0,0) scale(.4)}15%{opacity:.85}100%{opacity:0;transform:translate(6px,-30px) scale(2.4)}}
+.ch-beacon{opacity:.1;animation:ch-bea 1.1s ease-in-out infinite alternate}
+@keyframes ch-bea{to{opacity:.55}}
+.ch-float{animation:ch-flt 3s ease-in-out infinite}
+@keyframes ch-flt{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 .ch-twinkle{transform-box:fill-box;transform-origin:center;opacity:0;animation:ch-tw 3s ease-in-out infinite}
 @keyframes ch-tw{0%,60%,100%{opacity:0;transform:scale(.2) rotate(0)}75%{opacity:1;transform:scale(1) rotate(45deg)}88%{opacity:.4;transform:scale(.5) rotate(80deg)}}
 html.reduced .ch-svg *,html.reduced .rv-root *{animation:none!important}
@@ -1021,4 +1218,150 @@ html.reduced .ch-svg *,html.reduced .rv-root *{animation:none!important}
 @keyframes rv-shk3{0%{transform:none}12%{transform:translateY(calc(var(--u)*-2.52)) rotate(-4.48deg) scale(1.02)}28%{transform:rotate(5.04deg)}44%{transform:translateY(calc(var(--u)*-1.40)) rotate(-3.92deg)}60%{transform:rotate(2.80deg)}76%{transform:scale(1.03,.96)}100%{transform:none}}
 .rv-anim.rv-e3:not(.rv-s1) .rv-rig{animation:rv-shk3 .4s linear both}
 .rv-strip,.rv-slot{display:none}
+
+/* ---------- era rooms, particles and signature effects ---------- */
+.rv-bg{background:radial-gradient(130% 95% at 50% 60%,var(--r1,#2c1a3c) 0%,var(--r2,#170d22) 52%,#07040b 100%)}
+.rv-pod-top{background:radial-gradient(ellipse 60% 70% at 50% 40%,var(--p1,#5b4470) 0%,var(--p2,#33233f) 60%,var(--p3,#1f1428) 100%)}
+.rv-eamb,.rv-efall{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.rv-efall{z-index:0}
+.rv-eburst{position:absolute;left:50%;top:62%;width:0;height:0;pointer-events:none}
+.rv-p{position:absolute;opacity:0;pointer-events:none;width:calc(var(--u)*var(--s)*var(--k,1.6));height:calc(var(--u)*var(--s)*var(--k2,var(--k,1.6)));background:var(--pc,#fff)}
+.pg-amb{left:var(--x);bottom:-4%}.pg-amb.dn{bottom:auto;top:-4%}
+.pg-fall{left:var(--x);top:-6%}
+.pg-burst{left:0;top:0}
+.rv-anim.rv-s0 .pg-amb{animation:rp-up var(--d,7s) linear var(--dl,0s) infinite}
+.rv-anim.rv-s0 .pg-amb.dn{animation-name:rp-dn}
+.rv-anim.rv-s4 .pg-fall{animation:rp-dn var(--d,4s) linear var(--dl,0s) infinite}
+.rv-anim.rv-s2 .pg-burst{animation:rp-burst var(--d,1.3s) cubic-bezier(.15,.7,.35,1) var(--dl,0s) both}
+@keyframes rp-up{0%{opacity:0;transform:translate(0,0) rotate(0)}12%{opacity:.9}85%{opacity:.7}100%{opacity:0;transform:translate(calc(var(--u)*var(--sx,4)),-105vh) rotate(var(--rot,60deg))}}
+@keyframes rp-dn{0%{opacity:0;transform:translate(0,0) rotate(0)}10%{opacity:.9}50%{transform:translate(calc(var(--u)*var(--sx,4)),55vh) rotate(calc(var(--rot,60deg)*.5))}90%{opacity:.8}100%{opacity:0;transform:translate(calc(var(--u)*var(--sx,4)*-1),110vh) rotate(var(--rot,60deg))}}
+@keyframes rp-burst{0%{opacity:0;transform:translate(0,0) scale(.3) rotate(0)}10%{opacity:1}55%{opacity:1;transform:translate(calc(var(--u)*var(--dx)*.8),calc(var(--u)*var(--dy))) scale(1) rotate(calc(var(--rot,90deg)*.6))}100%{opacity:0;transform:translate(calc(var(--u)*var(--dx)),calc(var(--u)*(var(--dy) + 36))) scale(.8) rotate(var(--rot,90deg))}}
+.pk-ember{border-radius:50%;background:radial-gradient(circle,#fff6c8 0,var(--pc) 50%,transparent 75%);box-shadow:0 0 6px var(--pc)}
+.pk-leaf{--k:1.2;--k2:2.4;border-radius:0 100% 0 100%;background:linear-gradient(135deg,#fff3b0,var(--pc))}
+.pk-snow{--k:1.1;border-radius:50%;background:#fff;box-shadow:0 0 5px #fff}
+.pk-drop{--k:1.1;--k2:1.8;border-radius:50% 50% 50% 50%/62% 62% 38% 38%;background:linear-gradient(180deg,#fff,var(--pc))}
+.pk-note,.pk-rune,.pk-data{background:none;width:auto;height:auto;color:var(--pc);line-height:1;text-shadow:0 0 6px var(--pc);font-weight:900;font-size:calc(var(--u)*var(--s)*3.4);font-family:Georgia,serif}
+.pk-data{font-family:monospace;font-size:calc(var(--u)*var(--s)*2.6)}
+.pk-gear{--k:3;border-radius:50%;background:radial-gradient(circle,transparent 38%,var(--pc) 39% 70%,transparent 71%),repeating-conic-gradient(var(--pc) 0 11deg,transparent 11deg 22.5deg);-webkit-mask-image:radial-gradient(circle,transparent 37%,#000 38%,#000 97%,transparent 98%);mask-image:radial-gradient(circle,transparent 37%,#000 38%,#000 97%,transparent 98%)}
+.pk-petal{--k:1.8;--k2:1.4;border-radius:80% 0 80% 0;background:linear-gradient(135deg,#fff,var(--pc))}
+.pk-spark{--k:2.6;clip-path:polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%);background:#fff8d2}
+.pk-bubble{--k:2;border-radius:50%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.85),rgba(255,255,255,0) 45%);box-shadow:inset 0 0 0 1.5px var(--pc)}
+.pk-smoke{--k:5;border-radius:50%;background:radial-gradient(circle,rgba(240,238,230,.85),rgba(240,238,230,0) 70%)}
+.pk-confetti{--k:1;--k2:1.9;border-radius:1px}
+.pk-ribbon{--k:.9;--k2:6;border-radius:2px;background:linear-gradient(180deg,#fff2c0,var(--pc))}
+.pk-coin{--k:2.2;border-radius:50%;background:radial-gradient(circle at 38% 34%,#fff6c8 0 18%,#ffd95e 30%,#f5b52e 62%,#c7821a 100%)}
+.rv-still .rv-p{display:none}
+
+/* entrances: each age arrives its own way */
+.rv-anim.rv-s0.rv-era-bronze .rv-chest{animation:rv-e-rise .6s both}
+.rv-anim.rv-s0.rv-era-ancient .rv-chest{animation:rv-e-desc .5s both}
+.rv-anim.rv-s0.rv-era-norse .rv-chest{animation:rv-e-strike .46s both}
+.rv-anim.rv-s0.rv-era-middle .rv-chest{animation:rv-e-swing .5s both}
+.rv-anim.rv-s0.rv-era-renaissance .rv-chest{animation:rv-e-flip .55s both}
+.rv-anim.rv-s0.rv-era-sail .rv-chest{animation:rv-e-wave .6s both}
+.rv-anim.rv-s0.rv-era-steam .rv-chest{animation:rv-e-pop .55s both}
+.rv-anim.rv-s0.rv-era-modern .rv-chest{animation:rv-e-slide .5s both}
+.rv-anim.rv-s0.rv-era-jazz .rv-chest{animation:rv-e-trap .55s both}
+.rv-anim.rv-s0.rv-era-future .rv-chest{animation:rv-e-mat .6s both}
+.rv-era-bronze.rv-landed .rv-inner,.rv-era-ancient.rv-landed .rv-inner,.rv-era-sail.rv-landed .rv-inner,.rv-era-future.rv-landed .rv-inner,.rv-era-renaissance.rv-landed .rv-inner,.rv-era-jazz.rv-landed .rv-inner{animation:none}
+@keyframes rv-e-rise{0%{opacity:0;transform:translateY(calc(var(--u)*28)) scale(.8)}35%{opacity:1}75%{transform:translateY(calc(var(--u)*-3)) scale(1.04)}100%{opacity:1;transform:none}}
+@keyframes rv-e-desc{0%{opacity:0;transform:translateY(calc(var(--u)*-62)) scale(1.18)}30%{opacity:1}100%{opacity:1;transform:none}}
+@keyframes rv-e-strike{0%,26%{opacity:0;transform:none}28%{opacity:1;filter:brightness(6)}50%{filter:brightness(1.8)}100%{opacity:1;filter:none;transform:none}}
+@keyframes rv-e-swing{0%{opacity:0;transform:translateY(calc(var(--u)*-80)) rotate(-10deg)}15%{opacity:1}65%{transform:translateY(0) rotate(5deg)}82%{transform:rotate(-3deg)}100%{opacity:1;transform:none}}
+@keyframes rv-e-flip{0%{opacity:0;transform:perspective(calc(var(--u)*120)) rotateY(-100deg) scale(.6)}45%{opacity:1}75%{transform:perspective(calc(var(--u)*120)) rotateY(10deg) scale(1.06)}100%{opacity:1;transform:none}}
+@keyframes rv-e-wave{0%{opacity:0;transform:translate(calc(var(--u)*-14),calc(var(--u)*24)) rotate(-14deg)}30%{opacity:1}55%{transform:translate(calc(var(--u)*4),calc(var(--u)*-3)) rotate(8deg)}78%{transform:rotate(-4deg)}100%{opacity:1;transform:none}}
+@keyframes rv-e-pop{0%{opacity:0;transform:translateY(calc(var(--u)*30)) scale(1,.5)}25%{opacity:1}55%{transform:translateY(calc(var(--u)*-7)) scale(.94,1.1)}78%{transform:translateY(0) scale(1.06,.94)}100%{opacity:1;transform:none}}
+@keyframes rv-e-slide{0%{opacity:0;transform:translateX(calc(var(--u)*-90)) skewX(14deg)}20%{opacity:1}70%{transform:translateX(calc(var(--u)*4)) skewX(-4deg)}100%{opacity:1;transform:none}}
+@keyframes rv-e-trap{0%{opacity:0;transform:translateY(calc(var(--u)*36)) scale(.55) rotate(10deg)}30%{opacity:1}60%{transform:translateY(calc(var(--u)*-6)) scale(1.06) rotate(-5deg)}100%{opacity:1;transform:none}}
+@keyframes rv-e-mat{0%{opacity:0;clip-path:inset(100% 0 0 0);filter:brightness(3) saturate(0)}60%{opacity:1;clip-path:inset(0 0 0 0);filter:brightness(1.6) hue-rotate(40deg)}80%{filter:brightness(1.2);transform:translateX(calc(var(--u)*1.2))}90%{transform:translateX(calc(var(--u)*-1))}100%{opacity:1;clip-path:inset(0);filter:none;transform:none}}
+
+/* stone: torches */
+.rx-torch{position:absolute;bottom:4%;width:calc(var(--u)*6);height:calc(var(--u)*42);opacity:0}
+.rx-torch.l{left:5%}.rx-torch.r{right:5%}
+.rv-s0 .rx-torch{opacity:1}.rv-anim .rx-torch{transition:opacity .4s}
+.rx-stick{position:absolute;left:30%;width:40%;bottom:0;top:28%;background:linear-gradient(90deg,#5a3a20,#8a5a30 50%,#4a2e18);border-radius:3px;box-shadow:0 0 0 1.5px #2a180c}
+.rx-flame{position:absolute;left:50%;top:0;width:calc(var(--u)*9);height:calc(var(--u)*13);margin-left:calc(var(--u)*-4.5);border-radius:50% 50% 50% 50%/70% 70% 30% 30%;background:radial-gradient(ellipse at 50% 85%,#fff6c0 0,#ffc247 38%,#e8582e 72%,rgba(232,88,46,0) 100%);transform-origin:50% 100%;animation:rx-flick .45s ease-in-out infinite alternate}
+.rx-fglow{position:absolute;left:50%;top:-14%;width:calc(var(--u)*34);height:calc(var(--u)*34);margin-left:calc(var(--u)*-17);border-radius:50%;background:radial-gradient(closest-side,rgba(255,170,70,.55),transparent);animation:rx-flick .7s ease-in-out infinite alternate}
+.rv-s2 .rx-flame{filter:brightness(1.4) saturate(1.2)}
+@keyframes rx-flick{0%{transform:scale(1,.92) rotate(-3deg);opacity:.85}100%{transform:scale(.92,1.08) rotate(3deg);opacity:1}}
+/* bronze: water rings on the floor */
+.rx-rip{position:absolute;left:14%;width:72%;bottom:-6%;height:15%;border:2px solid rgba(160,240,235,.7);border-radius:50%;opacity:0}
+.rv-anim.rv-s0 .rx-rip{animation:rx-rip 2.8s ease-out infinite}
+@keyframes rx-rip{0%{opacity:.9;transform:scale(.45)}100%{opacity:0;transform:scale(1.35)}}
+/* ancient: marble columns and a column of light */
+.rx-col{position:absolute;bottom:2%;width:calc(var(--u)*10);height:68%;border-radius:3px 3px 0 0;background:repeating-linear-gradient(90deg,rgba(0,0,0,.18) 0 2px,transparent 2px 6px),linear-gradient(90deg,#c7bda6,#f6f1e6 40%,#b4a98f);box-shadow:0 0 0 1.5px rgba(60,50,30,.5);opacity:0}
+.rx-col::before,.rx-col::after{content:'';position:absolute;left:-12%;right:-12%;height:6%;background:linear-gradient(180deg,#fff,#cfc4aa);box-shadow:0 0 0 1.5px rgba(60,50,30,.5)}
+.rx-col::before{top:-3%}.rx-col::after{bottom:-2%}
+.rx-col.l{left:3%}.rx-col.r{right:3%}
+.rv-s0 .rx-col{opacity:.95}.rv-anim .rx-col{transition:opacity .5s}
+.rx-lbeam{position:absolute;left:28%;width:44%;top:-30%;height:100%;background:linear-gradient(180deg,rgba(255,240,180,.6),rgba(255,240,180,0));clip-path:polygon(32% 0,68% 0,100% 100%,0 100%);opacity:0}
+.rv-s0 .rx-lbeam{opacity:.5}.rv-s2 .rx-lbeam{opacity:1}.rv-anim .rx-lbeam{transition:opacity .5s}
+/* norse: lightning */
+.rx-bolt{position:absolute;left:40%;width:20%;top:-14%;height:74%;opacity:0;filter:drop-shadow(0 0 8px #8fd0ff) drop-shadow(0 0 18px #4a8fff)}
+.rx-bolt svg{width:100%;height:100%}
+.rx-flash{position:absolute;inset:0;background:#cfe8ff;opacity:0;pointer-events:none;z-index:2}
+.rv-anim.rv-s0 .rx-bolt{animation:rx-bolt .5s both}
+.rv-anim.rv-s0 .rx-flash{animation:rx-fl .5s both}
+.rv-anim.rv-s3 .rx-flash{animation:rx-fl2 .5s both}
+@keyframes rx-bolt{0%,24%{opacity:0}28%{opacity:1}36%{opacity:.15}44%{opacity:1}100%{opacity:0}}
+@keyframes rx-fl{0%,24%{opacity:0}28%{opacity:.7}40%{opacity:.1}46%{opacity:.5}100%{opacity:0}}
+@keyframes rx-fl2{0%{opacity:.55}100%{opacity:0}}
+/* middle ages: hanging banners */
+.rx-ban{position:absolute;top:-2%;width:calc(var(--u)*13);height:calc(var(--u)*44);background:linear-gradient(90deg,#8e2a22,#cb523b 40%,#8e2a22);clip-path:polygon(0 0,100% 0,100% 88%,50% 100%,0 88%);transform-origin:50% 0;animation:rx-sway 3.4s ease-in-out infinite alternate;border-top:calc(var(--u)*1.4) solid #f2b632;opacity:0}
+.rx-ban.l{left:4%}.rx-ban.r{right:4%;animation-delay:-1.7s}
+.rv-s0 .rx-ban{opacity:1}.rv-anim .rx-ban{transition:opacity .4s}
+.rx-emb{position:absolute;left:50%;top:22%;width:calc(var(--u)*7);height:calc(var(--u)*7);margin-left:calc(var(--u)*-3.5);border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff2b0,#f2b632 60%,#c7821a);box-shadow:0 0 0 1.5px #5a1a10}
+@keyframes rx-sway{0%{transform:rotate(-3deg)}100%{transform:rotate(3deg)}}
+/* renaissance: velvet curtains part */
+.rx-cur{position:absolute;top:0;bottom:0;width:52%;z-index:6;pointer-events:none;background:repeating-linear-gradient(90deg,#5a0f22 0 6%,#8d1f3a 6% 12%,#6a1228 12% 17%);box-shadow:inset 0 -14px 34px rgba(0,0,0,.55),inset 0 14px 30px rgba(0,0,0,.35);transition:transform .9s cubic-bezier(.6,0,.2,1)}
+.rx-cur.l{left:0;transform:translateX(-86%);border-right:calc(var(--u)*1.2) solid #e0b450}
+.rx-cur.r{right:0;transform:translateX(86%);border-left:calc(var(--u)*1.2) solid #e0b450}
+.rv-anim:not(.rv-s0) .rx-cur{transform:none;transition:none}
+/* age of sail: sea, swell and fog */
+.rx-sea{position:absolute;left:-5%;width:220%;height:calc(var(--u)*16);background:var(--wc);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 40' preserveAspectRatio='none'%3E%3Cpath d='M0,20Q25,0 50,20T100,20V40H0Z'/%3E%3C/svg%3E") repeat-x;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 40' preserveAspectRatio='none'%3E%3Cpath d='M0,20Q25,0 50,20T100,20V40H0Z'/%3E%3C/svg%3E") repeat-x;-webkit-mask-size:calc(var(--u)*25) 100%;mask-size:calc(var(--u)*25) 100%;animation:rx-sea 7s linear infinite}
+.rx-sea.s1{--wc:rgba(36,110,160,.8);bottom:2%}
+.rx-sea.s2{--wc:rgba(130,205,238,.6);bottom:-4%;animation-duration:4.6s;animation-direction:reverse}
+@keyframes rx-sea{to{transform:translateX(calc(var(--u)*-25))}}
+.rx-fog{position:absolute;left:-10%;width:120%;bottom:0;height:50%;background:radial-gradient(ellipse at 30% 70%,rgba(200,230,255,.35),transparent 60%),radial-gradient(ellipse at 75% 60%,rgba(200,230,255,.28),transparent 60%);animation:rx-fog 9s ease-in-out infinite alternate}
+@keyframes rx-fog{to{transform:translateX(calc(var(--u)*10))}}
+/* steam age: turning gears and pipes */
+.rx-gear{position:absolute;border-radius:50%;--gc:rgba(190,150,80,.5);background:radial-gradient(circle,transparent 38%,var(--gc) 39% 70%,transparent 71%),repeating-conic-gradient(var(--gc) 0 11deg,transparent 11deg 22.5deg);-webkit-mask-image:radial-gradient(circle,transparent 37%,#000 38%,#000 97%,transparent 98%);mask-image:radial-gradient(circle,transparent 37%,#000 38%,#000 97%,transparent 98%);opacity:0}
+.rv-s0 .rx-gear{opacity:1}.rv-anim .rx-gear{transition:opacity .5s}
+.rx-gear.g1{width:calc(var(--u)*44);height:calc(var(--u)*44);left:-8%;top:6%;animation:rx-spin 24s linear infinite}
+.rx-gear.g2{width:calc(var(--u)*30);height:calc(var(--u)*30);right:-4%;top:2%;animation:rx-spin 16s linear infinite reverse}
+.rx-gear.g3{width:calc(var(--u)*22);height:calc(var(--u)*22);right:10%;top:38%;animation:rx-spin 11s linear infinite}
+@keyframes rx-spin{to{transform:rotate(360deg)}}
+.rx-pipe{position:absolute;bottom:0;width:calc(var(--u)*5);height:74%;background:linear-gradient(90deg,#6a5a34,#d6b668 45%,#5a4a2a);border-radius:3px;box-shadow:0 0 0 1.5px #2a200c;opacity:.85}
+.rx-pipe.l{left:2%}.rx-pipe.r{right:2%}
+.rx-pipe::before{content:'';position:absolute;left:-60%;right:-60%;top:30%;height:calc(var(--u)*3);background:linear-gradient(180deg,#e6c97a,#8a6e34);border-radius:2px;box-shadow:0 0 0 1.5px #2a200c}
+/* modern: searchlights and a camera flash */
+.rx-bm{position:absolute;bottom:-4%;width:calc(var(--u)*40);height:130%;background:linear-gradient(180deg,rgba(220,240,255,.4),rgba(220,240,255,0));clip-path:polygon(44% 100%,56% 100%,100% 0,0 0);transform-origin:50% 100%;opacity:0}
+.rx-bm.l{left:-4%;transform:rotate(-14deg)}.rx-bm.r{right:-4%;transform:rotate(14deg)}
+.rv-s0 .rx-bm{opacity:1}.rv-anim .rx-bm{transition:opacity .4s}
+.rv-s0 .rx-bm.l{animation:rx-swl 4.4s ease-in-out infinite alternate}.rv-s0 .rx-bm.r{animation:rx-swr 5.2s ease-in-out infinite alternate}
+@keyframes rx-swl{0%{transform:rotate(-20deg)}100%{transform:rotate(16deg)}}
+@keyframes rx-swr{0%{transform:rotate(20deg)}100%{transform:rotate(-16deg)}}
+.rx-cam{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:2}
+.rv-anim.rv-s3 .rx-cam{animation:rx-fl2 .5s ease-out both}
+/* jazz: deco sunburst and marquee bulbs */
+.rx-dsun{position:absolute;left:50%;top:60%;width:calc(var(--u)*140);height:calc(var(--u)*140);margin:calc(var(--u)*-70) 0 0 calc(var(--u)*-70);border-radius:50%;background:repeating-conic-gradient(from 0deg,rgba(217,194,122,.55) 0 4deg,transparent 4deg 15deg);-webkit-mask-image:radial-gradient(closest-side,transparent 18%,#000 40%,transparent 100%);mask-image:radial-gradient(closest-side,transparent 18%,#000 40%,transparent 100%);opacity:0}
+.rv-s0 .rx-dsun{opacity:.9;animation:rx-pulse 3s ease-in-out infinite}.rv-anim .rx-dsun{transition:opacity .5s}
+@keyframes rx-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+.rx-bulb{position:absolute;width:calc(var(--u)*2.2);height:calc(var(--u)*2.2);margin:calc(var(--u)*-1.1);border-radius:50%;background:#ffe9a8;box-shadow:0 0 8px 2px #ffd35a;opacity:0}
+.rv-s0 .rx-bulb{animation:rx-blink 1.2s steps(2) infinite}
+@keyframes rx-blink{0%{opacity:1}50%{opacity:.25}}
+/* future: floor grid, hologram rings, scanner */
+.rx-grid{position:absolute;left:-30%;right:-30%;bottom:-8%;height:46%;background:repeating-linear-gradient(90deg,rgba(89,230,255,.55) 0 1px,transparent 1px calc(var(--u)*8)),repeating-linear-gradient(0deg,rgba(89,230,255,.55) 0 1px,transparent 1px calc(var(--u)*6));transform:perspective(calc(var(--u)*60)) rotateX(62deg);transform-origin:50% 100%;-webkit-mask-image:linear-gradient(0deg,#000,transparent);mask-image:linear-gradient(0deg,#000,transparent);opacity:0}
+.rv-s0 .rx-grid{opacity:.85}.rv-anim .rx-grid{transition:opacity .5s}
+.rx-hr{position:absolute;left:50%;top:70%;border:2px solid rgba(89,230,255,.75);border-radius:50%;box-shadow:0 0 10px rgba(89,230,255,.6),inset 0 0 10px rgba(89,230,255,.4);opacity:0}
+.rx-hr.h1{width:calc(var(--u)*78);height:calc(var(--u)*20);margin:calc(var(--u)*-10) 0 0 calc(var(--u)*-39)}
+.rx-hr.h2{width:calc(var(--u)*58);height:calc(var(--u)*15);margin:calc(var(--u)*-7.5) 0 0 calc(var(--u)*-29)}
+.rv-s0 .rx-hr{animation:rx-hr 2.2s ease-in-out infinite}.rv-s0 .rx-hr.h2{animation-delay:-1.1s}
+.rv-s3 .rx-hr{animation:none;opacity:.25}
+@keyframes rx-hr{0%{opacity:0;transform:translateY(calc(var(--u)*8)) scale(.8)}50%{opacity:.9}100%{opacity:0;transform:translateY(calc(var(--u)*-34)) scale(1.05)}}
+.rx-scan{position:absolute;left:14%;width:72%;height:2px;background:#aff;box-shadow:0 0 12px 3px #59e6ff;top:92%;opacity:0}
+.rv-anim.rv-s0 .rx-scan{animation:rx-scan .6s ease-in-out both}
+.rv-anim.rv-s2 .rx-scan{animation:rx-scan2 .9s ease-out both}
+@keyframes rx-scan{0%{opacity:1;top:94%}100%{opacity:0;top:40%}}
+@keyframes rx-scan2{0%{opacity:1;top:44%}100%{opacity:0;top:90%}}
 `;
