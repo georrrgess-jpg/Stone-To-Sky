@@ -9,6 +9,7 @@ import type { Battle, Enemy, SimEvent, Tower } from '../sim/battle';
 import { DT } from '../sim/battle';
 import { bgPath, drawSprite, image, loaded, spriteRect, towerSprite } from './assets';
 import { EnemyLook, OUT, ROLE_SCALE, drawEnemySprite, drawFigure, drawPatrol, enemyLook, figureTop, paintFigure, shade, strideOf } from './figures';
+import { RIG_FRAMES } from './rig';
 import { Baked, FRAMES, FigCache, POSE_DAZED, POSE_IDLE, POSE_WALK, TINT_FIRE, TINT_FROST, TINT_HASTE, TINT_NONE, TINT_SHIELD, TINT_WHITE } from './figcache';
 import { BOSS_PLAIN_NAME, eraRoleName, t as txt, towerName } from '../strings';
 import { audio } from '../audio';
@@ -519,6 +520,7 @@ export class World {
     const fs = this.figK * 1.05;
     this.figs.reset(this.scale * this.dpr * fs, m.era);
     this.figs.budget = 18;
+    this.figs.rigBudget = this.lite ? 3 : 6;
     const calm = v.reduced, extras = !v.reduced && !this.lite;
     this.busy = st.enemies.length > 40;
     this.bars.length = 0; this.bossHud = null;
@@ -1364,7 +1366,24 @@ export class World {
     c.drawImage(bk.cv, -bk.ox / k, -bk.oy / k, bk.w / k, bk.h / k);
   }
   /** Motion of a painted enemy this frame (step bob, squash, rocking, hover, hop, rocking boat, hit squash, spawn pop). */
-  private bodyPose(e: Enemy, ev: EVis, L: EnemyLook, now: number, fs: number, tick: number): Pose {
+  /**
+   * Which posed frame of the enemy's rig to show (see rig.ts), or -1 for the still sprite: walkers, stompers and
+   * hoppers step with the distance they cover; riders, gliders, hoverers and boats cycle with time.
+   */
+  private rigFrame(e: Enemy, ev: EVis, L: EnemyLook, now: number): number {
+    if (this.reducedNow) return -1;
+    const moving = e.stun <= 0 && !e.held && e.paused <= 0 && e.push <= 0;
+    const frac = (x: number) => ((x % 1) + 1) % 1;
+    let u: number;
+    switch (L.motion) {
+      case 'walk': case 'stomp': case 'hop': if (!moving) return -1; u = frac(ev.ph); break;
+      case 'ride': case 'glide': u = frac(now * (moving ? 1.5 : 0.5) + e.id * 0.37); break;
+      case 'hover': u = frac(now * 0.5 + e.id * 0.37); break;
+      default: u = frac(now * 0.32 + e.id * 0.37);
+    }
+    return Math.floor(u * RIG_FRAMES) % RIG_FRAMES;
+  }
+  private bodyPose(e: Enemy, ev: EVis, L: EnemyLook, now: number, fs: number, tick: number, rigged = false): Pose {
     const P = this.pz, calm = this.reducedNow;
     const moving = e.stun <= 0 && !e.held && e.paused <= 0 && e.push <= 0;
     const H = L.h * fs;
@@ -1375,7 +1394,8 @@ export class World {
     if (!calm) switch (L.motion) {
       case 'walk': case 'stomp': {
         const heavy = L.motion === 'stomp';
-        if (moving) {
+        if (moving && rigged) { dy = 0; rot = heavy ? 0.01 : 0.02; } // the rig steps, dips and leans by itself
+        else if (moving) {
           const st = Math.abs(Math.sin(a)), contact = Math.pow(1 - st, 5);
           dy = -st * H * (heavy ? 0.03 : 0.05);
           sy = 1 - contact * (heavy ? 0.07 : 0.05); sx = 1 + contact * (heavy ? 0.05 : 0.035);
@@ -1396,7 +1416,7 @@ export class World {
         if (moving) {
           const u = ((ev.ph % 1) + 1) % 1, air = Math.sin(u * Math.PI);
           dy = -air * H * 0.2;
-          if (u < 0.1 || u > 0.94) { sy = 0.86; sx = 1.1; } else { sy = 1 + air * 0.06; sx = 1 - air * 0.03; }
+          if (rigged) { /* the spring compresses and stretches in the rig */ } else if (u < 0.1 || u > 0.94) { sy = 0.86; sx = 1.1; } else { sy = 1 + air * 0.06; sx = 1 - air * 0.03; }
         } else { const br = Math.abs(Math.sin(now * 3 * slowK + e.id)); sy = 1 - br * 0.05; sx = 1 + br * 0.03; }
         break;
       }
@@ -1428,9 +1448,11 @@ export class World {
     for (const e of b.st.enemies) {
       const ev = this.evis.get(e.id);
       if (!ev || !ev.look || ev.buff === TINT_NONE) continue;
-      const halo = this.figs.sprite(ev.look, ev.buff);
+      const fr = this.rigFrame(e, ev, ev.look, now);
+      const ph = fr >= 0 ? this.figs.posed(ev.look, ev.buff, fr) : null;
+      const halo = ph || this.figs.sprite(ev.look, ev.buff);
       if (!halo) continue;
-      const P = this.bodyPose(e, ev, ev.look, now, fs, b.st.tick);
+      const P = this.bodyPose(e, ev, ev.look, now, fs, b.st.tick, !!ph);
       c.save();
       this.poseTo(c, P, ev.x, ev.y - (e.lane === 'elev' ? 6 : 0), ev.face, fs);
       this.blit(c, halo, P.fade * (this.reducedNow ? 0.6 : 0.55 + 0.25 * Math.sin(now * 4 + e.id)));
@@ -1441,7 +1463,9 @@ export class World {
   /** Draws a painted enemy body with its motion; returns the height of its top above the ground point (world units). */
   private paintedEnemy(c: Ctx, e: Enemy, ev: EVis, L: EnemyLook, x: number, yy: number, tick: number, now: number, fs: number): number {
     const calm = this.reducedNow;
-    const P = this.bodyPose(e, ev, L, now, fs, tick);
+    const fr = this.rigFrame(e, ev, L, now);
+    const posed = fr >= 0 ? this.figs.posed(L, TINT_NONE, fr) : null;
+    const P = this.bodyPose(e, ev, L, now, fs, tick, !!posed);
     const H = L.h * fs, W = L.w * fs, pop = P.pop, dy = P.dy;
     // ground marks: a soft shadow (fainter and smaller under flyers), or a wake behind boats
     if (L.motion === 'boat') {
@@ -1466,12 +1490,14 @@ export class World {
     const fade = P.fade;
     c.save();
     this.poseTo(c, P, x, yy, ev.face, fs);
-    const base = this.figs.sprite(L, TINT_NONE);
+    const base = posed || this.figs.sprite(L, TINT_NONE);
+    // tints follow the pose they cover: posed tints with a posed body, still ones with the still sprite
+    const tint = (k: number) => (posed ? this.figs.posed(L, k, fr) : this.figs.sprite(L, k));
     if (base) {
       this.blit(c, base, fade);
-      if (e.slowT > 0 && e.slowF < 1) { const t = this.figs.sprite(L, TINT_FROST); if (t) this.blit(c, t, 0.42 * fade); }
-      if (e.burnT > 0) { const t = this.figs.sprite(L, TINT_FIRE); if (t) this.blit(c, t, (calm ? 0.3 : 0.22 + 0.16 * Math.sin(now * 23 + e.id * 3)) * fade); }
-      if (P.flash > 0) { const t = this.figs.sprite(L, TINT_WHITE); if (t) this.blit(c, t, P.flash * fade); }
+      if (e.slowT > 0 && e.slowF < 1) { const t = tint(TINT_FROST); if (t) this.blit(c, t, 0.42 * fade); }
+      if (e.burnT > 0) { const t = tint(TINT_FIRE); if (t) this.blit(c, t, (calm ? 0.3 : 0.22 + 0.16 * Math.sin(now * 23 + e.id * 3)) * fade); }
+      if (P.flash > 0) { const t = tint(TINT_WHITE); if (t) this.blit(c, t, P.flash * fade); }
     } else { c.globalAlpha = fade; drawEnemySprite(c, L, 0); }
     c.restore();
     c.globalAlpha = 1;

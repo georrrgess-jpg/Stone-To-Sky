@@ -140,8 +140,13 @@ tower test, a full three-map run, every era's valley and finale, and every menu 
   dearest tower first is a strong opening on most maps. No person has played all 55 maps start to finish. Expect some maps to feel too easy or
   too tight for a human; `tools/balance.ts` regenerates the numbers.
 - **Stars are untuned.** The third-star challenges are authored per map but were not played for fairness.
-- **Enemies are painted sprites** (eight roles per era) animated by code: bob, squash, facing, hit flash, status
-  tints and death poofs. They have no frame-by-frame walk cycles, and busy waves can bunch up visually.
+- **Enemies are painted sprites** (eight roles per era), each rigged automatically from its own pixels
+  (`src/render/rig.ts`): legs are found as separate parts touching the ground, then hips, knees, neck and shoulders,
+  and a skinned triangle mesh is posed into a 12-frame cycle (legs swing and bend at the knee, the pelvis dips at
+  each footfall, arms swing against the legs, the head nods; riders lean over sprung vehicles, drones tilt, the
+  spring robot compresses, boats sway their rigging). The rig is found by measurement, not by hand, so a few sprites
+  (anything holding a big shield low, robes, legs drawn far back) stretch slightly at the back of a stride.
+  Busy waves can bunch up visually.
 - **Tower animation** (build, upgrade tier marks, sell with flying coins, wind-up, recoil, shot trails, idle motion)
   is done on the single painted sprite; there are no separate turret pieces.
 - **Inserted eras are bot-tuned.** The Renaissance reaches its difficulty target through gentle enemies rather than
@@ -156,7 +161,10 @@ tower test, a full three-map run, every era's valley and finale, and every menu 
 - **Nobody has listened to the audio.** The soundtrack (theme, three calm planning tracks, three battle tracks,
   boss, victory, defeat) and 13 effects are AI-generated and were checked by measurement only (loudness, structure, silences). The tracks were
   prompted with a shared key and motif, but a shared melody is not guaranteed. Mix levels are set from file
-  loudness, not by ear; adjust `STREAM_K` and the sample levels in `src/audio.ts` after a listen. The calm and battle
+  loudness, not by ear. Every effect is rendered offline through the real chain and trimmed to a loudness target
+  by kind (`tools/audio/sfxmeter.cjs`: rewards about -26, shots -33, hits -36 LUFS momentary before the master; the
+  loudest event now peaks around -13 dBFS where it reached the compressor at about -5 before). Adjust `TRIM`,
+  `EFFECTS_LIFT` and `STREAM_K` in `src/audio.ts` after a listen. The calm and battle
   tracks are not tempo-matched, so the 2 s blend between them is not on the beat. Not tested on iOS.
 - **Weekly challenge** follows the device calendar and a fixed list of 12; there is no server.
 - **Narrow portrait phones** get a "turn your phone" prompt instead of a portrait layout.

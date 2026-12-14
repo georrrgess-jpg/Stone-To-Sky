@@ -54,6 +54,14 @@
   made from them are in the git history (drag gesture, lesson difficulty, results sheet, card rail on short
   screens, enemy size and colour on phones, page inset, chest badge, weekly feature, tall-window stage).
 
+## Sound and rig update
+
+- Effects: per-sound level trims from an offline loudness meter (spread cut from 36 dB to about 10 dB), a glue
+  compressor and limiter that no longer add make-up gain, a small generated room for rewards and calls, defeats that
+  match the enemy (bloop, heavy thud, boss boom, splash for boats), a contact click on hits.
+- Enemies: automatic cut-out rigs with skinned meshes, 12 posed frames per sprite baked lazily per zoom (a few per
+  frame), checked on contact sheets for all eras and in battles at 60 fps with no console errors.
+
 ## Pending / not done
 
 - Renaissance difficulty comes from gentle enemies, not tower power; the lazy bot wins Carnival Night.
@@ -66,7 +74,7 @@
 - Human playtesting of balance, star challenges and pacing across all 55 maps.
 - Checks on physical phones, Safari and assistive technology (the published artifact was opened once in the
   artifact viewer: it loads with no errors).
-- Painted villager sprites; separate tower turret pieces; frame-by-frame enemy walk cycles.
+- Painted villager sprites; separate tower turret pieces; hand-checked rigs for the few sprites that stretch.
 - A listening pass on the soundtrack and effects mix, and an iOS audio check.
 - A portrait layout (narrow portrait screens are asked to rotate).
 - Online weekly rotation or shared records (the weekly list is local and follows the device calendar).

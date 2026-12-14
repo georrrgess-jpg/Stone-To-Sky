@@ -4,6 +4,7 @@ import type { EraId } from '../types';
 import { SPRITES, SpriteRect } from '../gen/sprites';
 import { image, loaded } from './assets';
 import { EnemyLook, FigRole, figureBox, paintFigure } from './figures';
+import { buildRig, posedFrame, Rig, RIG_FRAMES } from './rig';
 
 /** Painted sprite variants: plain, white (hit flash), frost (slowed), fire (burning), shield and haste halos. */
 export const TINT_NONE = 0, TINT_WHITE = 1, TINT_FROST = 2, TINT_FIRE = 3, TINT_SHIELD = 4, TINT_HASTE = 5;
@@ -28,6 +29,20 @@ function silhouette(src: HTMLCanvasElement, col: string): HTMLCanvasElement {
   return out;
 }
 
+/** A tinted copy of a sprite drawn into c: a flat-colour silhouette, or a soft halo for shield and haste. */
+function tintInto(c: CanvasRenderingContext2D, base: HTMLCanvasElement, tint: number) {
+  const col = TINT_COL[tint];
+  if (tint === TINT_SHIELD || tint === TINT_HASTE) { // soft halo: the silhouette spread out in rings, fading
+    const sil = silhouette(base, col);
+    for (const [rad, al] of [[4, 0.14], [2.6, 0.24], [1.4, 0.36]]) {
+      c.globalAlpha = al;
+      for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; c.drawImage(sil, Math.cos(a) * rad, Math.sin(a) * rad); }
+    }
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'destination-out'; c.drawImage(base, 0, 0); c.globalCompositeOperation = 'source-over';
+  } else c.drawImage(silhouette(base, col), 0, 0);
+}
+
 /** Walk-cycle frames per role. */
 export const FRAMES = 12;
 export const POSE_WALK = 0, POSE_IDLE = 1, POSE_DAZED = 2;
@@ -46,7 +61,7 @@ export class FigCache {
   /** k: canvas pixels per figure unit. Clears the cache when the zoom or era changes. */
   reset(k: number, era: EraId) {
     const kq = Math.round(k * 50) / 50;
-    if (kq !== this.k || era !== this.era) { this.m.clear(); this.k = kq; this.era = era; this.count = 0; }
+    if (kq !== this.k || era !== this.era) { this.m.clear(); this.rigs.clear(); this.k = kq; this.era = era; this.count = 0; }
   }
   get scale() { return this.k; }
 
@@ -81,24 +96,54 @@ export class FigCache {
       for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; rc.drawImage(sil, pad + Math.cos(a), pad + Math.sin(a)); }
       c.globalAlpha = 0.35; c.drawImage(rim, 0, 0); c.globalAlpha = 1; // one flat pass, so the copies do not pile up
       c.drawImage(body, pad, pad);
-    } else if (base) {
-      const col = TINT_COL[tint];
-      if (tint === TINT_SHIELD || tint === TINT_HASTE) { // soft halo: the silhouette spread out in rings, fading
-        const sil = silhouette(base.cv, col);
-        for (const [rad, al] of [[4, 0.14], [2.6, 0.24], [1.4, 0.36]]) {
-          c.globalAlpha = al;
-          for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; c.drawImage(sil, Math.cos(a) * rad, Math.sin(a) * rad); }
-        }
-        c.globalAlpha = 1;
-        c.globalCompositeOperation = 'destination-out'; c.drawImage(base.cv, 0, 0); c.globalCompositeOperation = 'source-over';
-      } else c.drawImage(silhouette(base.cv, col), 0, 0);
-    }
+    } else if (base) tintInto(c, base.cv, tint);
     const b: Baked = { cv, ox: w / 2, oy: pad + ih, w, h };
     this.m.set(key, b);
     this.count++;
     return b;
   }
   has(key: string) { return this.m.has(key); }
+
+  private rigs = new Map<string, Rig | null>();
+  /** Rig bakes left this frame (rig analysis or one posed frame each); past it enemies show their still sprite. */
+  rigBudget = 0;
+  /**
+   * A posed frame (0..RIG_FRAMES-1) of a painted enemy's rig, or one of its tints, in the same units as sprite() (the
+   * box grows by the rig's margin). Null while it is not baked yet (draw the still sprite instead).
+   */
+  posed(look: EnemyLook, tint: number, frame: number): Baked | null {
+    const key = look.key + '#' + look.k + '#' + tint + '#r' + frame;
+    const hit = this.m.get(key);
+    if (hit) return hit;
+    const still = this.sprite(look, TINT_NONE);
+    if (!still) return null;
+    let b: Baked;
+    if (tint !== TINT_NONE) {
+      const pb = this.posed(look, TINT_NONE, frame);
+      if (!pb || this.rigBudget <= 0) return null;
+      this.rigBudget--;
+      const cv = mk(pb.w, pb.h); tintInto(cv.getContext('2d')!, pb.cv, tint);
+      b = { cv, ox: pb.ox, oy: pb.oy, w: pb.w, h: pb.h };
+    } else {
+      const rk = look.key + '#' + look.k;
+      let rig = this.rigs.get(rk);
+      if (rig === undefined) {
+        if (this.rigBudget <= 0) return null;
+        this.rigBudget--;
+        try { rig = buildRig(still.cv, look.motion); } catch { rig = null; }
+        this.rigs.set(rk, rig);
+      }
+      if (!rig || this.rigBudget <= 0) return null;
+      this.rigBudget--;
+      const cv = posedFrame(rig, (frame % RIG_FRAMES) / RIG_FRAMES);
+      b = { cv, ox: still.ox + rig.m, oy: still.oy + rig.m, w: cv.width, h: cv.height };
+    }
+    this.m.set(key, b);
+    this.count++;
+    return b;
+  }
+  /** Whether a sprite's rig was built and found nothing to move (then its still sprite is the right one). */
+  unrigged(look: EnemyLook): boolean { return this.rigs.get(look.key + '#' + look.k) === null; }
 
   /** A baked sprite, or null when this frame's baking budget is spent. */
   get(role: FigRole, variant: number, frame: number, pose: number, boat: boolean, flash: boolean, alt = false): Baked | null {
