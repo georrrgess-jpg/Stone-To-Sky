@@ -143,7 +143,7 @@ test('definitions: 132 finds, 12 per era in 5/4/2/1 tiers', () => {
     const it = itemsOfEra(e);
     eq(it.length, 12, e + ' items');
     eq(TIERS.map((tier) => it.filter((i) => i.tier === tier).length), [5, 4, 2, 1], e + ' tier counts');
-    eq(new Set(it.filter((i) => i.kind !== 'civic').map((i) => i.slot)).size, 7, e + ' display slots are distinct');
+    ok(it.every((i) => i.slot === 'skin' && i.towers.length > 0), e + ' every find is a tower skin');
   }
   eq(TIERS.map((x) => TIER_WEIGHT[x]), [55, 30, 12, 3], 'tier weights');
 });
@@ -1718,7 +1718,7 @@ test('valley: a v3 save migrates with all progress kept and an empty valley; the
   const s3 = S.newSave(); clearEra(s3, 'stone'); win(s3, 'clay_dock'); S.openChest(s3, 'stone', S.seededRandom(2), undefined, noSave);
   const old: any = JSON.parse(JSON.stringify(s3)); old.v = 3; delete old.valley;
   const m = S.migrate(old);
-  eq(m.v, 5, 'version 5'); eq(S.SAVE_VERSION, 5, 'current version');
+  eq(m.v, 6, 'version 6'); eq(S.SAVE_VERSION, 6, 'current version');
   eq([m.maps, m.towers, m.chests, m.payouts, m.proofs, m.era], [s3.maps, s3.towers, s3.chests, s3.payouts, s3.proofs, s3.era], 'v3 progress kept');
   eq(m.valley, V.emptyValley(), 'valley starts empty');
   // a v4 save with builder data is unchanged by migrate

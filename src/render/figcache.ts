@@ -130,7 +130,7 @@ export class FigCache {
       if (rig === undefined) {
         if (this.rigBudget <= 0) return null;
         this.rigBudget--;
-        try { rig = buildRig(still.cv, look.motion); } catch { rig = null; }
+        try { rig = buildRig(still.cv, look.motion, look.key); } catch { rig = null; }
         this.rigs.set(rk, rig);
       }
       if (!rig || this.rigBudget <= 0) return null;

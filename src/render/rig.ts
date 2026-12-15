@@ -52,12 +52,14 @@ export interface Rig {
   layers: Layer[];
   /** margin added around the posed frame so swinging parts never clip */
   m: number;
+  /** rowed boat: oars are stroked over the hull */
+  oars: boolean;
 }
 
 const ALPHA = 60;
 
 /** Builds the rig of a baked sprite (a canvas with the feet on row `foot`). Null when the sprite is too small or empty. */
-export function buildRig(src: HTMLCanvasElement, motion: Motion): Rig | null {
+export function buildRig(src: HTMLCanvasElement, motion: Motion, key = ''): Rig | null {
   const W = src.width, H = src.height;
   if (W < 8 || H < 10) return null;
   const sc = src.getContext('2d', { willReadFrequently: true } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
@@ -96,7 +98,7 @@ export function buildRig(src: HTMLCanvasElement, motion: Motion): Rig | null {
   for (let y = top; y < neckY; y++) for (let x = left; x <= right; x++) if (on[y * W + x]) { hx += x; hn++; }
   const headX = hn ? hx / hn : cx;
   const m = Math.ceil(Math.max(4, bh * 0.14));
-  const rig: Rig = { w: W, h: H, motion, top, bottom, left, right, cx, hipY, neckY, shY, core, headX, legs, layers: [], m };
+  const rig: Rig = { w: W, h: H, motion, top, bottom, left, right, cx, hipY, neckY, shY, core, headX, legs, layers: [], m, oars: motion === 'boat' && /_(stone|bronze|ancient|norse|middle|renaissance)_/.test(key) };
 
   // ── layers: each leg (behind), then the body over the hip joints
   const ov = Math.max(2, bh * 0.05);
@@ -317,8 +319,8 @@ function pose(r: Rig, u: number): Record<string, M> {
       break;
     }
     case 'hover': {
-      out.base = rotAbout(r.cx, r.bottom, 0.05 * s);
-      out.top = mul(out.base, rotAbout(r.cx, r.top + bh * 0.6, 0.1 * Math.sin(a - 0.9)));
+      out.base = mul(tr(0, bh * 0.025 * Math.sin(2 * a)), rotAbout(r.cx, r.bottom, 0.07 * s));
+      out.top = mul(out.base, rotAbout(r.cx, r.top + bh * 0.6, 0.12 * Math.sin(a - 0.9)));
       break;
     }
     case 'hop': {
@@ -333,8 +335,8 @@ function pose(r: Rig, u: number): Record<string, M> {
       break;
     }
     default: { // boat: masts, sails and crew sway a beat behind the hull
-            out.hull = mul(tr(0, bh * 0.015 * Math.sin(2 * a)), rotAbout(r.cx, r.bottom, 0.03 * Math.sin(a)));
-      out.rig = mul(out.hull, rotAbout(r.cx, r.bottom - bh * 0.3, 0.06 * Math.sin(a - 1.1)));
+            out.hull = mul(tr(0, bh * 0.03 * Math.sin(2 * a)), rotAbout(r.cx, r.bottom, 0.055 * Math.sin(a)));
+      out.rig = mul(out.hull, rotAbout(r.cx, r.bottom - bh * 0.3, 0.08 * Math.sin(a - 1.1)));
       break;
     }
   }
@@ -366,6 +368,25 @@ export function posedFrame(r: Rig, u: number): HTMLCanvasElement {
         y += Math.sin(ph) * fl * (back * back) * (0.4 + up) * 0.5;
         x += Math.cos(ph) * fl * back * 0.3;
       }
+      if (!isLeg) {
+        const vx = L.vx[k], vy = L.vy[k];
+        const low = sstep(r.bottom - bhh * 0.38, r.bottom - bhh * 0.04, vy), hi = 1 - sstep(r.top, r.top + bhh * 0.3, vy);
+        const fx = (vx - r.left) / Math.max(1, r.right - r.left);
+        if ((r.motion === 'walk' || r.motion === 'stomp') && !r.legs.length) { // legless bodies (mammoths, mechs, spiders): feet lift in turn, the body rolls over them
+          y -= Math.max(0, Math.sin(ua + fx * 6.3)) * bhh * (r.motion === 'stomp' ? 0.07 : 0.05) * low;
+          x += Math.sin(ua + fx * 3) * bhh * 0.012 * low;
+          y += Math.sin(ua * 2 + fx * 2) * bhh * 0.012 * hi;
+        } else if (r.motion === 'ride' || r.motion === 'glide') { // wheels / skates take the bumps one after another
+          y -= Math.max(0, Math.sin(ua * 2 - fx * 7)) * bhh * 0.03 * low;
+        } else if (r.motion === 'boat') { // swell passing under the hull, bow lifting first
+          y += Math.sin(ua - fx * 5) * bhh * 0.025 * low;
+        } else if (r.motion === 'hover') { // rotors: blades foreshorten as they spin, thrusters pulse
+          x = r.cx + (x - r.cx) * (1 + 0.18 * Math.sin(ua * 6) * hi);
+          y += Math.sin(ua * 3 + fx * 4) * bhh * 0.012 * low;
+        } else if (r.motion === 'hop') { // ears / arms flap on the landing
+          x += Math.sin(ua * 2 - 1) * bhh * 0.02 * hi * (fx - 0.5);
+        }
+      }
       X[k] = x; Y[k] = y;
     }
     return { X, Y };
@@ -387,6 +408,17 @@ export function posedFrame(r: Rig, u: number): HTMLCanvasElement {
       triangle(c, base, L.img, L.vx[i0], L.vy[i0], L.vx[i1], L.vy[i1], L.vx[i2], L.vy[i2], X[i0], Y[i0], X[i1], Y[i1], X[i2], Y[i2]);
     }
   });
+  if (r.oars) { // oar strokes: blades dip, pull back along the water and lift out again
+    const bw = r.right - r.left, n = 4, hy = r.bottom - bhh * 0.3 + bhh * 0.03 * Math.sin(2 * ua);
+    c.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const gx = r.left + bw * (0.3 + 0.5 * (i / (n - 1))), ph = ua + i * 0.5, st = Math.sin(ph), len = bhh * 0.42;
+      const ang = 0.75 + st * 0.55, ex = gx - Math.sin(ang) * len * 0.9, ey = hy + Math.cos(ang) * len * 0.5;
+      c.strokeStyle = '#4b3220'; c.lineWidth = Math.max(1.5, bhh * 0.02);
+      c.beginPath(); c.moveTo(gx, hy); c.lineTo(ex, ey); c.stroke();
+      c.fillStyle = '#7a5532'; c.beginPath(); c.ellipse(ex, ey, bhh * 0.045, bhh * 0.02, ang, 0, Math.PI * 2); c.fill();
+    }
+  }
   c.setTransform(1, 0, 0, 1, 0, 0);
   return cv;
 }
