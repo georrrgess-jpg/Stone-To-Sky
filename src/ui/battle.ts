@@ -5,7 +5,7 @@ import type { Priority, Role } from '../types';
 import type { App, Screen } from '../app';
 import { ENEMY, ERAS, MAP_ERA } from '../data/eras';
 import { TOWER, statsOf } from '../data/towers';
-import { Outcome, Reward, advanceRun, applyOutcome, cleared, liveRandom, nextStoryMap, rosterFor } from '../meta/save';
+import { Outcome, Reward, advanceRun, applyOutcome, cleared, liveRandom, nextStoryMap, rosterFor, skinMap } from '../meta/save';
 import { BattleView } from '../render/world';
 import { spriteEl, towerSprite } from '../render/assets';
 import { Battle, DT, Enemy, SPEEDS, Tower, roleBadges } from '../sim/battle';
@@ -15,6 +15,7 @@ import { badgeIcons, btn, clear, h, icon, altBoss, roleChip, setText, setSkin, f
 import { lastHarvest, withPerks } from '../meta/valley';
 import { harvestIcon } from './builder';
 import { Tips, TipSpec } from './tips';
+import { Tour, takeTour, tourSeen } from './tour';
 
 export const RULE_TEXT: Record<string, string> = { channels: 'rule.channels', crossing: 'rule.crossing', crossing1: 'rule.crossing', formation: 'rule.formation', tide: 'rule.tide', fleet: 'rule.tide', rail: 'rule.rail', platforms: 'rule.platforms', marks: 'rule.marks', power: 'rule.power', blackout: 'rule.blackout', outage: 'rule.blackout', ram: 'rule.ram', crawler: 'rule.crawler', escort: 'rule.converge', longships: 'rule.longships', searaid: 'rule.searaid', festival: 'rule.festival', float: 'rule.float', streetcar: 'rule.streetcar', airship: 'rule.airship' };
 /** Era rules a finale keeps on top of its own (see applyRule in data/maps.ts). */
@@ -48,7 +49,7 @@ const r1 = (v: number) => (Math.abs(v) >= 10 ? String(Math.round(v)) : String(Ma
 /** Short names for the long stat labels, shown on phones where the full word would squeeze the numbers. */
 const SHORT_STAT: Record<string, string> = { 'stat.dmg': 'stat.s.dmg', 'stat.dps': 'stat.s.dps', 'stat.range': 'stat.s.range', 'stat.rate': 'stat.s.rate', 'stat.ap': 'stat.s.ap', 'stat.uses': 'stat.s.uses' };
 /** One stat line: label, old value, new value (new stats show only the new value). */
-function deltaChips(def: string, lvl: number, br: number, nl: number, nb: number, max = 5): HTMLElement {
+export function deltaChips(def: string, lvl: number, br: number, nl: number, nb: number, max = 5): HTMLElement {
   const a = statsOf(def, lvl, br) as unknown as Record<string, number>, b = statsOf(def, nl, nb) as unknown as Record<string, number>;
   const perSec = PER_SEC.has(TOWER[def].kind);
   const rows: HTMLElement[] = [];
@@ -109,6 +110,7 @@ export class BattleScreen implements Screen {
   private down: { x: number; y: number } | null = null;
   private off: (() => void)[] = [];
   private tips: Tips;
+  private tour: Tour | null = null;
   private prevSup = -1;
   private meterOn: boolean;
   private meterAt = 0;
@@ -131,7 +133,7 @@ export class BattleScreen implements Screen {
     audio.setSpeed(this.speed);
     this.meterOn = !!app.save.seen['ui:meter'];
     setSkin(era);
-    this.view = { battle: b, selected: 0, placing: '', hoverSite: '', linkFor: 0, moving: 0, previewProject: -1, alpha: 1, trim: app.trim(era), crew: app.crew(era), contrast: app.save.settings.contrast, reduced: app.save.settings.reduced, prev: new Map(), hint: '' };
+    this.view = { battle: b, selected: 0, placing: '', hoverSite: '', linkFor: 0, moving: 0, previewProject: -1, alpha: 1, skins: skinMap(app.save), trim: app.trim(era), crew: app.crew(era), contrast: app.save.settings.contrast, reduced: app.save.settings.reduced, prev: new Map(), hint: '' };
     const E = this.els;
     this.el = h('div', { class: 'battle' },
       // a soft tray behind the card rail (and the safe-area strip beside it), so that edge reads as part of the HUD
@@ -195,10 +197,20 @@ export class BattleScreen implements Screen {
     if (b.map.lesson && b.st.towers.length === 0 && b.st.wave === 0) this.view.placing = 'sling';
     this.refresh(true);
     if (b.st.phase === 'wave') this.pause(true);
+    // guided first-run tour on the lesson map (and replays from the Help page); never during automated checks
+    const wantTour = takeTour('battle') || (!app.auto && b.map.lesson && b.st.cfg.mode === 'story' && !tourSeen(app, 'battle'));
+    if (wantTour && b.st.phase === 'plan') window.setTimeout(() => this.runTour(), 450);
+  }
+  private runTour() {
+    if (this.tour || this.done || !this.el.isConnected) return;
+    this.tips.hide();
+    const tr = new Tour(this.app, this.el, 'battle', () => { this.tour = null; this.held = false; this.tips.place(); }, this.el);
+    if (!tr.ok) return;
+    this.tour = tr; this.held = true; tr.start();
   }
   /** The card rail sits along the bottom on squarer screens (same rule as the stylesheet), whatever its length. */
   private railBottom() { return window.matchMedia('(max-aspect-ratio: 3/2)').matches; }
-  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; this.app.world.avoid = []; clearTimeout(this.roleTimer); clearTimeout(this.ttTimer); clearTimeout(this.foeTimer); clearTimeout(this.callTimer); this.tips.hide(); }
+  destroy() { this.off.forEach((f) => f()); this.app.world.shake = 0; this.app.world.avoid = []; clearTimeout(this.roleTimer); clearTimeout(this.ttTimer); clearTimeout(this.foeTimer); clearTimeout(this.callTimer); this.tips.hide(); this.tour?.end(); }
   /**
    * Short side rails: every card must show without scrolling. When the cards' natural height does not fit, they get a
    * compact layout (smaller art, the name dropped below about 50 px a card) sized from the room there is.
@@ -243,6 +255,7 @@ export class BattleScreen implements Screen {
     this.placePanel();
     this.placeTag();
     this.tips.place();
+    this.tour?.place();
     this.syncAvoid();
     this.fitCardNames();
   }

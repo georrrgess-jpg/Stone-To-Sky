@@ -2,7 +2,7 @@
 
 A landscape mobile tower defense about one river valley, played from the Stone Age to a future Sky City.
 You place towers beside the roads, upgrade them, pick one of two building projects halfway through a battle,
-and watch the same valley grow a little with every win. River Chests fill a 96-item collection.
+and watch the same valley grow a little with every win. River Chests fill a collection of tower skins.
 
 The game is a TypeScript web app: a deterministic simulation, a Canvas 2D valley, and DOM controls on top.
 It runs offline from local files and keeps a versioned save in the browser.
@@ -61,6 +61,9 @@ npm test
 - River Camp lesson (three waves) → Thorns and the first River Chest.
 - Challenges: 44 tower tests (opened by a tower's crew banner), three-map runs with boosts after each first
   finale, 12 weekly challenges with a stamp book.
+- Tower skins: every chest find is a cosmetic skin for an age's towers (single tower, a pair, or the whole age). One skin is worn per tower type
+  (Tower Skins loadout on the Chests page, live preview). Drawn procedurally, so no art files: Common recolour, Rare blue shimmer and trim,
+  Epic purple aura with finials and sparkles, Legendary gold prismatic rays, halo and crown (src/render/skinart.ts). Visual only.
 - River Chests: 12 per era from 12 sources, no duplicates, opening six is always Your Pick, live odds, pin,
   defer, open-all, a reveal that survives closing the game, and a replay track after the finale. The reveal drops
   the chest onto a podium and climbs through the rarities before the lid opens.
@@ -84,7 +87,7 @@ npm test
 | `src/data/` | Towers, eras, enemies, collection items, 55 map specs with wave scripts, challenges. Validated on load. |
 | `src/sim/battle.ts` | The battle: fixed 30 Hz steps, seeded random, plain-JSON state, snapshots for retry and undo. No rendering. |
 | `src/sim/bot.ts` | The test bot that plays battles headlessly for balance and tests. |
-| `src/meta/save.ts` | Versioned save (v3) with migration, unlock rules, stars, chest transactions, runs. |
+| `src/meta/save.ts` | Versioned save (v6) with migration, unlock rules, stars, chest transactions, runs. |
 | `src/render/` | Canvas renderer: painted backdrop, roads per era, figures, towers, effects. Runs on its own frame clock. |
 | `src/ui/` | Home valley, battle HUD, Towers / Chests / Challenges / Settings / Timeline screens, chest reveal. |
 | `src/audio.ts` | Recorded soundtrack with crossfades, boss switch and stings; sampled effects; synthesised fallbacks and interface sounds (Web Audio). |

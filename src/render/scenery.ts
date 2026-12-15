@@ -3,7 +3,7 @@
 // drifting leaves, era touches in the sky and on the river, fireflies and sky lanterns on night maps).
 // Nothing here covers the road or the build pads, and drifting extras stop in reduced motion and lite mode.
 import type { EraId } from '../types';
-import { BuiltMap, Route, WORLD_H, WORLD_W, isOpenGround, nearestOn, posAt, unpackBits } from '../data/maps';
+import { BuiltMap, Route, WORLD_H, WORLD_W, isOpenGround, isWater, nearestOn, posAt, unpackBits } from '../data/maps';
 import { MASK_H, MASK_W, WATER_MASK } from '../gen/masks';
 import { OUT, shade } from './figures';
 import { glowSprite, sparkle } from './fx';
@@ -54,7 +54,7 @@ function pathRun(c: Ctx, run: Pt[], off = 0) {
 const across = (p: Pt, off: number, along = 0) => ({ x: p.x - Math.sin(p.a) * off + Math.cos(p.a) * along, y: p.y + Math.cos(p.a) * off + Math.sin(p.a) * along });
 
 /** Paint every road of a map into the static layer: shadow, kerb, surface, era texture, markings. */
-export function paintRoads(c: Ctx, map: BuiltMap, style: string, contrast: boolean) {
+export function paintRoads(c: Ctx, map: BuiltMap, style: string, contrast: boolean, bg?: HTMLImageElement | HTMLCanvasElement) {
   const st = ROAD[style] || ROAD.dirt;
   const all = map.built.map((r) => ({ r, runs: roadRuns(r) }));
   c.lineJoin = 'round'; c.lineCap = 'round';
@@ -95,6 +95,9 @@ export function paintRoads(c: Ctx, map: BuiltMap, style: string, contrast: boole
     }
     if (contrast) { pathRun(c, run); c.strokeStyle = '#fff7c2'; c.lineWidth = 3; c.setLineDash([10, 14]); c.stroke(); c.setLineDash([]); }
   }
+  // a boat lane ends at a landing stage on the bank, so the crew steps ashore onto the road
+  for (const r of map.built) for (const [, b] of r.water) if (b > 0 && b < r.len - 40) landingStage(c, posAt(r, b), map.era, contrast);
+  if (bg && !contrast) hideRoadsBehind(c, map, bg); // a road that cannot go round a painted rock, bush or vine row passes behind it
   // boat lanes: a dotted wake with small floats
   for (const { r } of all) {
     c.strokeStyle = contrast ? '#ffffff' : 'rgba(255,255,255,0.55)'; c.lineWidth = contrast ? 4 : 2.5; c.setLineDash([3, 13]);
@@ -192,6 +195,59 @@ function texture(c: Ctx, run: Pt[], style: string, st: { edge: string; fill: str
     c.strokeStyle = 'rgba(150,170,178,0.55)'; c.lineWidth = 0.9;
     for (let i = 0; i < n; i += 4) { const p = run[i]; const a = across(p, -11), b = across(p, 11); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); }
   }
+}
+
+/** A small plank jetty reaching from the bank into the water where a boat lane ends (a stone quay in the Modern age). */
+function landingStage(c: Ctx, p: Pt, era: EraId, contrast: boolean) {
+  const stone = era === 'modern' || era === 'future';
+  c.save(); c.translate(p.x, p.y); c.rotate(p.a); c.lineJoin = 'round';
+  // the stage runs back along the lane (into the water) from the landing point
+  const L = 38, W = 13;
+  c.fillStyle = 'rgba(20,40,60,0.28)'; c.fillRect(-L + 2, -W + 3, L + 6, W * 2);
+  c.fillStyle = stone ? '#b9b4a8' : '#a9784a'; c.strokeStyle = OUT; c.lineWidth = contrast ? 2.4 : 1.6;
+  c.beginPath(); c.rect(-L, -W, L + 4, W * 2); c.fill(); c.stroke();
+  c.strokeStyle = stone ? 'rgba(90,86,78,0.6)' : 'rgba(70,46,26,0.65)'; c.lineWidth = 1;
+  for (let x = -L + 6; x < 3; x += 6) { c.beginPath(); c.moveTo(x, -W); c.lineTo(x, W); c.stroke(); }
+  c.fillStyle = stone ? '#8d897f' : '#5d4630'; c.strokeStyle = OUT; c.lineWidth = 1.2;
+  for (const [x, y] of [[-L, -W], [-L, W], [-L / 2, -W], [-L / 2, W]]) { c.beginPath(); c.arc(x, y, 2.6, 0, TAU); c.fill(); c.stroke(); }
+  c.restore();
+}
+
+/**
+ * Roads that cannot avoid a painted boulder, bush, tree, wall or vine row pass behind it: the painting is drawn again over
+ * the road wherever the ground mask says "not meadow" within the road's reach. Skipped at the bridge, the gate and the
+ * right edge, and never run in high contrast.
+ */
+export function hideRoadsBehind(c: Ctx, map: BuiltMap, bg: HTMLImageElement | HTMLCanvasElement) {
+  const era = map.era, cw = WORLD_W / MASK_W, chh = WORLD_H / MASK_H;
+  const hit = new Set<number>();
+  let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  for (const r of map.built) for (const run of roadRuns(r, 6)) for (const p of run) {
+    const ci = Math.floor(p.x / cw), cj = Math.floor(p.y / chh);
+    for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) {
+      const I = ci + di, J = cj + dj;
+      if (I < 0 || J < 0 || I >= MASK_W || J >= MASK_H) continue;
+      const cx = (I + 0.5) * cw, cy = (J + 0.5) * chh;
+      if (Math.hypot(cx - p.x, cy - p.y) > 22 || hit.has(J * MASK_W + I)) continue;
+      if ((cx > 1040 && cy > 470 && cy < 640) || (cx > 1380 && cy > 380 && cy < 640) || cx > 1560) continue; // the painted bridge, its dirt approach and the gate
+      if (isOpenGround(era, cx, cy) || isWater(era, cx, cy)) continue;
+      hit.add(J * MASK_W + I);
+      x0 = Math.min(x0, I); y0 = Math.min(y0, J); x1 = Math.max(x1, I); y1 = Math.max(y1, J);
+    }
+  }
+  if (!hit.size || !bg.width) return;
+  const k = Math.min(2.5, Math.max(1, c.getTransform().a)), bx = x0 * cw, by = y0 * chh, bw = (x1 - x0 + 1) * cw, bh = (y1 - y0 + 1) * chh;
+  const m = document.createElement('canvas'); m.width = x1 - x0 + 1; m.height = y1 - y0 + 1;
+  const mc = m.getContext('2d')!; mc.fillStyle = '#fff';
+  for (const id of hit) mc.fillRect((id % MASK_W) - x0, ((id / MASK_W) | 0) - y0, 1, 1);
+  const occ = document.createElement('canvas'); occ.width = Math.ceil(bw * k); occ.height = Math.ceil(bh * k);
+  const oc = occ.getContext('2d')!;
+  oc.imageSmoothingEnabled = true; oc.imageSmoothingQuality = 'high';
+  oc.drawImage(m, 0, 0, occ.width, occ.height);
+  oc.globalCompositeOperation = 'source-in';
+  const sx = bg.width / WORLD_W, sy = bg.height / WORLD_H;
+  oc.drawImage(bg, bx * sx, by * sy, bw * sx, bh * sy, 0, 0, occ.width, occ.height);
+  c.drawImage(occ, bx, by, bw, bh);
 }
 
 // ── build pads ───────────────────────────────────────────────────────────────

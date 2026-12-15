@@ -152,8 +152,9 @@ export interface MapDef {
 export interface ItemDef {
   id: string;            // `${era}_${index}`
   era: EraId; tier: Tier; index: number;
-  slot: string;          // named display slot
-  kind: 'civic' | 'finish' | 'scene' | 'landmark';
+  slot: string;          // 'skin' (tower cosmetic)
+  kind: 'civic' | 'finish' | 'scene' | 'landmark'; // legacy names of the rarity bands
+  towers: string[];      // tower ids this skin dresses (equipping it sets all of them)
 }
 
 export interface EraDef {

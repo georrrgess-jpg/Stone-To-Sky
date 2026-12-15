@@ -3,7 +3,7 @@
 import type { Badge, Lane, Priority, ProofKey, Role, SiteDef, TStats, WaveDef, WaveGroup } from '../types';
 import {
   ENEMY, GUARD_AURA, GUARD_SHIELD, MARK_BONUS, BOSS_AURA, BOSS_HASTE, FORMATION_R, FORMATION_SHIELD, ERAS, ERA_HP,
-  ARMOR_FLOOR, FAST_SPEED, STUN_IMMUNE, SLOW_FLOOR, PUSH_CAP, PUSH_HALF, PUSH_SHARE, STUCK_LEAK, WAVE_LIMIT, EARLY_WAVE_HP, BOAT_GAP,
+  ARMOR_FLOOR, FAST_SPEED, STUN_IMMUNE, SLOW_FLOOR, PUSH_CAP, PUSH_HALF, PUSH_SHARE, STUCK_LEAK, WAVE_LIMIT, EARLY_WAVE_HP, BOAT_GAP, DIFFICULTY, Difficulty,
 } from '../data/eras';
 import { TOWER, statsOf } from '../data/towers';
 import { BuiltMap, Route, grantAfter, nearestOn, posAt } from '../data/maps';
@@ -33,6 +33,8 @@ export interface BattleConfig {
   roster: string[];
   waves?: WaveDef[];
   start?: number; health?: number; hpMul?: number;
+  /** story / replay only; absent = normal (see DIFFICULTY in data/eras.ts) */
+  difficulty?: Difficulty;
   noProject?: boolean; noGrant?: boolean;
   preset?: { tower: string; site: string; lvl?: number; branch?: number }[];
   openSites?: string[];
@@ -52,6 +54,10 @@ export interface BattlePerks {
   sells?: number;   // sales per battle that refund in full
 }
 /** The perks a battle actually uses: tower tests, weeklies, runs and previews stay perk-free so they stay fair. */
+/** Difficulty numbers a battle uses: story and replay only (tests, weeklies, runs and previews stay fair). */
+export function difficultyOf(cfg: BattleConfig) {
+  return DIFFICULTY[(cfg.mode === 'story' || cfg.mode === 'replay') && cfg.difficulty && DIFFICULTY[cfg.difficulty] ? cfg.difficulty : 'normal'];
+}
 export function perksOf(cfg: BattleConfig): BattlePerks {
   return cfg.perks && (cfg.mode === 'story' || cfg.mode === 'replay') ? cfg.perks : {};
 }
@@ -174,16 +180,17 @@ export class Battle {
     this.map = map;
     this.routes = map.built;
     this.waves = cfg.waves || map.waves;
-    this.hpMul = cfg.hpMul ?? map.hpMul;
+    const dif = difficultyOf(saved ? saved.cfg : cfg);
+    this.hpMul = (cfg.hpMul ?? map.hpMul) * dif.hp;
     this.armorMul = ERA_HP[map.era] || 1;
     this.dmgMul = 1 + Math.max(0, perksOf(saved ? saved.cfg : cfg).dmg || 0);
     if (saved) { this.st = normalizeState(saved); return; }
     const perks = perksOf(cfg);
     const boons = cfg.boons || [];
-    const health = (cfg.health ?? map.health) + (boons.includes('gate') ? 3 : 0) + Math.max(0, Math.floor(perks.health || 0));
+    const health = Math.max(1, Math.round((cfg.health ?? map.health) * dif.health)) + (boons.includes('gate') ? 3 : 0) + Math.max(0, Math.floor(perks.health || 0));
     this.st = {
       v: STATE_V, cfg, tick: 0, wave: 0, phase: 'plan', waveT: 0, spawnIdx: 0, spawns: [], open: [], dmg: {}, seen: [],
-      supplies: (cfg.start ?? map.start) + (boons.includes('supply') ? 60 : 0) + Math.round(((cfg.start ?? map.start) * Math.max(0, perks.start || 0)) / 5) * 5, health, healthMax: health, rng: cfg.seed | 0, nextId: 1,
+      supplies: (dif.start === 1 ? (cfg.start ?? map.start) : Math.round(((cfg.start ?? map.start) * dif.start) / 5) * 5) + (boons.includes('supply') ? 60 : 0) + Math.round(((cfg.start ?? map.start) * Math.max(0, perks.start || 0)) / 5) * 5, health, healthMax: health, rng: cfg.seed | 0, nextId: 1,
       towers: [], enemies: [], shots: [], patches: [],
       project: -1, projectDue: false, projectTower: 0, freeMove: boons.includes('move') ? 1 : 0,
       sitesOpen: (cfg.openSites || map.sites.map((s) => s.id)).slice(), channel: 0, reserve: map.rule === 'blackout' ? 1 : 0, blackout: '',
@@ -673,7 +680,7 @@ export class Battle {
   }
   private grantFor(w: number): number {
     const st = this.st;
-    let grant = st.cfg.noGrant ? 0 : grantAfter({ ...this.map, waves: this.waves } as BuiltMap, w);
+    let grant = st.cfg.noGrant ? 0 : Math.round(grantAfter({ ...this.map, waves: this.waves } as BuiltMap, w) * difficultyOf(st.cfg).grant);
     const pr = st.project >= 0 && this.map.projects ? this.map.projects[st.project] : null;
     if (pr && pr.type === 'supply' && grant > 0) grant += Math.round(this.map.grant * (pr.amount || 0.25));
     const pg = perksOf(st.cfg).grant || 0;

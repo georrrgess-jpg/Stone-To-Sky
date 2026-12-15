@@ -107,3 +107,10 @@
 - A listening pass on the soundtrack and effects mix, and an iOS audio check.
 - A portrait layout (narrow portrait screens are asked to rotate).
 - Online weekly rotation or shared records (the weekly list is local and follows the device calendar).
+
+## Tower skins update
+- Chest finds moved from valley decorations to tower skins (same ids `<era>_<i>` and rarities, so owned finds keep). Per age: 4 single-tower
+  commons, an age-wide livery, 4 single-tower rares, two epic pairs and an age-wide legendary. One skin per tower type, stored as
+  `equipped['skin:<tower>']`; save v6 turns old `era:slot` decorations into skins (rarest first, nothing refunded).
+- Skins are drawn live in battle (render/skinart.ts via the world.ts hook, `BattleView.skins`) and in chest cards, detail sheet, reveal and the
+  Tower Skins loadout. All procedural, no new art or audio. Rarity frames in styles.css; the valley no longer shows chest scenery.

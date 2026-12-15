@@ -275,27 +275,27 @@ function pose(r: Rig, u: number): Record<string, M> {
   switch (r.motion) {
     case 'walk': case 'stomp': {
       const heavy = r.motion === 'stomp';
-      const legA = heavy ? 0.24 : 0.36, bob = bh * (heavy ? 0.035 : 0.03);
+      const legA = heavy ? 0.3 : 0.5, bob = bh * (heavy ? 0.045 : 0.042);
       // the pelvis is lowest when the stride is widest (footfall) and highest as the legs pass
       const dip = bob * Math.abs(s);
-      const lean = heavy ? 0.03 : 0.07, twist = (heavy ? 0.025 : 0.04) * Math.sin(2 * a);
-      const torso = mul(tr(0, dip), rotAbout(r.cx, r.hipY, lean + twist * 0.5));
+      const lean = heavy ? 0.045 : 0.1, twist = (heavy ? 0.04 : 0.07) * Math.sin(2 * a);
+      const torso = mul(mul(tr(0, dip), scaleAbout(r.cx, r.hipY, 1 + 0.018 * Math.abs(co), 1 - 0.022 * Math.abs(s))), rotAbout(r.cx, r.hipY, lean + twist * 0.5));
       out.torso = torso;
       // the head nods a beat behind the step and keeps the eyes level against the lean
       out.head = mul(torso, rotAbout(r.headX, r.neckY, -lean * 0.6 + (heavy ? 0.03 : 0.05) * Math.sin(2 * a - 0.9)));
       // arms swing against the legs about the shoulders
-      const armA = (heavy ? 0.16 : 0.32) * s;
+      const armA = (heavy ? 0.22 : 0.45) * s;
       out.armF = mul(torso, rotAbout(r.cx + r.core * 0.6, r.shY, armA));
-      out.armB = mul(torso, rotAbout(r.cx - r.core * 0.6, r.shY, -armA));
-      out.skirtF = mul(torso, rotAbout(r.cx, r.hipY, -0.07 * s));
-      out.skirtB = mul(torso, rotAbout(r.cx, r.hipY, 0.07 * s));
+      out.armB = mul(torso, rotAbout(r.cx - r.core * 0.6, r.shY, -(heavy ? 0.22 : 0.45) * Math.sin(a - 0.35)));
+      out.skirtF = mul(torso, rotAbout(r.cx, r.hipY, -0.14 * s));
+      out.skirtB = mul(torso, rotAbout(r.cx, r.hipY, 0.14 * s));
       r.legs.forEach((L, i) => {
         const ph = a + (L.side > 0 ? 0 : Math.PI) + (r.legs.length > 2 ? Math.floor(i / 2) * 0.9 : 0);
         const sl = Math.sin(ph), cl = Math.cos(ph);
         // negative = foot forward (facing right); the back swing is shorter, as the art already draws legs mid-stride
         const swing = -legA * sl * (sl < 0 ? 0.65 : 1);
         // the knee folds as the foot comes through, never while the leg is far behind (that would stretch the shin)
-        const knee = (heavy ? 0.28 : 0.5) * Math.max(0, cl) * Math.max(0, sl + 0.35) / 1.35;
+        const knee = (heavy ? 0.35 : 0.7) * Math.max(0, cl) * Math.max(0, sl + 0.35) / 1.35;
         // the hip rides with the pelvis: the leg compresses under the dip instead of tearing at the joint
         const legLen = Math.max(1, L.footY - L.hipY);
         const base = scaleAbout(L.cx, L.footY, 1, 1 - dip / legLen);
@@ -308,23 +308,23 @@ function pose(r: Rig, u: number): Record<string, M> {
     case 'ride': case 'glide': {
       const glide = r.motion === 'glide';
       // the vehicle rides its springs; the rider leans into it, bobbing a little behind
-      const bounce = bh * (glide ? 0.012 : 0.018) * Math.abs(Math.sin(2 * a));
-      const base = mul(scaleAbout(r.cx, r.bottom, 1, 1 - 0.025 * Math.abs(Math.sin(2 * a))), rotAbout(r.cx, r.bottom, 0.012 * Math.sin(2 * a + 0.5)));
+      const bounce = bh * (glide ? 0.02 : 0.03) * Math.abs(Math.sin(2 * a));
+      const base = mul(scaleAbout(r.cx, r.bottom, 1, 1 - 0.04 * Math.abs(Math.sin(2 * a))), rotAbout(r.cx, r.bottom, 0.025 * Math.sin(2 * a + 0.5)));
       const pivotY = r.top + bh * (glide ? 0.8 : 0.55);
-      const rider = mul(tr(0, bounce * 1.6), rotAbout(r.cx, pivotY, (glide ? 0.09 : 0.05) * s + (glide ? 0.04 : 0.02)));
+      const rider = mul(tr(0, bounce * 1.6), rotAbout(r.cx, pivotY, (glide ? 0.14 : 0.08) * s + (glide ? 0.05 : 0.03)));
       out.base = base; out.rider = rider;
       out.head = mul(rider, rotAbout(r.headX, r.top + bh * 0.25, 0.05 * Math.sin(a - 0.8)));
       break;
     }
     case 'hover': {
-      out.base = rotAbout(r.cx, r.bottom, 0.03 * s);
-      out.top = mul(out.base, rotAbout(r.cx, r.top + bh * 0.6, 0.06 * Math.sin(a - 0.9)));
+      out.base = rotAbout(r.cx, r.bottom, 0.05 * s);
+      out.top = mul(out.base, rotAbout(r.cx, r.top + bh * 0.6, 0.1 * Math.sin(a - 0.9)));
       break;
     }
     case 'hop': {
       // the spring compresses on landing (u near 0) and stretches at take-off; the body rides it
       const c = Math.max(0, co), st = Math.max(0, -co);
-      const sy = 1 - 0.32 * c + 0.12 * st;
+      const sy = 1 - 0.4 * c + 0.16 * st;
       const springTop = r.bottom - bh * 0.35;
       out.spring = scaleAbout(r.cx, r.bottom, 1 + 0.08 * c, sy);
       const drop = (springTop - r.bottom) * (sy - 1);
@@ -333,8 +333,8 @@ function pose(r: Rig, u: number): Record<string, M> {
       break;
     }
     default: { // boat: masts, sails and crew sway a beat behind the hull
-      out.hull = I;
-      out.rig = rotAbout(r.cx, r.bottom - bh * 0.3, 0.035 * Math.sin(a - 1.1));
+            out.hull = mul(tr(0, bh * 0.015 * Math.sin(2 * a)), rotAbout(r.cx, r.bottom, 0.03 * Math.sin(a)));
+      out.rig = mul(out.hull, rotAbout(r.cx, r.bottom - bh * 0.3, 0.06 * Math.sin(a - 1.1)));
       break;
     }
   }
@@ -343,7 +343,8 @@ function pose(r: Rig, u: number): Record<string, M> {
 
 /** Renders the rig at phase u into a new canvas (the source size plus the margin on every side). */
 export function posedFrame(r: Rig, u: number): HTMLCanvasElement {
-  const P = pose(r, u), m = r.m;
+  const P = pose(r, u), m = r.m, ua = u * Math.PI * 2;
+  const bhh = r.bottom - r.top, fl = bhh * (r.motion === 'boat' ? 0.05 : r.motion === 'hover' ? 0.02 : 0.035);
   const cv = document.createElement('canvas'); cv.width = r.w + m * 2; cv.height = r.h + m * 2;
   const c = cv.getContext('2d')!;
   // skin every layer
@@ -357,6 +358,13 @@ export function posedFrame(r: Rig, u: number): HTMLCanvasElement {
         const wt = L.w[b][k]; if (wt <= 0) continue;
         const M_ = mats[b], sx = L.vx[k], sy = L.vy[k];
         x += wt * (M_[0] * sx + M_[2] * sy + M_[4]); y += wt * (M_[1] * sx + M_[3] * sy + M_[5]);
+      }
+      if (!isLeg && fl > 0) { // secondary motion: the trailing edge (cloak, hair, banner, tail) ripples, more the further back and up
+        const back = Math.max(0, (r.cx - L.vx[k]) / Math.max(1, (r.cx - r.left)));
+        const up = 1 - Math.min(1, Math.max(0, (L.vy[k] - r.top) / Math.max(1, r.bottom - r.top)));
+        const ph = ua * 2 - L.vx[k] * 0.09 - L.vy[k] * 0.05;
+        y += Math.sin(ph) * fl * (back * back) * (0.4 + up) * 0.5;
+        x += Math.cos(ph) * fl * back * 0.3;
       }
       X[k] = x; Y[k] = y;
     }

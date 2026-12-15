@@ -16,13 +16,15 @@ import { audio } from '../audio';
 import { CAP_LITE, CAP_NORMAL, PK, Particles, beamSprite, drawHalo, drawRim, glowSprite, rimSprite, sparkle } from './fx';
 import { Ambient, onDeck, padSprite, paintLandmark, paintLight, paintRoads, roadStyleFor } from './scenery';
 import { paintBuilding } from './buildings';
+import { applySkin, towerTierLook } from './skins';
+import { drawSkinSprite } from './skinart';
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
 export interface Cam { x: number; y: number; w: number; h: number }
 export interface BattleView {
   battle: Battle; selected: number; placing: string; hoverSite: string; linkFor: number; moving: number; previewProject: number;
-  alpha: number; trim: string; crew: string; contrast: boolean; reduced: boolean; prev: Map<number, { x: number; y: number }>; hint: string;
+  alpha: number; skins?: Record<string, string>; trim: string; crew: string; contrast: boolean; reduced: boolean; prev: Map<number, { x: number; y: number }>; hint: string;
 }
 export interface ValleyProp { key: string; x: number; y: number; w: number; h: number; glow?: boolean; bob?: boolean }
 /** A Valley Builder building (render/buildings.ts). `at` = frame-clock seconds when it was built, to play the build animation. */
@@ -32,18 +34,23 @@ interface Fx { type: string; x: number; y: number; t: number; dur: number; a?: n
 /** An enemy health bar, queued while enemies draw and painted in one pass above every sprite. */
 interface Bar { x: number; by: number; w: number; h: number; f: number; trail: number; a: number }
 
-const ARC: Record<string, number> = { stone: 26, ball: 34, shell: 10, net: 30, rock: 0, pot: 46, boulder: 90, axe: 18, firearrow: 22, bolt: 6, water: 30, rocket: 120, sandbag: 0 };
+const ARC: Record<string, number> = { stone: 26, ball: 34, shell: 10, net: 30, rock: 0, pot: 46, boulder: 90, axe: 18, firearrow: 22, bolt: 6, water: 30, rocket: 120, sandbag: 0, thorn: 14, tar: 50, bomb: 70, zap: 0, press: 40, pulse: 0, signal: 110 };
 /** Firework bloom colours (Renaissance rockets). */
 const BLOOM = ['#ff5a5a', '#ffd36a', '#7ee0ff', '#b58ad9', '#8be07a'];
 /** Shots that leave without a muzzle flash (thrown, loosed or sprayed). */
 const NO_FLASH = new Set(['arrow', 'stone', 'javelin', 'net', 'axe', 'firearrow', 'bolt', 'water']);
 const BRANCH = ['#34b7c9', '#f08a24'];
+const BRANCH_RGB = ['52,183,201', '240,138,36'];
+/** Towers that never fire in the sim (traps, blockers, patrols) still throw visual-only missiles at enemies in reach. */
+const AMBIENT: Record<string, string> = { thorns: 'thorn', reedtrap: 'net', tarpit: 'tar', canal: 'javelin', longship: 'axe', shieldwall: 'javelin', shieldring: 'axe', gatehouse: 'arrow', pikesquare: 'javelin', flag: 'stone', chaingate: 'bolt', crewhouse: 'musket', radio: 'zap', hangar: 'bomb', patrolcar: 'musket', drone: 'zap' };
 /** Area hits heavy enough for a tiny camera shake. */
 /** Shots whose muzzle flash also throws a soft glow. */
 const BIG_FLASH = new Set(['ball', 'shell', 'musket', 'rocket', 'rail', 'railshot', 'laser']);
 const BIG_HIT = new Set(['ball', 'shell', 'boulder', 'rock', 'rocket', 'pot', 'sandbag', 'press']);
 /** Tower kinds whose crews turn to face their target. */
 const AIMS = new Set(['shot', 'line', 'beam']);
+/** Small missiles that fly as a spread at upgraded tiers. */
+const VOLLEY = new Set(['arrow', 'javelin', 'bolt', 'firearrow', 'axe', 'musket', 'stone', 'thorn', 'zap']);
 const TURN_RATE = 7; // rad/s, smooth turret turning (TD brief 5.2)
 const ease = (u: number) => 1 - (1 - u) * (1 - u) * (1 - u);
 /** Seconds of a tower's build animation before the tower itself drops in (the plot is marked out and scaffolded first). */
@@ -385,6 +392,8 @@ export class World {
     if (tv) tv.muzzle = this.now;
     if (this.reducedNow || !tv) return;
     const s = e.s || '';
+    this.lastTier.set(s, { lvl: tv.lvl, br: tv.branch });
+    this.launch(tv, s);
     if (BIG_FLASH.has(s) && !this.lite && !this.busy && this.parts.count < 200) { const m = this.muzzle(tv); this.parts.glow(m.x, m.y + 46, 46, s === 'ball' || s === 'shell' ? 22 : 13, s === 'laser' || s === 'pulse' || s === 'rail' || s === 'railshot' ? 'rgba(120,230,255,0.9)' : 'rgba(255,214,120,0.9)', 0.16); }
     if (s === 'rocket') { const m = this.muzzle(tv); this.parts.smoke(m.x, m.y + 46, 40, 'rgba(236,232,224,0.7)', 5, 1.1); this.parts.sparks(m.x, m.y + 30, 30, 6, '#ffd36a', 60); }
     if (s === 'musket' || s === 'ball' || s === 'shell') {
@@ -392,10 +401,38 @@ export class World {
       for (let i = 0; i < (s === 'musket' ? 1 : 3); i++) this.parts.smoke(m.x + this.parts.rnd() * 6, m.y + 46, 46 + this.parts.rnd() * 4, 'rgba(236,232,224,0.75)', s === 'musket' ? 4 : 6, 0.9);
     }
   }
+  private lastTier = new Map<string, { lvl: number; br: number }>();
+  /** Launch animation: the release puff for each missile (string twang, sling whirl, hurl dust, spray, backblast), bigger and branch-coloured with tier. */
+  private launch(tv: TVis, s: string) {
+    if (this.lite || this.busy || this.parts.count > 220) return;
+    const P = this.parts, m = this.muzzle(tv), fx = m.x, fy = m.y + 46, ca = Math.cos(tv.aim), sa = Math.sin(tv.aim), L = tv.lvl;
+    const tc = L >= 2 ? (tv.branch === 1 ? '#f08a24' : '#34b7c9') : L === 1 ? '#ffe08a' : '#ffffff';
+    switch (s) {
+      case 'arrow': case 'bolt': case 'firearrow': case 'javelin': P.add(PK.Ring, m.x, m.y, { size: 4, life: 0.22, col: 'rgba(255,255,255,0.8)', grow: 22 + L * 6 }); P.sparks(m.x, m.y, 10, 2 + L, tc, 70); break;
+      case 'stone': case 'axe': P.dust(m.x, m.y, 3, 4 + L, 'rgba(220,205,180,0.8)', 26); P.sparks(m.x, m.y, 8, 2, tc, 60); break;
+      case 'net': P.dust(m.x, m.y, 4, 5, 'rgba(240,235,220,0.8)', 28); break;
+      case 'water': for (let i = 0; i < 5 + L * 2; i++) P.add(PK.Ember, m.x, m.y, { z: 8, vz: 20 + P.rnd() * 20, vx: ca * 60 + (P.rnd() - 0.5) * 30, life: 0.3, size: 2, col: '#cfeaff', drag: 0.6 }); break;
+      case 'boulder': case 'rock': case 'pot': case 'sandbag': P.dust(fx, fy, 6 + L * 2, 8 + L * 2, 'rgba(210,190,150,0.85)', 40); P.sparks(fx, fy - 6, 10, 3, tc, 60); break;
+      case 'ball': case 'shell': case 'musket': P.sparks(m.x + ca * 6, m.y + sa * 3, 10, 6, tc === '#ffffff' ? '#ffd36a' : tc, 150); break;
+      case 'laser': case 'pulse': case 'rail': case 'railshot': case 'zap': P.add(PK.Ring, m.x, m.y, { size: 5, life: 0.25, col: 'rgba(120,230,255,0.9)', grow: 30 + L * 8 }); break;
+      case 'press': case 'signal': case 'horn': P.dust(fx, fy, 5, 8, 'rgba(250,250,250,0.85)', 40); break;
+      default: break;
+    }
+  }
   private muzzle(tv: TVis) { return { x: tv.x + Math.cos(tv.aim) * 15, y: tv.y - 46 + Math.sin(tv.aim) * 8 }; }
   private impact(k: string, x: number, y: number, burst: boolean, r: number) {
-    const P = this.parts;
+    const P = this.parts, tier = this.lastTier.get(k);
+    if (tier && tier.lvl >= 1 && !this.lite && P.count < 220) { // upgraded shots land harder: a gold ring, then branch-coloured sparks at a final
+      const col = tier.lvl >= 2 ? (tier.br === 1 ? '#f08a24' : '#34b7c9') : '#ffe08a';
+      P.add(PK.Ring, x, y - 8, { size: 8, life: 0.32, col: tier.lvl >= 2 ? hexA(col, 0.9) : 'rgba(255,224,138,0.85)', grow: 26 + tier.lvl * 12 });
+      if (tier.lvl >= 2) P.sparks(x, y - 8, 14, 6, col, 110);
+    }
     switch (k) {
+      case 'thorn': P.debris(x, y, 4, '#5f8f3a', 50, 12); P.sparks(x, y, 6, 3, '#c9e08a', 70); break;
+      case 'tar': P.dust(x, y, 6, 6, 'rgba(30,26,34,0.85)', 30); P.debris(x, y, 4, '#1e1a22', 50, 10); break;
+      case 'zap': P.sparks(x, y, 12, 4, '#9ff0ff', 110); P.add(PK.Ring, x, y - 10, { size: 5, life: 0.25, col: 'rgba(110,230,245,0.9)', grow: 22 }); break;
+      case 'bomb': P.dust(x, y, 9, 18, 'rgba(120,110,100,0.8)', 60); P.sparks(x, y, 12, 8, '#ffb84a', 130); break;
+      case 'signal': P.sparks(x, y, 14, 6, '#ff7a50', 100); break;
       case 'arrow': case 'javelin': case 'bolt': P.sparks(x, y, 14, 4, '#fff6d8', 90); P.debris(x, y, 2, '#c9a56b', 50, 14); break;
       case 'stone': P.dust(x, y, 3, 4, 'rgba(200,185,160,0.8)', 26); P.debris(x, y, 3, '#8f8a84', 60, 12); break;
       case 'musket': P.sparks(x, y, 14, 6, '#ffe08a', 120); break;
@@ -447,7 +484,7 @@ export class World {
       if (B) c.fillRect(this.vx - 4, WORLD_H, Math.min(WORLD_W, x1) - this.vx + 4, y1 - WORLD_H);
     } else { c.fillStyle = '#9dc35a'; c.fillRect(0, 0, WORLD_W, WORLD_H); }
     if (loaded(bg) && this.map) paintLandmark(c, this.era); // later eras build over the Stone Age standing stone
-    if (this.map) { c.save(); c.beginPath(); c.rect(0, 0, WORLD_W, WORLD_H); c.clip(); paintRoads(c, this.map, roadStyleFor(this.era, ERAS[this.era].road), contrast); c.restore(); }
+    if (this.map) { c.save(); c.beginPath(); c.rect(0, 0, WORLD_W, WORLD_H); c.clip(); paintRoads(c, this.map, roadStyleFor(this.era, ERAS[this.era].road), contrast, loaded(bg) ? (bg as HTMLImageElement) : undefined); c.restore(); }
     if (this.map && !contrast) paintLight(c, this.amb.night); // one soft light over painting and roads, baked here once
   }
 
@@ -605,7 +642,13 @@ export class World {
     // links
     for (const t of st.towers) if (TOWER[t.def].kind === 'support') {
       const focus = v.selected === t.id || v.linkFor === t.id || t.links.includes(v.selected);
-      for (const id of t.links) { const o = b.tower(id); if (!o) continue; c.strokeStyle = focus ? 'rgba(255,214,90,0.95)' : 'rgba(255,214,90,0.4)'; c.lineWidth = focus ? 4 : 2.5; c.setLineDash([8, 8]); c.lineDashOffset = calm ? 0 : -now * 30; c.beginPath(); c.moveTo(t.x, t.y - 30); c.quadraticCurveTo((t.x + o.x) / 2, Math.min(t.y, o.y) - 80, o.x, o.y - 30); c.stroke(); c.setLineDash([]); c.lineDashOffset = 0; }
+      for (const id of t.links) { const o = b.tower(id); if (!o) continue; c.strokeStyle = focus ? 'rgba(255,214,90,0.95)' : 'rgba(255,214,90,0.4)'; c.lineWidth = focus ? 4 : 2.5; c.setLineDash([8, 8]); c.lineDashOffset = calm ? 0 : -now * 30; c.beginPath(); c.moveTo(t.x, t.y - 30); c.quadraticCurveTo((t.x + o.x) / 2, Math.min(t.y, o.y) - 80, o.x, o.y - 30); c.stroke(); c.setLineDash([]); c.lineDashOffset = 0;
+        if (!calm) for (let k = 0; k < 2; k++) { // pulses of power run along the link from the support to the buffed tower
+          const q = (now * 0.7 + k * 0.5 + t.id * 0.13) % 1, mx = (t.x + o.x) / 2, my = Math.min(t.y, o.y) - 80, a = (1 - q) * (1 - q), bq = 2 * (1 - q) * q, cq = q * q;
+          const px = a * t.x + bq * mx + cq * o.x, py = a * (t.y - 30) + bq * my + cq * (o.y - 30);
+          c.fillStyle = 'rgba(255,236,160,0.95)'; c.beginPath(); c.arc(px, py, 4, 0, TAU); c.fill(); c.globalAlpha = 0.5; c.drawImage(glowSprite('rgb(255,214,90)'), px - 11, py - 11, 22, 22); c.globalAlpha = 1;
+        }
+      }
       if (v.linkFor === t.id) { const R = b.rangeOf(t); c.strokeStyle = 'rgba(255,214,90,0.8)'; c.lineWidth = 2; c.setLineDash([4, 6]); c.beginPath(); c.arc(t.x, t.y, R, 0, TAU); c.stroke(); c.setLineDash([]); }
     }
     this.shots(c, b, v, now);
@@ -1021,7 +1064,8 @@ export class World {
       const wcv = this.white(key, box.w, box.h);
       if (wcv) { c.globalAlpha = 0.3 * (1 - bu / 0.36); c.drawImage(wcv, -box.w * 0.32, -box.h * 1.75, box.w * 0.64, box.h * 1.1); c.globalAlpha = Math.min(1, 0.3 + bu * 2); }
     }
-    const ok = drawSprite(c, key, 0, 0, 122, 132);
+    const sk = v.skins && v.skins[t.def];
+    const ok = (sk && drawSkinSprite(c, sk, key, 0, 0, 122, 132, now, calm, this.lite, t.id)) || drawSprite(c, key, 0, 0, 122, 132);
     if (!ok) { c.fillStyle = '#8a6a4a'; c.beginPath(); c.roundRect(-30, -92, 60, 86, 8); c.fill(); }
     if (flash > 0.02 && ok) { // added light, so the tower glows brighter instead of washing out pale
       const wcv = this.white(key, box.w, box.h);
@@ -1048,6 +1092,7 @@ export class World {
     else if (t.lvl >= 1) { c.fillStyle = '#f6d36a'; c.strokeStyle = OUT; c.lineWidth = 2; star(c, t.x, top - 8, 8, 3.4); c.fill(); c.stroke(); c.fillStyle = 'rgba(255,252,225,0.85)'; c.beginPath(); c.arc(t.x - 1.5, top - 9.5, 1.8, 0, TAU); c.fill(); }
     // pennant in the player's trim colour
     if (d.kind !== 'zone') { const pk = Math.max(1, Math.min(1.7, 0.7 / this.scale)); this.pennant(c, t, v.trim, t.x + box.w * 0.36 * lvlS, t.y - 70 * lvlS + drop, now, calm, pk); }
+    if (t.lvl >= 1 || (v.skins && v.skins[t.def])) this.tierOrnaments(c, t, d, tv, v, now, box.h * sy, box.w * 0.4 * lvlS, t.y + 22 + drop, calm);
     // idle life: smoke from kilns and engines, a glow on tech towers
     if (!calm && !this.lite) this.idle(c, t, d.material, d.proj, now, top);
     // muzzle flash
@@ -1129,6 +1174,54 @@ export class World {
     if (front && g < 0.22) { // a glint runs along the front of the rim
       const q = g / 0.22, a = Math.PI * (0.05 + q * 0.9), x = t.x + Math.cos(a) * 50, y = t.y + 9 + Math.sin(a) * 18, r = 5.5 * Math.sin(q * Math.PI);
       c.fillStyle = 'rgba(255,255,240,0.95)'; sparkle(c, x, y, r, q * 2); c.fill();
+    }
+  }
+  /**
+   * Tier pieces drawn on top of the sprite so each upgrade reads at a glance (see towerTierLook): level 1 adds side braziers,
+   * a plaque shield on each flank and one extra crew; a final adds a larger gilded plaque with a branch gem, a second crew,
+   * a tall glowing spire and a turning rune ring. A registered skin may recolour or add ornaments (skins.ts).
+   */
+  private tierOrnaments(c: Ctx, t: Tower, d: (typeof TOWER)[string], tv: TVis, v: BattleView, now: number, H: number, W: number, by: number, calm: boolean) {
+    let L = towerTierLook(d, t.lvl, t.branch);
+    L = applySkin(c, d, v.skins && v.skins[t.def], t.lvl, now, L, H);
+    if (t.lvl < 1) return;
+    const fin = t.lvl >= 2, lite = this.lite, fire = !calm && now - tv.muzzle < 0.25 ? 1 - (now - tv.muzzle) / 0.25 : 0;
+    const wob = calm ? 0 : Math.sin(now * 7 + t.id);
+    for (const sd of [-1, 1]) {
+      const bx = t.x + sd * (W + 8 + (fin ? 5 : 0));
+      // brazier: post, bowl, flame
+      c.fillStyle = L.plateDark; c.strokeStyle = OUT; c.lineWidth = 1.4; c.fillRect(bx - 1.6, by - 20, 3.2, 20); c.strokeRect(bx - 1.6, by - 20, 3.2, 20);
+      c.fillStyle = L.plate; c.beginPath(); c.moveTo(bx - 6, by - 24); c.lineTo(bx + 6, by - 24); c.lineTo(bx + 3.5, by - 18); c.lineTo(bx - 3.5, by - 18); c.closePath(); c.fill(); c.stroke();
+      const fh = (fin ? 11 : 8) + (calm ? 0 : Math.sin(now * 14 + sd + t.id) * 2);
+      c.fillStyle = hexA(L.col, 0.9); c.beginPath(); c.moveTo(bx - 4, by - 24); c.quadraticCurveTo(bx - 1 + wob * 0.8, by - 24 - fh * 0.7, bx + wob, by - 24 - fh); c.quadraticCurveTo(bx + 2, by - 24 - fh * 0.5, bx + 4, by - 24); c.fill();
+      c.fillStyle = '#fff6c8'; c.beginPath(); c.ellipse(bx, by - 25, 1.8, fin ? 4 : 3, 0, 0, TAU); c.fill();
+      if (!lite && !calm) { c.globalAlpha = 0.5; c.drawImage(glowSprite(L.col), bx - 14, by - 40, 28, 28); c.globalAlpha = 1; }
+      // flank plaque: a round shield, bigger and gilded with a branch gem at a final
+      const px = t.x + sd * (W - 4), py = by - H * 0.36, r = fin ? 10 : 8;
+      c.fillStyle = L.plate; c.strokeStyle = OUT; c.lineWidth = 1.6; c.beginPath(); c.arc(px, py, r, 0, TAU); c.fill(); c.stroke();
+      c.strokeStyle = L.col; c.lineWidth = 1.6; c.beginPath(); c.arc(px, py, r - 2.4, 0, TAU); c.stroke();
+      c.fillStyle = fin ? L.col : L.rivet; c.beginPath(); c.arc(px, py, fin ? 3.2 : 2, 0, TAU); c.fill();
+      if (fin) { c.fillStyle = 'rgba(255,255,255,0.8)'; c.beginPath(); c.arc(px - 1, py - 1, 1, 0, TAU); c.fill(); }
+    }
+    // extra crew standing at the foot (towers whose crews are the weapon draw their own)
+    if (d.kind === 'shot' || d.kind === 'burst' || d.kind === 'line' || d.kind === 'beam' || d.kind === 'support') {
+      for (let i = 0; i < L.crew; i++) {
+        const sd = i === 0 ? -1 : 1, hop = fire ? Math.abs(Math.sin(fire * 3.1)) * 3 : calm ? 0 : Math.max(0, Math.sin(now * 2.1 + i * 2 + t.id)) * 1.1;
+        drawFigure(c, t.x + sd * (W * 0.62 + 6), by + 9 - hop, { role: 'crew', era: d.era, t: now, id: t.id * 3 + i, dir: tv.face * (i ? -1 : 1), moving: fire > 0, col: v.crew, col2: '#f3ead8', scale: 0.85 * this.figK, ph: fire ? (now * 2.4) % 1 : 0 });
+      }
+    }
+    if (fin) {
+      const top = by - H, sh = 20 + (calm ? 0 : Math.sin(now * 3 + t.id) * 2);
+      // spire: a gilded needle with a branch gem and a soft halo
+      c.fillStyle = '#e9cf86'; c.strokeStyle = OUT; c.lineWidth = 1.4; c.beginPath(); c.moveTo(t.x - 3, top + 2); c.lineTo(t.x, top - sh); c.lineTo(t.x + 3, top + 2); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = L.col; c.beginPath(); c.moveTo(t.x, top - sh - 7); c.lineTo(t.x + 4, top - sh - 1); c.lineTo(t.x, top - sh + 4); c.lineTo(t.x - 4, top - sh - 1); c.closePath(); c.fill(); c.stroke();
+      if (!calm) { c.globalAlpha = 0.55 + 0.25 * Math.sin(now * 4 + t.id); c.drawImage(glowSprite(L.col), t.x - 22, top - sh - 26, 44, 44); c.globalAlpha = 1; }
+      // rune ring turning round the upper body
+      if (!lite) {
+        const ry = by - H * 0.62, a0 = calm ? 0 : now * 1.4 + t.id;
+        c.strokeStyle = hexA(L.col, 0.85); c.lineWidth = 2; c.setLineDash([7, 6]); c.lineDashOffset = -a0 * 14;
+        c.beginPath(); c.ellipse(t.x, ry, W * 1.15, 10, 0, 0, TAU); c.stroke(); c.setLineDash([]); c.lineDashOffset = 0;
+      }
     }
   }
   /** The stepped dais under an upgraded tower: a stone step for level 1, a gilded one edged in the branch colour for a final. */
@@ -1378,8 +1471,8 @@ export class World {
     switch (L.motion) {
       case 'walk': case 'stomp': case 'hop': if (!moving) return -1; u = frac(ev.ph); break;
       case 'ride': case 'glide': u = frac(now * (moving ? 1.5 : 0.5) + e.id * 0.37); break;
-      case 'hover': u = frac(now * 0.5 + e.id * 0.37); break;
-      default: u = frac(now * 0.32 + e.id * 0.37);
+      case 'hover': u = frac(now * 1.1 + e.id * 0.37); break;
+      default: u = frac(now * 0.5 + e.id * 0.37);
     }
     return Math.floor(u * RIG_FRAMES) % RIG_FRAMES;
   }
@@ -1704,8 +1797,9 @@ export class World {
   // ── projectiles and beams ─────────────────────────────────────────────────
   private shots(c: Ctx, b: Battle, v: BattleView, now: number) {
     const lag = (1 - v.alpha) * DT;
-    for (const sh of b.st.shots) {
-      if (sh.k === 'signal') continue;
+    const vis = this.ambientShots(b, now), all = vis.length ? [...b.st.shots, ...vis] : b.st.shots;
+    for (const sh of all) {
+
       const u = Math.max(0, Math.min(1, (sh.t - lag) / sh.dur));
       const src = b.tower(sh.from);
       const lvl = src ? src.lvl : 0, br = src ? src.branch : -1;
@@ -1721,6 +1815,10 @@ export class World {
         c.strokeStyle = sh.k === 'pulse' ? `rgba(110,230,245,${0.3 + u * 0.6})` : `rgba(255,255,255,${0.3 + u * 0.6})`; c.lineWidth = 2;
         c.beginPath(); c.arc(sh.tx, sh.ty, R, 0, TAU); c.stroke();
         c.fillStyle = sh.k === 'pulse' ? `rgba(110,230,245,${0.12 * u})` : `rgba(255,255,255,${0.14 * u})`; c.beginPath(); c.arc(sh.tx, sh.ty, R * u, 0, TAU); c.fill();
+        { // the projectile itself: an energy orb or a steam ball travelling from the tower to the drop point
+          const ox = sh.x + (sh.tx - sh.x) * u, oy = sh.y + (sh.ty - sh.y) * u - Math.sin(u * Math.PI) * (sh.k === 'press' ? 40 : 14), cl = sh.k === 'pulse' ? '110,230,245' : lvl >= 2 ? BRANCH_RGB[Math.max(0, br)] : '245,245,245', rr = (6 + lvl * 1.6) * big;
+          c.fillStyle = `rgba(${cl},0.35)`; c.beginPath(); c.arc(ox, oy, rr * 1.9, 0, TAU); c.fill(); c.fillStyle = `rgba(${cl},0.95)`; c.beginPath(); c.arc(ox, oy, rr, 0, TAU); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(ox, oy, rr * 0.4, 0, TAU); c.fill();
+        }
         continue;
       }
       const pos = (q: number) => {
@@ -1738,12 +1836,12 @@ export class World {
       if (sh.k === 'rock' || sh.k === 'boulder' || sh.k === 'pot' || sh.k === 'sandbag' || sh.k === 'rocket') { // landing shadow
         const tx = sh.tx, ty = sh.ty; c.fillStyle = 'rgba(30,20,40,0.28)'; c.beginPath(); c.ellipse(tx, ty, (14 * u + 4) * big, (6 * u + 2) * big, 0, 0, TAU); c.fill();
       }
-      if (lvl >= 2 && !this.reducedNow) { const col = BRANCH[Math.max(0, br)]; c.fillStyle = hexA(col, 0.35); c.beginPath(); c.arc(p.x, p.y, 9 * big, 0, TAU); c.fill(); }
+      if (lvl >= 1 && !this.reducedNow) { const col = lvl >= 2 ? BRANCH[Math.max(0, br)] : '#ffe08a'; c.fillStyle = hexA(col, lvl >= 2 ? 0.35 : 0.28); c.beginPath(); c.arc(p.x, p.y, (lvl >= 2 ? 9 : 6.5) * big, 0, TAU); c.fill(); if (lvl >= 2 && !this.lite) { c.globalAlpha = 0.5; c.drawImage(glowSprite(col), p.x - 16 * big, p.y - 16 * big, 32 * big, 32 * big); c.globalAlpha = 1; } }
       // trail
       if (!this.reducedNow && u > 0.02) {
-        const tc = sh.k === 'pot' || sh.k === 'firearrow' ? 'rgba(255,170,60,' : sh.k === 'rocket' ? 'rgba(255,214,110,' : sh.k === 'water' ? 'rgba(150,205,250,' : sh.k === 'ball' || sh.k === 'boulder' || sh.k === 'rock' || sh.k === 'stone' ? 'rgba(235,228,215,' : sh.k === 'musket' || sh.k === 'shell' ? 'rgba(255,236,170,' : 'rgba(255,255,255,';
+        const tc = lvl >= 2 ? `rgba(${BRANCH_RGB[Math.max(0, br)]},` : sh.k === 'pot' || sh.k === 'firearrow' ? 'rgba(255,170,60,' : sh.k === 'rocket' ? 'rgba(255,214,110,' : sh.k === 'water' ? 'rgba(150,205,250,' : sh.k === 'ball' || sh.k === 'boulder' || sh.k === 'rock' || sh.k === 'stone' ? 'rgba(235,228,215,' : sh.k === 'musket' || sh.k === 'shell' ? 'rgba(255,236,170,' : 'rgba(255,255,255,';
         c.lineCap = 'round';
-        for (let i = 1; i <= 4; i++) { const qa = pos(Math.max(0, u - i * 0.035)), qb = pos(Math.max(0, u - (i - 1) * 0.035)); c.strokeStyle = tc + (0.5 * (1 - i / 5)) + ')'; c.lineWidth = (sh.k === 'ball' || sh.k === 'boulder' ? 5 : 2.6) * big * (1 - i / 6); c.beginPath(); c.moveTo(qa.x, qa.y); c.lineTo(qb.x, qb.y); c.stroke(); }
+        const nT = 4 + lvl * 2; for (let i = 1; i <= nT; i++) { const qa = pos(Math.max(0, u - i * 0.035)), qb = pos(Math.max(0, u - (i - 1) * 0.035)); c.strokeStyle = tc + ((lvl >= 2 ? 0.7 : 0.5) * (1 - i / (nT + 1))) + ')'; c.lineWidth = (sh.k === 'ball' || sh.k === 'boulder' ? 5 : 2.6) * big * (1 - i / (nT + 2)); c.beginPath(); c.moveTo(qa.x, qa.y); c.lineTo(qb.x, qb.y); c.stroke(); }
       }
       const x = p.x, y = p.y;
       // trail particles: smoke behind cannonballs and boulders, embers behind fire
@@ -1753,7 +1851,34 @@ export class World {
         else if (sh.k === 'firearrow' || sh.k === 'pot') P.add(PK.Ember, x, y + 20, { z: 20, vz: 16, vx: (P.rnd() - 0.5) * 18, life: 0.42, size: 1.9, col: P.rnd() < 0.5 ? '#ffb040' : '#ff7a2a', drag: 1 });
         else if (sh.k === 'water' && P.rnd() < 0.5) P.add(PK.Ember, x, y + 10, { z: 10, vz: -20, vx: (P.rnd() - 0.5) * 24, g: 200, life: 0.35, size: 1.6, col: '#cfeaff', drag: 0.5 });
       }
+      const nv = lvl >= 1 && VOLLEY.has(sh.k) && !this.lite ? 1 + lvl : 1; // more missiles per shot at higher tiers
+      for (let vi = 0; vi < nv; vi++) {
+      const x = vi ? pos(Math.max(0, u - vi * 0.05)).x + Math.cos(ang + 1.57) * (vi % 2 ? 6 : -6) : p.x, y = vi ? pos(Math.max(0, u - vi * 0.05)).y + Math.sin(ang + 1.57) * (vi % 2 ? 6 : -6) : p.y;
+      if (vi && u < vi * 0.05) continue;
       switch (sh.k) {
+        case 'thorn': { // a barbed green spike
+          c.save(); c.translate(x, y); c.rotate(ang); c.scale(big, big);
+          c.fillStyle = '#5f8f3a'; c.strokeStyle = OUT; c.lineWidth = 1.2; c.beginPath(); c.moveTo(7, 0); c.lineTo(-3, -3); c.lineTo(-2, 0); c.lineTo(-3, 3); c.closePath(); c.fill(); c.stroke();
+          c.fillStyle = '#c9e08a'; c.fillRect(-1, -0.7, 5, 1.4); c.restore(); break;
+        }
+        case 'tar': { // a lobbed blob of black tar with a drip
+          const r = 6 * big; c.fillStyle = '#1e1a22'; c.strokeStyle = OUT; c.lineWidth = 1.2; c.beginPath(); c.ellipse(x, y, r, r * 0.85, 0, 0, TAU); c.fill(); c.stroke();
+          c.beginPath(); c.ellipse(x - 1, y + r * 0.9 + (this.reducedNow ? 0 : Math.sin(now * 14) * 1), 1.8, 3, 0, 0, TAU); c.fill();
+          c.fillStyle = 'rgba(255,255,255,0.4)'; c.beginPath(); c.arc(x - r * 0.35, y - r * 0.35, r * 0.25, 0, TAU); c.fill(); break;
+        }
+        case 'bomb': { // a finned bomb dropped from a plane
+          c.save(); c.translate(x, y); c.rotate(ang + 1.2); c.scale(big, big);
+          c.fillStyle = '#3b4048'; c.strokeStyle = OUT; c.lineWidth = 1.3; c.beginPath(); c.ellipse(0, 0, 7, 3.6, 0, 0, TAU); c.fill(); c.stroke();
+          c.fillStyle = '#c2372f'; c.beginPath(); c.moveTo(-6, 0); c.lineTo(-10, -4); c.lineTo(-8, 0); c.lineTo(-10, 4); c.closePath(); c.fill(); c.restore(); break;
+        }
+        case 'zap': case 'pulse': case 'press': case 'signal': { // pulse bolt, energy orb, steam ball, flare
+          const col = sh.k === 'zap' || sh.k === 'pulse' ? '110,230,245' : sh.k === 'press' ? '245,245,245' : '255,120,80', r = (sh.k === 'zap' ? 3.2 : 6.5) * big;
+          c.fillStyle = `rgba(${col},0.35)`; c.beginPath(); c.arc(x, y, r * 2, 0, TAU); c.fill();
+          c.fillStyle = `rgba(${col},0.95)`; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+          c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, r * 0.45, 0, TAU); c.fill();
+          if (sh.k === 'zap') { c.strokeStyle = `rgba(${col},0.9)`; c.lineWidth = 2.4; c.lineCap = 'round'; c.beginPath(); c.moveTo(x - Math.cos(ang) * 12, y - Math.sin(ang) * 12); c.lineTo(x, y); c.stroke(); }
+          break;
+        }
         case 'arrow': case 'javelin': {
           const L = (sh.k === 'arrow' ? 13 : 18) * big;
           c.save(); c.translate(x, y); c.rotate(ang);
@@ -1842,7 +1967,36 @@ export class World {
           if (sh.k === 'boulder' || sh.k === 'rock' || sh.k === 'stone') { const a = this.reducedNow ? 0 : now * (sh.k === 'stone' ? 16 : 9) + sh.from; c.strokeStyle = 'rgba(60,50,40,0.6)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6); c.lineTo(x + Math.cos(a + 2) * r * 0.4, y + Math.sin(a + 2) * r * 0.4); c.stroke(); }
         }
       }
+      }
     }
+  }
+  private ambLast = new Map<number, number>();
+  private vshots: { k: string; x: number; y: number; tx: number; ty: number; at: number; dur: number; from: number }[] = [];
+  /**
+   * Visual-only missiles for towers that never shoot in the sim: traps, blockers and patrols hurl a period-matched
+   * missile at the first enemy in reach. Uses wall-clock phase only (no sim state, no sim RNG) and returns Shot-shaped records.
+   */
+  private ambientShots(b: Battle, now: number) {
+    const out: { k: string; x: number; y: number; tx: number; ty: number; t: number; dur: number; id: number; from: number; dmg: number; burst: boolean; n: number; vis: boolean }[] = [];
+    if (this.reducedNow) { this.vshots.length = 0; return out; }
+    const st = b.st;
+    if (st.phase === 'wave' && this.vshots.length < 20) for (const t of st.towers) {
+      const k = AMBIENT[t.def]; if (!k) continue;
+      const per = (this.busy ? 1.6 : 1.1) * (t.lvl >= 1 ? 0.85 : 1), idx = Math.floor(now / per + t.id * 0.37);
+      if (this.ambLast.get(t.id) === idx) continue;
+      this.ambLast.set(t.id, idx);
+      const R = Math.max(60, b.rangeOf(t) || 110); let best: Enemy | null = null, bd = R * R;
+      for (const e of st.enemies) { if (e.hp <= 0) continue; const dx = e.x - t.x, dy = e.y - t.y, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; best = e; } }
+      if (!best) continue;
+      const dist = Math.sqrt(bd), g = t.pats && t.pats[0] && TOWER[t.def].kind === 'patrol' ? t.pats[0] : null;
+      const ox = g ? g.x : t.x, oy = g ? g.y - 14 : t.y - 40;
+      this.vshots.push({ k, x: ox, y: oy, tx: best.x, ty: best.y, at: now, dur: Math.max(0.12, dist / (k === 'musket' ? 900 : k === 'zap' ? 800 : 480)), from: t.id });
+      const tv = this.tvis.get(t.id); if (tv) tv.muzzle = now;
+    }
+    this.vshots = this.vshots.filter((q) => { if (now - q.at < q.dur) return true; this.impact(q.k, q.tx, q.ty, false, 0); return false; });
+    const lag = (1 - 1) * DT; void lag;
+    for (const q of this.vshots) out.push({ k: q.k, x: q.x, y: q.y, tx: q.tx, ty: q.ty, t: now - q.at, dur: q.dur, id: 0, from: q.from, dmg: 0, burst: false, n: 0, vis: true });
+    return out;
   }
   private beamsDraw(c: Ctx, b: Battle, now: number) {
     for (const [id, bm] of this.beams) {
@@ -2011,6 +2165,11 @@ export class World {
           if (rail) { c.strokeStyle = `rgba(80,210,255,${inv * 0.4})`; c.lineWidth = 16 * inv + 2; c.beginPath(); c.moveTo(f.x, f.y); c.lineTo(f.a!, f.b!); c.stroke(); }
           c.strokeStyle = rail ? `rgba(160,240,255,${inv})` : `rgba(240,230,200,${inv})`; c.lineWidth = rail ? 6 * inv + 1 : 3; c.beginPath(); c.moveTo(f.x, f.y); c.lineTo(f.a!, f.b!); c.stroke();
           if (rail) { c.strokeStyle = `rgba(255,255,255,${inv})`; c.lineWidth = 1.5; c.stroke(); }
+          else if (f.s === 'bolt') { // a heavy ballista bolt streaks along the line with a wake
+            const q = Math.min(1, u * 3), ex = f.x + (f.a! - f.x) * q, ey = f.y + (f.b! - f.y) * q, an = Math.atan2(f.b! - f.y, f.a! - f.x);
+            c.save(); c.translate(ex, ey); c.rotate(an); c.strokeStyle = OUT; c.lineWidth = 5; c.beginPath(); c.moveTo(-22, 0); c.lineTo(0, 0); c.stroke(); c.strokeStyle = '#8a6a45'; c.lineWidth = 3; c.stroke();
+            c.fillStyle = '#c9ced6'; c.beginPath(); c.moveTo(8, 0); c.lineTo(0, -4); c.lineTo(0, 4); c.closePath(); c.fill(); c.strokeStyle = OUT; c.lineWidth = 1; c.stroke(); c.fillStyle = '#2f5fd0'; c.fillRect(-24, -3, 5, 6); c.restore();
+          }
           break;
         }
         case 'stun': case 'snare': case 'block': c.strokeStyle = `rgba(255,243,160,${inv})`; c.lineWidth = 2.5; c.beginPath(); c.arc(f.x, f.y - 14, 8 + u * 10, 0, TAU); c.stroke(); break;

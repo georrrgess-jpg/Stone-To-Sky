@@ -1,9 +1,9 @@
 // App shell: owns the save, the canvas world, the frame loop and screen switching.
 import type { EraId } from './types';
 import { audio, audioDebug, audioSeekEnd, audioSfxMeter, ERA_SHOT_SFX, SfxName, SfxOpts } from './audio';
-import { ERA_COLOR, FINISH_COLOR, MAP_ERA } from './data/eras';
+import { ERA_COLOR, MAP_ERA } from './data/eras';
 import { MAPS, fullRiverCamp, BuiltMap, savedSitesFit, validateMaps } from './data/maps';
-import { SAVE_KEY, Save, cleared, equippedIn, loadSave, persist, interruptedReveal } from './meta/save';
+import { SAVE_KEY, Save, cleared, loadSave, persist, interruptedReveal } from './meta/save';
 import { INSERTED_ERAS } from './types';
 import { ERA_NAME } from './strings';
 import { World } from './render/world';
@@ -153,8 +153,8 @@ export class App {
     el.style.top = Math.round(top + 8) + 'px';
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, ms);
   }
-  trim(era: EraId): string { return FINISH_COLOR[equippedIn(this.save, era, 'trim')] || ERA_COLOR[era].trim; }
-  crew(era: EraId): string { return FINISH_COLOR[equippedIn(this.save, era, 'crew')] || ERA_COLOR[era].crew; }
+  trim(era: EraId): string { return ERA_COLOR[era].trim; }
+  crew(era: EraId): string { return ERA_COLOR[era].crew; }
 
   // ── screens ────────────────────────────────────────────────────────────────
   private show(s: Screen) {

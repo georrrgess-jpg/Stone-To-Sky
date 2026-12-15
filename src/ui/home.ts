@@ -3,11 +3,11 @@ import type { EraId } from '../types';
 import { logoCanvas, titleFonts } from './logo';
 import { ERA_ORDER } from '../types';
 import type { App, Screen } from '../app';
-import { ERAS, ENEMY, ITEM, MAP_ERA, itemsOfEra } from '../data/eras';
+import { ERAS, ENEMY, ITEM, MAP_ERA } from '../data/eras';
 import { MAPS, WORLD_H, WORLD_W, isOpenGround } from '../data/maps';
 import { STAMP_DECOR } from '../data/challenges';
 import { TOWER } from '../data/towers';
-import { chestSources, chestsReady, cleared, eraIsNew, eraOpen, eraStars, hasBadge, isEquipped, mapOpen, markEraSeen, nextStoryMap, rosterFor } from '../meta/save';
+import { chestSources, chestsReady, cleared, eraIsNew, eraOpen, eraStars, hasBadge, mapOpen, markEraSeen, nextStoryMap, rosterFor } from '../meta/save';
 import { ruleKeys } from './battle';
 import { ValleyProp, ValleyView } from '../render/world';
 import { spriteEl } from '../render/assets';
@@ -19,6 +19,7 @@ import { eraPerkLines, harvestIcon, openBuilder, vbIcon } from './builder';
 import { PLOTS, PlotId, builderNews, dayKey, plotKey, plotLevel, withPerks } from '../meta/valley';
 import type { ValleyPlot } from '../render/world';
 import { Tips } from './tips';
+import { Tour, TourId, takeTour, tourSeen } from './tour';
 
 const NODE: [number, number][] = [[660, 452], [352, 330], [486, 612], [934, 522], [1300, 610]];
 /** The story path between district markers: arrival → either district → meeting map → finale. */
@@ -101,6 +102,8 @@ export class HomeScreen implements Screen {
   private view!: ValleyView;
   private E: Record<string, HTMLElement> = {};
   tips: Tips;
+  tour: Tour | null = null;
+  private touring = false;
   private offKey: () => void;
   /** plots built or upgraded since the valley was last shown: they play their build animation on return */
   private fresh = new Set<string>();
@@ -131,7 +134,7 @@ export class HomeScreen implements Screen {
     if (open) this.open(open);
     else if (!app.save.settings.reduced) { this.el.classList.add('enter'); setTimeout(() => { this.el.classList.remove('enter'); this.place(); }, 1600); }
   }
-  destroy() { this.offKey(); this.tips.hide(); }
+  destroy() { this.offKey(); this.tips.hide(); this.tour?.end(); }
   /** Esc closes the top-most thing: a sheet over a page, then the page or briefing. */
   private key(e: KeyboardEvent) {
     if (e.key !== 'Escape' || document.querySelector('.reveal-host')) return;
@@ -152,6 +155,18 @@ export class HomeScreen implements Screen {
     this.app.world.setView(this.era, { x: 0, y: 0, w: WORLD_W, h: WORLD_H }, null, side ? { l: dock.right - ui.left, t: 0, r: 0, b: 0 } : { l: 0, t: 0, r: 0, b: ui.bottom - dock.top });
     this.place();
     this.tips.place();
+    this.tour?.place();
+  }
+  /** Run a guided tour over the valley (first run, or replayed from Help). */
+  runTour(id: TourId) {
+    if (this.tour || this.touring) return;
+    this.touring = true;
+    if (!this.host.classList.contains('hidden')) this.close();
+    setTimeout(() => {
+      if (!this.el.isConnected || this.tour) { this.touring = false; return; }
+      const tr = new Tour(this.app, this.el, id, () => { this.tour = null; this.touring = false; }, this.el);
+      this.tour = tr; tr.start();
+    }, this.app.save.settings.reduced ? 0 : 260);
   }
   frame(now: number, dt: number) {
     this.app.world.drawValley(this.view, now, dt);
@@ -281,15 +296,7 @@ export class HomeScreen implements Screen {
     const sprites = BUILDING(era);
     // the third district's building stands just below the Houses plot: tall ones (Sun Mirror, Sky Guard) are kept lower so they stay clear
     e.maps.forEach((id, i) => { if (cleared(s, id)) props.push({ key: sprites[i], x: NODE[i][0], y: NODE[i][1] - 6, w: i === 4 ? 170 : 124, h: i === 4 ? 160 : i === 2 ? 92 : 118, glow: i === 4 }); });
-    const sp = findSpots(era);
-    const owned = s.chests[era].owned;
-    let slot = 0; // finds on display take the spots in order
-    itemsOfEra(era).forEach((it) => {
-      if (!owned.includes(it.id) || slot >= sp.length) return;
-      if (it.kind !== 'civic' && it.kind !== 'landmark' && !isEquipped(s, it.id)) return;
-      const i = slot++;
-      props.push({ key: 'item_' + it.id, x: sp[i][0], y: sp[i][1], w: it.kind === 'landmark' ? 150 : 92, h: it.kind === 'landmark' ? 150 : 92, glow: it.kind === 'landmark', bob: it.slot === 'boat' });
-    });
+    // chest finds are tower skins now (worn in battle), so no scenery is placed for them
     const decor = STAMP_DECOR.slice(0, Math.floor(s.weekly.stamps.length / 4));
     // Valley Builder buildings (fresh ones rise with dust when the valley comes back into view)
     const plots: ValleyPlot[] = [];
@@ -388,6 +395,9 @@ export class HomeScreen implements Screen {
   private homeTips() {
     if (!this.host.classList.contains('hidden') || !this.el.isConnected) return;
     const s = this.app.save;
+    if (this.touring) return;
+    if (takeTour('valley')) { this.runTour('valley'); return; }
+    if (!this.app.auto && !tourSeen(this.app, 'valley') && !cleared(s, 'river_camp') && !this.tour) { this.runTour('valley'); return; }
     if (chestsReady(s) > 0) this.tips.show({ id: 'chests', anchor: () => this.E.dock.querySelector('[data-tab="chests"]') });
     else if (builderNews(s, dayKey(Date.now())) > 0 && s.valley.harvest > 0) this.tips.show({ id: 'builder', anchor: () => this.E.dock.querySelector('[data-tab="build"]') });
   }

@@ -67,6 +67,17 @@ export const EARLY_WAVE_HP = [0.65, 0.8, 0.95];
 /** Boats set out at least this far apart (world px per unit of size), so a fleet reads as separate hulls, not one stack. */
 export const BOAT_GAP = 60;
 
+/**
+ * Difficulty settings (optional BattleConfig.difficulty; absent = normal, so old saves and tests are unchanged).
+ * Shares multiply enemy toughness, starting supplies, wave grants (and the early-call bonus) and gate health.
+ */
+export type Difficulty = 'easy' | 'normal' | 'hard';
+export const DIFFICULTY: Record<Difficulty, { hp: number; start: number; grant: number; health: number }> = {
+  easy: { hp: 0.88, start: 1.15, grant: 1.1, health: 1.4 },
+  normal: { hp: 1, start: 1, grant: 1, health: 1 },
+  hard: { hp: 1.12, start: 0.95, grant: 0.95, health: 0.8 },
+};
+
 /** How enemy toughness grows from era to era (income and tower power grow with it). */
 export const ERA_HP: Record<EraId, number> = { stone: 1, bronze: 1.1, ancient: 1.2, norse: 1.27, middle: 1.35, renaissance: 1.4, sail: 1.45, steam: 1.6, jazz: 1.7, modern: 1.8, future: 2.2 };
 export const ERA_ECON: Record<EraId, { start: number; grant: number }> = {
@@ -75,33 +86,17 @@ export const ERA_ECON: Record<EraId, { start: number; grant: number }> = {
 };
 
 const TIER_OF_INDEX: Tier[] = ['common', 'common', 'common', 'common', 'common', 'rare', 'rare', 'rare', 'rare', 'epic', 'epic', 'legendary'];
-/** Display slot per item index. Finishes that change battle visuals are 'trim' (tower pennants) and 'crew' (blocking crews). */
-const SLOTS: Record<EraId, string[]> = {
-  stone: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'fence', 'roof', 'crew', 'scene1', 'scene2', 'landmark'],
-  bronze: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'craft', 'crew', 'boat', 'scene1', 'scene2', 'landmark'],
-  ancient: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'crew', 'roof', 'arch', 'scene1', 'scene2', 'landmark'],
-  norse: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'boat', 'trim', 'roof', 'crew', 'scene1', 'scene2', 'landmark'],
-  middle: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'crew', 'craft', 'roof', 'scene1', 'scene2', 'landmark'],
-  renaissance: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'boat', 'crew', 'craft', 'scene1', 'scene2', 'landmark'],
-  sail: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'craft', 'crew', 'trim', 'boat', 'scene1', 'scene2', 'landmark'],
-  steam: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'craft', 'trim', 'crew', 'roof', 'scene1', 'scene2', 'landmark'],
-  jazz: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'craft', 'stage', 'boat', 'scene1', 'scene2', 'landmark'],
-  modern: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'craft', 'roof', 'boat', 'scene1', 'scene2', 'landmark'],
-  future: ['civic1', 'civic2', 'civic3', 'civic4', 'civic5', 'trim', 'craft', 'boat', 'crew', 'scene1', 'scene2', 'landmark'],
-};
-/** Colour a finish gives to pennants / crews in battle. */
-export const FINISH_COLOR: Record<string, string> = {
-  stone_5: '#d8432e', stone_8: '#4f9a4a', bronze_5: '#c98a2b', bronze_7: '#d8432e', ancient_5: '#f4efe6', ancient_6: '#2f6fd0',
-  middle_5: '#2f6fd0', middle_6: '#e8b021', sail_7: '#d9a441', sail_6: '#2f5fd0', steam_6: '#b5432e', steam_7: '#2f6fd0',
-  modern_5: '#e8452e', future_5: '#f6f3ee', future_8: '#f08a24',
-  norse_6: '#c8432e', norse_8: '#8a6a4a', renaissance_5: '#d98a7a', renaissance_7: '#2f5fd0', jazz_5: '#2a9d8f',
-};
+/** Which towers skin `index` dresses: 0-3 one common each, 4 the whole age, 5-8 one rare each, 9-10 a pair each, 11 the whole age. */
+export function skinTowers(era: EraId, i: number): string[] {
+  const e = ERAS[era], all = [...e.towers, e.support];
+  return i === 4 || i === 11 ? all : i < 4 ? [e.towers[i]] : i < 9 ? [e.towers[i - 5]] : i === 9 ? e.towers.slice(0, 2) : e.towers.slice(2, 4);
+}
 
 export const ITEMS: ItemDef[] = [];
 for (const era of ERA_ORDER) {
   for (let i = 0; i < 12; i++) {
     const tier = TIER_OF_INDEX[i];
-    ITEMS.push({ id: `${era}_${i}`, era, tier, index: i, slot: SLOTS[era][i], kind: tier === 'common' ? 'civic' : tier === 'rare' ? 'finish' : tier === 'epic' ? 'scene' : 'landmark' });
+    ITEMS.push({ id: `${era}_${i}`, era, tier, index: i, slot: 'skin', towers: skinTowers(era, i), kind: tier === 'common' ? 'civic' : tier === 'rare' ? 'finish' : tier === 'epic' ? 'scene' : 'landmark' });
   }
 }
 export const ITEM: Record<string, ItemDef> = Object.fromEntries(ITEMS.map((i) => [i.id, i]));

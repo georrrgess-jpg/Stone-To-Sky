@@ -8,14 +8,17 @@ import { TOWER } from '../data/towers';
 import { MAPS } from '../data/maps';
 import {
   Pending, Save, chestOdds, chestSources, cleared, equip, eraIsNew, eraOpen, eraseSave, eraStars, hasBadge, hasBanner, interruptedReveal, isEquipped, isPick,
-  liveRandom, markViewed, newSave, openChest, runsOpen, startRun, unowned,
+  liveRandom, markViewed, newSave, openChest, runsOpen, startRun, unowned, equipOn, skinOf, skinsFor,
 } from '../meta/save';
-import { bgPath, spriteEl, spriteRect, image } from '../render/assets';
+import { bgPath, spriteEl, spriteRect, image, towerSprite } from '../render/assets';
+import { skinPreview } from '../render/skinart';
 import { ERA_LANDMARK, ERA_NAME, ROLE_TEXT, finalLine, finalName, itemName, itemPlace, mapName, t, towerLine, towerName } from '../strings';
 import { roleBadges } from '../sim/battle';
 import { TIER_COLOR, chestSVG, playReveal, tierSymbol } from './chestart';
 import { altBoss, badgeIcons, btn, clear, foeName, h, icon, roleChip, roleTag, scrollTabs, setSkin, showOnTab, towerRoles } from './dom';
 import type { HomeScreen } from './home';
+import { deltaChips } from './battle';
+import { TOURS, TourId, queueTour, tourSeen } from './tour';
 
 /** A menu page: back button, the title ribbon with one line saying what the page is for, then the scrolling body.
  *  The page carries a soft drift of era-coloured motes behind its content (CSS only, off with reduced motion). */
@@ -73,12 +76,34 @@ export function openTowers(home: HomeScreen, era?: EraId) {
 }
 
 // ── Chests ───────────────────────────────────────────────────────────────────
-function itemArt(id: string, w: number, hgt: number): HTMLElement { return spriteEl('item_' + id, w, hgt); }
+/** A skin on the first tower it fits, live (animated while on screen). */
+function itemArt(id: string, w: number, hgt: number): HTMLElement { return skinPreview(ITEM[id].towers[0], id, w, hgt); }
 function miniature(id: string): HTMLElement {
-  const cv = h('canvas', { width: 480, height: 360, style: 'width:100%;height:100%;object-fit:contain;display:block' });
-  const r = spriteRect('item_' + id);
-  if (r) { const im = image(r.sheet); const draw = () => { const k = Math.min(440 / r.w, 330 / r.h); cv.getContext('2d')!.drawImage(im, r.x, r.y, r.w, r.h, 240 - (r.w * k) / 2, 350 - r.h * k, r.w * k, r.h * k); }; if (im.complete) draw(); else im.addEventListener('load', draw, { once: true }); }
+  const cv = skinPreview(ITEM[id].towers[0], id, 480, 360);
+  cv.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block';
   return cv;
+}
+const TIER_FX: Record<Tier, string> = { common: 'sk.d.common', rare: 'sk.d.rare', epic: 'sk.d.epic', legendary: 'sk.d.legendary' };
+/** Tower Skins: every tower of an age with the skin it wears; tap a skin to wear it on that tower. */
+function openLoadout(home: HomeScreen, cur: EraId, done: () => void) {
+  const app = home.app, s = app.save, e = ERAS[cur];
+  const body = h('div', { class: 'col lo-list' });
+  const sheet = h('div', { class: 'overlay center', onclick: (ev: Event) => { if (ev.target === sheet) { sheet.remove(); done(); } } }, h('div', { class: 'sheet loadout', role: 'dialog' },
+    h('div', { class: 'sheet-title' }, t('sk.loadout'), h('small', null, t('sk.pick'))), body, h('div', { class: 'row end' }, btn(t('close'), 'primary', () => { sheet.remove(); done(); }, 'check'))));
+  const paint = () => {
+    clear(body);
+    for (const tw of [...e.towers, e.support]) {
+      const worn = skinOf(s, tw), owned = skinsFor(s, tw);
+      const opt = (id: string) => h('button', { class: 'lo-opt t-' + (id ? ITEM[id].tier : 'plain') + (worn === id ? ' on' : ''), type: 'button', title: id ? itemName(cur, ITEM[id].index) : t('sk.plain'), onclick: () => { equipOn(s, tw, id); app.persist(); app.sfx('equip'); paint(); } },
+        skinPreview(tw, id, 52, 52, 2, true), h('small', null, id ? itemName(cur, ITEM[id].index) : t('sk.plain')));
+      body.append(h('div', { class: 'lo-row t-' + (worn ? ITEM[worn].tier : 'plain') },
+        h('div', { class: 'lo-big' }, skinPreview(tw, worn, 104, 96)),
+        h('div', { class: 'lo-info' }, h('b', null, towerName(tw)), h('small', null, worn ? itemName(cur, ITEM[worn].index) : t('sk.plain')),
+          h('div', { class: 'lo-opts' }, opt(''), owned.map((i) => opt(i.id))))));
+    }
+  };
+  paint();
+  home.host.append(sheet);
 }
 const ERA_MAT: Partial<Record<EraId, 'wood' | 'clay' | 'stone' | 'iron' | 'steel' | 'tech'>> = { stone: 'stone', bronze: 'clay', ancient: 'stone', norse: 'iron', middle: 'iron', renaissance: 'wood', sail: 'wood', steam: 'steel', modern: 'steel', jazz: 'iron', future: 'tech' };
 const TIER_SFX: Record<Tier, 'chest_common' | 'chest_rare' | 'chest_epic' | 'chest_legend'> = { common: 'chest_common', rare: 'chest_rare', epic: 'chest_epic', legendary: 'chest_legend' };
@@ -100,7 +125,7 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
     app.ui.append(host);
     audio.duck(2.2);
     const ctl = playReveal(host, {
-      era: cur, tier: it.tier, miniature: miniature(it.id), itemName: itemName(cur, it.index), tierName: t(it.tier), destination: itemPlace(cur, it.index) + (ERAS[cur].maps.some((m) => cleared(s, m)) ? '' : ' ' + t('willAppear')),
+      era: cur, tier: it.tier, miniature: miniature(it.id), itemName: itemName(cur, it.index), tierName: t(it.tier), destination: itemPlace(cur, it.index) + '. ' + t(TIER_FX[it.tier]),
       labels: { skip: t('skip'), equip: t('equip'), later: t('later') }, reducedMotion: s.settings.reduced,
       onBeat: (beat) => {
         if (beat === 'drop') app.sfx('place', { vol: 1.15, material: ERA_MAT[cur] || 'wood' });
@@ -157,9 +182,9 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
     const it = ITEM[id], own = c.owned.includes(id);
     const sheet = h('div', { class: 'overlay center', onclick: (ev: Event) => { if (ev.target === sheet) sheet.remove(); } }, h('div', { class: 'sheet item', role: 'dialog' },
       h('div', { class: 'item-art t-' + it.tier + (own ? '' : ' missing') }, itemArt(id, 170, 150)),
-      h('div', { class: 'col' }, h('div', { class: 'sheet-title' }, itemName(cur, it.index), h('small', { style: 'color:' + TIER_COLOR[it.tier] }, t(it.tier))), h('small', { class: 'label' }, t('ch.where')), h('p', null, itemPlace(cur, it.index)),
+      h('div', { class: 'col' }, h('div', { class: 'sheet-title' }, itemName(cur, it.index), h('small', { style: 'color:' + TIER_COLOR[it.tier] }, t(it.tier))), h('small', { class: 'label' }, t('ch.where')), h('p', null, itemPlace(cur, it.index)), h('p', { class: 'muted fx-line' }, t(TIER_FX[it.tier])), h('div', { class: 'fits' }, it.towers.map((tw) => h('div', { class: 'fit' }, skinPreview(tw, id, 78, 72), h('small', null, towerName(tw))))),
         h('div', { class: 'row wrap' },
-          own && it.kind !== 'civic' ? btn(isEquipped(s, id) ? t('unequip') : t('equip'), 'primary', () => { equip(s, id, !isEquipped(s, id)); app.persist(); app.sfx('equip'); sheet.remove(); again(); }, 'check') : null,
+          own ? btn(isEquipped(s, id) ? t('unequip') : t('equip'), 'primary', () => { equip(s, id, !isEquipped(s, id)); app.persist(); app.sfx('equip'); sheet.remove(); again(); }, 'check') : null,
           own ? btn(t('ch.replayAnim'), 'ghost', () => { sheet.remove(); busy = true; reveal({ n: 0, item: id, viewed: true }, again); }, 'play') : btn(c.pin === id ? t('unpin') : t('pin'), 'ghost', () => { c.pin = c.pin === id ? '' : id; app.persist(); sheet.remove(); again(); }, 'pin'),
           btn(t('close'), 'ghost', () => sheet.remove())))));
     home.host.append(sheet);
@@ -173,7 +198,7 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
     h('div', { class: 'col' },
       btn(isPick(s, cur) && c.unopened ? t('yourPick') : t('openChest'), 'primary big' + (c.unopened || (c.pending && !c.pending.viewed) ? '' : ' poor'), () => { if (!c.unopened && !(c.pending && !c.pending.viewed)) { app.sfx('invalid'); app.toast(t('why.noChest') + (goal ? ' ' + goal : ''), 2600, true); return; } openOne(again); }, 'chests', { id: 'open-chest' }),
       h('div', { class: 'chest-sub' + (c.unopened > 1 ? '' : ' one') }, c.unopened > 1 ? btn(t('openAll'), 'ghost', openAll, 'chests') : null,
-        btn(t('seeOdds'), 'ghost', showOdds, 'eye'))),
+        btn(t('sk.loadout'), 'ghost', () => openLoadout(home, cur, again), 'towers'), btn(t('seeOdds'), 'ghost', showOdds, 'eye'))),
     hasBadge(s, cur) && c.owned.length + c.unopened < 12 ? h('div', { class: 'track', title: t('ch.replayTrack') }, [0, 1, 2].map((i) => { const w = icon('wave', 22); w.classList.add(i < c.replay ? 'on' : 'off'); return w; }), h('small', null, t('nextChestIn', { n: 3 - c.replay }))) : null,
     h('small', { class: 'muted' }, goal));
   const grid = h('div', { class: 'coll' }, h('div', { class: 'coll-head' }, h('b', null, t('collection')), h('span', { class: 'coll-meter', title: t('nOfTwelve', { n: c.owned.length }) }, h('span', { class: 'coll-bar' }, h('i', { style: `width:${Math.round((c.owned.length / 12) * 100)}%` })), h('small', null, t('nOfTwelve', { n: c.owned.length })))),
@@ -187,19 +212,34 @@ export function openChests(home: HomeScreen, era?: EraId, autoOpen = false) {
 const FOES: Role[] = ['runner', 'scout', 'guard', 'heavy', 'courier', 'boss'];
 /** How to play, then every tower of an age (painted, name, role, what it does) and its enemies (painted, the age's
  *  name for them, badges, how to stop them). Reached from the book button on the valley and from the Towers page. */
-export function openGuide(home: HomeScreen, era?: EraId) {
+let guideTab = 'play';
+export function openGuide(home: HomeScreen, era?: EraId, tab?: string) {
   const app = home.app, s = app.save;
+  if (tab) guideTab = tab;
   const cur = era && ERAS[era] ? era : home.era;
   const e = ERAS[cur];
   setSkin(cur);
+  const sec = (ic: string, label: string, ...kids: (Node | null)[]) => h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon(ic, 14), label), ...kids);
   const how: [string, string][] = [['towers', 'guide.h.build'], ['play', 'guide.h.wave'], ['up', 'guide.h.upgrade'], ['sell', 'guide.h.sell'], ['gate', 'guide.h.gate'], ['flag', 'guide.h.project'], ['star', 'guide.h.stars'], ['info', 'guide.h.hold']];
-  const towers = [...e.towers, e.support].map((id) => {
+  const tours = (Object.keys(TOURS) as TourId[]).map((id) => h('button', { class: 'gd-tour', type: 'button', onclick: () => { if (id === 'valley') home.runTour('valley'); else { queueTour(id); app.startBattle(previewConfig('sling', (Date.now() & 0xffff) | 1)); } } },
+    h('span', { class: 'gd-tour-ic' }, icon(TOURS[id].ic, 22)), h('span', { class: 'gd-tour-t' }, h('b', null, TOURS[id].name), h('small', null, TOURS[id].blurb + (tourSeen(app, id) ? '' : ' New!'))), h('span', { class: 'gd-tour-go' }, icon('play', 16), 'Replay')));
+  const ids = [...e.towers, e.support];
+  const towers = ids.map((id) => {
     const d = TOWER[id], has = s.towers.includes(id);
     return h('article', { class: 'gd-card' + (has ? '' : ' locked') },
       h('div', { class: 'gd-art' }, spriteEl(id, 70, 66)),
       h('div', { class: 'gd-text' }, h('b', null, towerName(id)), h('span', { class: 'rtags' }, towerRoles(id).map((r) => roleTag(r))), h('p', null, towerLine(id)),
         h('span', { class: 'gd-meta' }, h('span', { class: 'card-cost' }, icon('supplies', 13), String(d.cost)), has ? null : h('span', { class: 'tag' }, icon('lock', 11), t('guide.locked'))),
         d.finals.length ? h('small', null, t('guide.finals') + ': ' + finalName(id, 0) + ' · ' + finalName(id, 1)) : null));
+  });
+  // upgrades: what each step changes, before -> after, with the sprite of every stage
+  const ups = ids.filter((id) => TOWER[id].kind !== 'support').map((id) => {
+    const d = TOWER[id];
+    const stage = (spr: string, label: string, cost?: number) => h('span', { class: 'gd-stage' }, spriteEl(spr, 44, 40), h('small', null, label, cost ? h('em', null, icon('supplies', 11), String(cost)) : null));
+    return h('article', { class: 'gd-up' },
+      h('b', null, towerName(id)),
+      h('div', { class: 'gd-up-row' }, stage(towerSprite(id, 0, -1), 'Level 1'), h('i', { class: 'gd-arrow' }, icon('up', 14)), stage(towerSprite(id, 1, -1), 'Level 2', d.upCost), deltaChips(id, 0, -1, 1, -1, 4)),
+      h('div', { class: 'gd-up-row two' }, [0, 1].map((br) => h('div', { class: 'gd-final ' + (br ? 'fb' : 'fa') }, stage(towerSprite(id, 2, br), finalName(id, br), d.finalCost), h('small', null, finalLine(id, br)), deltaChips(id, 1, -1, 2, br, 3)))));
   });
   const fin = MAPS[e.maps[e.maps.length - 1]], rule = fin ? fin.rule : undefined; // the age's only story boss is on its finale
   const foes = FOES.map((r) => {
@@ -210,10 +250,24 @@ export function openGuide(home: HomeScreen, era?: EraId) {
         h('span', { class: 'gd-meta' }, bd.map((x) => h('span', { class: 'tag' }, badgeIcons([x], 12), t('badge.' + x))), h('span', { class: 'tag' }, icon('gate', 12), t('guide.costsGate', { n: leak }))),
         h('p', null, ROLE_TEXT[r] ? ROLE_TEXT[r][2] : '')));
   });
-  page(home, t('guide.title'), 'guide', [], [eraTabs(s, cur, (x) => openGuide(home, x)),
-    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('info', 14), t('guide.how')), h('div', { class: 'gd-how' }, how.map(([ic, k]) => h('div', { class: 'gd-step' }, icon(ic, 18), h('span', null, t(k)))))),
-    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('towers', 14), t('guide.towers') + ' · ' + ERA_NAME[cur]), h('div', { class: 'gd-grid' }, towers)),
-    h('section', { class: 'gd-sec' }, h('small', { class: 'label' }, icon('skull', 14), t('guide.enemies') + ' · ' + ERA_NAME[cur]), h('div', { class: 'gd-grid' }, foes), h('small', { class: 'muted' }, t('guide.boat')))], t('pg.guide'), 'book');
+  const ages = ERA_ORDER.map((x) => h('article', { class: 'gd-card gd-age' + (eraOpen(s, x) ? '' : ' locked') },
+    h('div', { class: 'gd-art' }, icon(eraOpen(s, x) ? 'timeline' : 'lock', 28)),
+    h('div', { class: 'gd-text' }, h('b', null, ERA_NAME[x]), h('small', null, ERAS[x].year + ' · 5 maps'),
+      h('p', null, [...ERAS[x].towers, ERAS[x].support].map((id) => towerName(id)).join(', ')),
+      h('small', null, eraStars(s, x) + '/15 ' + t('stars').toLowerCase()))));
+  const skinRows = (['common', 'rare', 'epic', 'legendary'] as const).map((r) => h('div', { class: 'gd-step gd-skin ' + r }, icon('chests', 18), h('span', null, h('b', null, r[0].toUpperCase() + r.slice(1)), ' ', t('sk.d.' + r))));
+  const tabs: [string, string, string][] = [['play', 'How to play', 'info'], ['towers', t('guide.towers'), 'towers'], ['ups', 'Upgrades', 'up'], ['foes', t('guide.enemies'), 'skull'], ['ages', 'Ages', 'timeline'], ['skins', 'Chests & skins', 'chests']];
+  const tabBar = scrollTabs(h('div', { class: 'tabs gd-tabs', role: 'tablist' }, tabs.map(([id, label, ic]) => h('button', { class: 'tab' + (guideTab === id ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(guideTab === id), onclick: () => openGuide(home, cur, id) }, icon(ic, 15), label))));
+  const eraBar = ['towers', 'ups', 'foes'].includes(guideTab) ? eraTabs(s, cur, (x) => openGuide(home, x)) : null;
+  const body: Node[] = [tabBar];
+  if (eraBar) body.push(eraBar);
+  if (guideTab === 'play') body.push(sec('info', t('guide.how'), h('div', { class: 'gd-how' }, how.map(([ic, k], i) => h('div', { class: 'gd-step' }, h('b', { class: 'gd-num' }, String(i + 1)), icon(ic, 18), h('span', null, t(k)))))), sec('book', 'Guided tours', h('div', { class: 'gd-tours' }, tours)));
+  else if (guideTab === 'towers') body.push(sec('towers', t('guide.towers') + ' · ' + ERA_NAME[cur], h('div', { class: 'gd-grid' }, towers)));
+  else if (guideTab === 'ups') body.push(sec('up', 'Upgrades · ' + ERA_NAME[cur], h('p', { class: 'muted' }, 'Upgrade a tower once, then pick one of two final upgrades. Green numbers show what improves.'), h('div', { class: 'gd-grid gd-ups' }, ups)));
+  else if (guideTab === 'foes') body.push(sec('skull', t('guide.enemies') + ' · ' + ERA_NAME[cur], h('div', { class: 'gd-grid' }, foes), h('small', { class: 'muted' }, t('guide.boat'))));
+  else if (guideTab === 'ages') body.push(sec('timeline', 'Ages', h('p', { class: 'muted' }, 'Each age has its own towers, enemies and five maps. Win maps for stars to open the next age.'), h('div', { class: 'gd-grid' }, ages)));
+  else body.push(sec('chests', 'Chests & skins', h('p', { class: 'muted' }, 'Winning maps and passing tests earns chests. Each chest holds a tower skin. Skins only change looks, never power. Wear them from the Towers page.'), h('div', { class: 'gd-how' }, skinRows)));
+  page(home, t('guide.title'), 'guide', [btn(t('nav.settings'), 'ghost head-b', () => home.open('settings'), 'settings')], body, 'Help and how to play', 'book');
 }
 
 // ── Challenges ───────────────────────────────────────────────────────────────

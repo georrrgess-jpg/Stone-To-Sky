@@ -82,7 +82,7 @@ export const TOWERS: TowerDef[] = [
     ]),
   tower('reedtrap', 'bronze', 1, 'zone', 80, 'wood', 'net',
     { range: 95, dmg: 0, cd: 1.6, radius: 58, hold: 1.3, guards: 1 }, { set: { hold: 1.8, cd: 1.2 }, mul: { radius: 1.1 } }, [
-      fin('reedtrap', 'a', 'held', 10, { set: { hold: 3.2 } }),
+      fin('reedtrap', 'a', 'held', 10, { set: { hold: 3.2 }, mul: { radius: 1.2 } }),
       fin('reedtrap', 'b', 'held2', 6, { set: { guards: 2 }, mul: { radius: 1.45 } }),
     ]),
   tower('firepot', 'bronze', 2, 'burst', 110, 'clay', 'pot',
@@ -105,7 +105,7 @@ export const TOWERS: TowerDef[] = [
     ]),
   tower('shieldwall', 'ancient', 1, 'block', 120, 'stone', 'guard',
     { range: 85, dmg: 3, cd: 7, guards: 2, hold: 2, ghp: 16 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
-      fin('shieldwall', 'a', 'held', 14, { set: { guards: 4 } }),
+      fin('shieldwall', 'a', 'held', 14, { set: { guards: 4 }, mul: { dmg: 1.3, ghp: 1.2 } }),
       fin('shieldwall', 'b', 'held', 20, { set: { hold: 3, dmg: 6 }, mul: { ghp: 1.8 } }),
     ]),
   tower('bolt', 'ancient', 2, 'line', 150, 'stone', 'bolt',
@@ -128,7 +128,7 @@ export const TOWERS: TowerDef[] = [
     ], LW),
   tower('shieldring', 'norse', 1, 'block', 140, 'wood', 'guard',
     { range: 85, dmg: 4.5, cd: 6.5, guards: 2, hold: 2, ghp: 18 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
-      fin('shieldring', 'a', 'held', 16, { set: { guards: 4 } }),
+      fin('shieldring', 'a', 'held', 16, { set: { guards: 4 }, mul: { dmg: 1.3, ghp: 1.2 } }),
       fin('shieldring', 'b', 'held2', 8, { set: { hold: 3, dmg: 8 }, mul: { ghp: 2 } }),
     ]),
   tower('longship', 'norse', 2, 'patrol', 160, 'wood', 'boat',
@@ -146,7 +146,7 @@ export const TOWERS: TowerDef[] = [
   // ───────── Middle Ages ─────────
   tower('archer', 'middle', 0, 'shot', 180, 'stone', 'arrow',
     { range: 210, dmg: 22, cd: 0.8 }, UP_DMG, [
-      fin('archer', 'a', 'crew2', 20, { set: { crews: 2 }, mul: { dmg: 0.85, range: 1.05 } }),
+      fin('archer', 'a', 'crew2', 20, { set: { crews: 2 }, mul: { dmg: 1.1, range: 1.08 } }),
       fin('archer', 'b', 'stagger', 8, { set: { stagger: 0.3, vsHeavy: 1.3, ap: 4 }, mul: { dmg: 3.2, cd: 1.9 } }),
     ]),
   tower('gatehouse', 'middle', 1, 'block', 160, 'stone', 'guard',
@@ -162,7 +162,7 @@ export const TOWERS: TowerDef[] = [
   tower('catapult', 'middle', 3, 'burst', 240, 'wood', 'boulder',
     { range: 330, dmg: 70, cd: 4.5, radius: 70, delay: 1.1, ap: 3 }, UP_DMG, [
       fin('catapult', 'a', 'multi3', 6, { set: { radius: 82, stagger: 0.6 }, mul: { dmg: 1.7 } }),
-      fin('catapult', 'b', 'burst2', 8, { set: { burst: 3, radius: 56 }, mul: { dmg: 0.65 } }),
+      fin('catapult', 'b', 'burst2', 8, { set: { burst: 3, radius: 62 }, mul: { dmg: 0.95 } }),
     ]),
   support('watermill', 'middle', 120, 'wood', 'watermill', { range: 240, dmg: 0, cd: 0, links: 2 }),
 
@@ -174,7 +174,7 @@ export const TOWERS: TowerDef[] = [
     ], LW),
   tower('pikesquare', 'renaissance', 1, 'block', 170, 'stone', 'guard',
     { range: 85, dmg: 7, cd: 6, guards: 2, hold: 2, ghp: 22 }, { mul: { ghp: 1.4, dmg: 1.4 } }, [
-      fin('pikesquare', 'a', 'held', 18, { set: { guards: 4 } }),
+      fin('pikesquare', 'a', 'held', 18, { set: { guards: 4 }, mul: { dmg: 1.2, ghp: 1.15 } }),
       fin('pikesquare', 'b', 'held2', 8, { set: { hold: 3 }, mul: { dmg: 1.8, ghp: 1.3 } }),
     ]),
   tower('sunmirror', 'renaissance', 2, 'beam', 210, 'stone', 'sunbeam',
@@ -184,7 +184,7 @@ export const TOWERS: TowerDef[] = [
     ], LW),
   tower('fireworks', 'renaissance', 3, 'burst', 230, 'wood', 'rocket',
     { range: 270, dmg: 50, cd: 3.8, radius: 62, delay: 0.9, ap: 2 }, UP_DMG, [
-      fin('fireworks', 'a', 'burst2', 8, { set: { burst: 3 }, mul: { dmg: 0.6, radius: 0.85 } }),
+      fin('fireworks', 'a', 'burst2', 8, { set: { burst: 3 }, mul: { dmg: 0.85, radius: 0.9 } }),
       fin('fireworks', 'b', 'multi3', 6, { set: { stagger: 0.5 }, mul: { dmg: 1.9, radius: 1.35, cd: 1.25 } }),
     ], LW),
   support('printhouse', 'renaissance', 140, 'stone', 'controlroom', { range: 240, dmg: 0, cd: 4, links: 2, mark: 3 }),
@@ -230,7 +230,7 @@ export const TOWERS: TowerDef[] = [
     ]),
   tower('signalbox', 'steam', 3, 'burst', 240, 'iron', 'signal',
     { range: 150, dmg: 0, cd: 1, radius: 110, push: 220, uses: 1, delay: 0.2 }, { set: { push: 300 }, mul: { radius: 1.15 } }, [
-      fin('signalbox', 'a', 'push', 8, { set: { push: 440 }, mul: { radius: 1.15 } }),
+      fin('signalbox', 'a', 'push', 8, { set: { push: 520 }, mul: { radius: 1.3 } }),
       fin('signalbox', 'b', 'push', 12, { set: { uses: 3 } }),
     ]),
   support('trainshed', 'steam', 180, 'iron', 'trainshed', { range: 250, dmg: 0, cd: 0, links: 1 }),
@@ -249,12 +249,12 @@ export const TOWERS: TowerDef[] = [
   tower('fireengine', 'jazz', 2, 'shot', 210, 'steel', 'water',
     { range: 180, dmg: 18, cd: 1.1, push: 25, slow: 0.7, slowT: 1 }, UP_DMG, [
       fin('fireengine', 'a', 'push', 20, { set: { splash: 50, push: 60 } }),
-      fin('fireengine', 'b', 'crew2', 20, { set: { crews: 2 }, mul: { dmg: 0.9 } }),
+      fin('fireengine', 'b', 'crew2', 20, { set: { crews: 2 }, mul: { dmg: 1.15 } }),
     ], LW),
   tower('mooringmast', 'jazz', 3, 'burst', 270, 'steel', 'sandbag',
     { range: 320, dmg: 60, cd: 4.2, radius: 66, delay: 1.2, ap: 3 }, UP_DMG, [
       fin('mooringmast', 'a', 'multi3', 6, { set: { stagger: 0.4 }, mul: { dmg: 1.6, radius: 1.25 } }),
-      fin('mooringmast', 'b', 'burst2', 8, { set: { burst: 2 }, mul: { dmg: 0.85 } }),
+      fin('mooringmast', 'b', 'burst2', 8, { set: { burst: 2 }, mul: { dmg: 1.15 } }),
     ], ALL),
   support('garage', 'jazz', 180, 'steel', 'watermill', { range: 240, dmg: 0, cd: 0, links: 2 }),
 
@@ -267,7 +267,7 @@ export const TOWERS: TowerDef[] = [
   tower('spotlight', 'modern', 1, 'beam', 200, 'steel', 'light',
     { range: 230, dmg: 6, cd: 0, mark: 3, beams: 1 }, { set: { mark: 4 }, mul: { dmg: 1.5, range: 1.12 } }, [
       fin('spotlight', 'a', 'marked', 25, { set: { beams: 3 } }),
-      fin('spotlight', 'b', 'marked', 25, { set: { mark: 10, range: 292 } }),
+      fin('spotlight', 'b', 'marked', 25, { set: { mark: 10, range: 292 }, mul: { dmg: 1.4 } }),
     ], ALL),
   tower('skyguard', 'modern', 2, 'shot', 280, 'steel', 'net',
     { range: 300, dmg: 46, cd: 1.3, vsElev: 2, ap: 3 }, UP_DMG, [
@@ -284,7 +284,7 @@ export const TOWERS: TowerDef[] = [
   // ───────── The Future ─────────
   tower('drone', 'future', 0, 'patrol', 280, 'tech', 'drone',
     { range: 230, dmg: 9, cd: 0, radius: 30, speed: 150, guards: 2, fly: true }, { mul: { dmg: 1.6, range: 1.12, speed: 1.1 } }, [
-      fin('drone', 'a', 'hit', 80, { set: { guards: 4 }, mul: { dmg: 0.85 } }),
+      fin('drone', 'a', 'hit', 80, { set: { guards: 4 }, mul: { dmg: 1.15 } }),
       fin('drone', 'b', 'multi3', 10, { set: { guards: 1, radius: 56 }, mul: { dmg: 3.2 } }),
     ], ALL),
   tower('pulse', 'future', 1, 'burst', 260, 'tech', 'pulse',

@@ -8,7 +8,7 @@ import { MAPS } from '../data/maps';
 import { TOWER } from '../data/towers';
 import { ValleyState, bankHarvest, dayKey, emptyValley, eraUnlocked, festBonus, normValley, track } from './valley';
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 export const SAVE_KEY = 'stone-to-sky.save';
 export const CHEST_CAP = 12;
 
@@ -27,7 +27,7 @@ export interface Save {
   tests: Record<string, boolean>;       // tower id -> test passed
   payouts: Record<string, boolean>;     // chest source ids already credited
   chests: Record<string, ChestState>;
-  equipped: Record<string, string>;     // `${era}:${slot}` -> item id
+  equipped: Record<string, string>;     // `skin:${towerId}` -> item id
   runs: Record<string, RunRecord>;
   run: RunState | null;
   weekly: { stamps: string[]; best: Record<string, { health: number; spent: number }> };
@@ -121,6 +121,8 @@ export function migrate(raw: unknown): Save {
     r.newEras = INSERTED_ERAS.filter((e) => { const i = ERA_ORDER.indexOf(e); return won(ERAS[ERA_ORDER[i - 1]].maps[4]) && !ERAS[e].maps.some(won); });
     v = 5;
   }
+  // v5 -> v6: chest finds became tower skins; old equipped decorations are worn as skins (normEquipped), nothing is refunded.
+  if (v < 6) v = 6;
   const s: Save = { ...base, ...r, v: SAVE_VERSION } as Save;
   s.settings = { ...base.settings, ...(r.settings || {}) };
   // saves from before the separate Music and Sounds switches: an old full mute turns both off
@@ -149,6 +151,7 @@ export function migrate(raw: unknown): Save {
     c.unopened = Math.max(0, Math.min(c.unopened, CHEST_CAP - c.owned.length));
     if (c.pending && !c.owned.includes(c.pending.item)) c.pending = null;
   }
+  normEquipped(s);
   if (!ERA_ORDER.includes(s.era)) s.era = 'stone';
   s.eraPass = Array.isArray(s.eraPass) ? ERA_ORDER.filter((e) => s.eraPass.includes(e) && e !== 'stone') : [];
   s.newEras = Array.isArray(s.newEras) ? INSERTED_ERAS.filter((e) => s.newEras.includes(e)) : [];
@@ -323,14 +326,38 @@ export function seededRandom(seed: number): () => number {
   let a = seed | 0;
   return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+/** Tower skins: `equipped['skin:<towerId>']` is the item id worn by that tower type (one skin per tower type). */
+export const skinKey = (tower: string) => 'skin:' + tower;
+/** Equip (or take off) a skin on every tower it dresses. */
 export function equip(s: Save, itemId: string, on = true) {
   const it = ITEM[itemId];
   if (!it || !s.chests[it.era].owned.includes(itemId)) return;
-  const key = `${it.era}:${it.slot}`;
-  if (on) s.equipped[key] = itemId; else if (s.equipped[key] === itemId) delete s.equipped[key];
+  for (const tw of it.towers) { const k = skinKey(tw); if (on) s.equipped[k] = itemId; else if (s.equipped[k] === itemId) delete s.equipped[k]; }
 }
-export const isEquipped = (s: Save, itemId: string) => { const it = ITEM[itemId]; return !!it && s.equipped[`${it.era}:${it.slot}`] === itemId; };
-export const equippedIn = (s: Save, era: EraId, slot: string): string => s.equipped[`${era}:${slot}`] || '';
+/** Put a skin on one tower only ('' takes it off). */
+export function equipOn(s: Save, tower: string, itemId: string) {
+  const it = ITEM[itemId];
+  if (!itemId) { delete s.equipped[skinKey(tower)]; return; }
+  if (it && it.towers.includes(tower) && s.chests[it.era].owned.includes(itemId)) s.equipped[skinKey(tower)] = itemId;
+}
+export const isEquipped = (s: Save, itemId: string) => { const it = ITEM[itemId]; return !!it && it.towers.every((tw) => s.equipped[skinKey(tw)] === itemId); };
+export const skinOf = (s: Save, tower: string): string => s.equipped[skinKey(tower)] || '';
+/** Tower id -> worn skin id, for the battle renderer. */
+export const skinMap = (s: Save): Record<string, string> => { const m: Record<string, string> = {}; for (const k of Object.keys(s.equipped)) if (k.startsWith('skin:')) m[k.slice(5)] = s.equipped[k]; return m; };
+/** Owned skins that fit a tower, rarest first. */
+export const skinsFor = (s: Save, tower: string) => (TOWER[tower] ? itemsOfEra(TOWER[tower].era) : []).filter((i) => i.towers.includes(tower) && s.chests[i.era].owned.includes(i.id)).sort((a, b) => b.index - a.index);
+/** Rebuild `equipped` after load: v5 and older kept `era:slot` -> decoration; those finds are now skins and are worn where they fit (rarest wins). */
+function normEquipped(s: Save) {
+  const next: Record<string, string> = {}, legacy: string[] = [];
+  for (const [k, id] of Object.entries(s.equipped)) {
+    const it = ITEM[id as string];
+    if (!it || !s.chests[it.era].owned.includes(id)) continue;
+    if (k.startsWith('skin:')) { if (it.towers.includes(k.slice(5))) next[k] = id; } else legacy.push(id);
+  }
+  legacy.sort((a, b) => ITEM[b].index - ITEM[a].index);
+  for (const id of legacy) for (const tw of ITEM[id].towers) if (!next[skinKey(tw)]) next[skinKey(tw)] = id;
+  s.equipped = next;
+}
 
 /** Every way to earn a chest in an era, with whether it has been paid. */
 export function chestSources(s: Save, era: EraId): { id: string; kind: 'map' | 'test' | 'other' | 'run' | 'stars'; ref: string; done: boolean }[] {

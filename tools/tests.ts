@@ -164,7 +164,8 @@ test('definitions: every id has its text in the shared strings file', () => {
   for (const e of ERA_ORDER) {
     need(ERA_NAME[e], 'era name ' + e); need(ERA_LANDMARK[e] && ERA_LANDMARK[e].length === 3 && ERA_LANDMARK[e].every(Boolean), 'landmark ' + e); need(ERA_DECISION[e], 'decision ' + e);
     need(ITEM_TEXT[e] && ITEM_TEXT[e].length === 12 && ITEM_TEXT[e].every((x) => x[0] && x[1]), 'item text ' + e);
-    eq(ITEM_TEXT[e][11][0], ERAS[e].legendary, e + ' legendary name');
+    need(new Set(ITEM_TEXT[e].map((x) => x[0])).size === 12, 'skin names are distinct ' + e);
+    need(itemsOfEra(e).every((i) => i.towers.length > 0 && i.towers.every((tw) => TOWER[tw] && TOWER[tw].era === e)), 'skins fit towers of their age ' + e);
   }
   for (const r of Object.keys(ENEMY)) need(ROLE_TEXT[r] && ROLE_TEXT[r].every(Boolean), 'role ' + r);
   for (const b of S.BOONS) need(ALL_UI_IDS.some((id) => id.endsWith('.' + b) || id.endsWith(b)), 'boon text ' + b);
@@ -691,8 +692,19 @@ test('save: v1 and v2 saves migrate without losing progress; bad data falls back
   eq(b.chests.stone.owned, ['stone_0', 'stone_5', 'stone_11'], 'owned finds kept, strays dropped'); eq(b.chests.stone.opened, 3, 'opening count matches');
   eq([b.chests.stone.unopened, b.chests.stone.pin, b.chests.stone.replay, b.chests.stone.replayPaid, b.chests.stone.pending, b.chests.stone.log], [1, 'stone_9', 0, 0, null, []], 'chest record upgraded');
   eq(b.chests.bronze.unopened, 12, 'unopened count is capped at 12');
-  eq([b.payouts['clear:reed_creek'], b.proofs.sling_a, b.tests.sling, b.equipped['stone:trim'], b.created, b.era, b.settings.fast], [true, true, true, 'stone_5', 5, 'bronze', true], 'other progress kept');
+  eq([b.payouts['clear:reed_creek'], b.proofs.sling_a, b.tests.sling, b.equipped['skin:sling'], b.created, b.era, b.settings.fast], [true, true, true, 'stone_5', 5, 'bronze', true], 'other progress kept');
   eq(b.battle, null, 'an old-format battle is dropped, progress untouched');
+  // chest finds became tower skins: old equipped decorations are worn as skins, never refunded, strays dropped
+  const v5 = { v: 5, created: 1, chests: { stone: { unopened: 0, opened: 3, owned: ['stone_2', 'stone_4', 'stone_11'], pin: '', replay: 0, replayPaid: 0, pending: null, log: [] } }, equipped: { 'stone:civic3': 'stone_2', 'stone:trim': 'stone_11', 'stone:roof': 'stone_9', 'bronze:boat': 'nope' } };
+  const m5 = S.migrate(JSON.parse(JSON.stringify(v5)));
+  eq(m5.chests.stone.owned, ['stone_2', 'stone_4', 'stone_11'], 'owned finds survive the skin change');
+  eq([m5.equipped['skin:thorns'], m5.equipped['skin:sling'], m5.equipped['skin:workshop']], ['stone_11', 'stone_11', 'stone_11'], 'the rarest old decoration is worn across its towers');
+  eq(Object.keys(m5.equipped).every((k) => k.startsWith('skin:')), true, 'no old slot keys remain');
+  eq(JSON.stringify(S.migrate(JSON.parse(JSON.stringify(m5)))), JSON.stringify(m5), 'skin equips are stable under migrate');
+  S.equip(m5, 'stone_2'); S.equip(m5, 'stone_11', false);
+  eq([m5.equipped['skin:thorns'], m5.equipped['skin:sling'], S.isEquipped(m5, 'stone_2'), S.isEquipped(m5, 'stone_11')], ['stone_2', undefined, true, false], 'equip sets one skin per tower, unequip clears only its own');
+  S.equipOn(m5, 'sling', 'stone_2'); S.equipOn(m5, 'thorns', 'stone_9');
+  eq([m5.equipped['skin:sling'], m5.equipped['skin:thorns']], [undefined, 'stone_2'], 'a skin only fits its own towers and unowned skins are refused');
   ok(S.eraOpen(b, 'bronze') && b.towers.includes('bow') && b.towers.includes('reedtrap'), 'next era still open');
 
   const cur = S.newSave(); clearEra(cur, 'stone'); S.openChest(cur, 'stone', S.seededRandom(4), undefined, noSave);

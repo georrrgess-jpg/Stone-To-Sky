@@ -1,6 +1,8 @@
 // Every word a player can read lives here, keyed by a stable ID.
 // Wording follows Game_Names.md. Save data never stores these labels.
 import type { EraId } from './types';
+import { ERA_ORDER } from './types';
+import { skinTowers } from './data/eras';
 
 const ui: Record<string, string> = {
   title: 'Stone to Sky',
@@ -19,7 +21,7 @@ const ui: Record<string, string> = {
   common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary',
   yourPick: 'Your Pick', pickAny: 'Pick any item you’re missing.', allCollected: 'All 12 collected!', allCleared: 'All 55 maps cleared',
   nOfTwelve: '{n} of 12 collected', nextChestIn: 'Next chest in {n} wins.', ready: '{n} ready', pin: 'Pin', pinned: 'Pinned', unpin: 'Unpin',
-  choose: 'Choose', openAll: 'Open All', summary: 'Summary', youFound: 'You found', willAppear: 'This will appear when you build it.',
+  choose: 'Choose', openAll: 'Open All', summary: 'Summary', youFound: 'You found', willAppear: 'Wear it on your towers in battle.',
   odds: 'Odds', oddsNote: 'Every chest holds an item you don’t have. No repeats.', oddsPick: 'This chest is Your Pick.', oddsLast: 'The last item is certain.',
   // Battle lines
   'line.firstBuild': 'Tap a tower, then tap a spot.',
@@ -75,10 +77,10 @@ const ui: Record<string, string> = {
   'tl.new': 'New', 'tl.newAge': 'New age', 'news.eras': 'Three new ages joined the timeline: {names}.', 'news.erasOpen': 'Three new ages joined the timeline. {names} can be played now.',
   'tw.title': 'Towers', 'tw.finals': 'Final upgrades', 'tw.cost': 'Cost {n}', 'tw.lockedBy': 'Win at {name} to unlock.', 'tw.banner': 'Crew Banner', 'tw.mastery': 'Mastered', 'tw.testNeedsBanner': 'Use both upgrades in winning battles to open the test.',
   'tw.previewNote': 'A practice wave. Nothing is saved.', 'tw.used': 'Used in a win', 'tw.notYet': 'Not yet',
-  'ch.title': 'Chests', 'ch.empty': 'No chest ready.', 'ch.goalMap': 'Win at {name} to earn a chest.', 'ch.goalTest': 'Pass the {name} test to earn a chest.', 'ch.goalRun': 'Finish a Three-Map Run to earn a chest.',
+  'ch.title': 'Chests & Skins', 'ch.empty': 'No chest ready.', 'ch.goalMap': 'Win at {name} to earn a chest.', 'ch.goalTest': 'Pass the {name} test to earn a chest.', 'ch.goalRun': 'Finish a Three-Map Run to earn a chest.',
   'ch.goalStars': 'Reach 10 stars here to earn a chest.', 'ch.goalReplay': 'Replay any map here. Every third win earns a chest.', 'ch.goalOther': 'Win a map with its other project to earn a chest.', 'ch.replayTrack': 'Replay wins',
-  'ch.filterReady': 'Ready', 'ch.filterAll': 'All', 'ch.onDisplay': 'On display at the riverfront', 'ch.where': 'Where it goes', 'ch.replayAnim': 'Watch Again', 'ch.pickTitle': 'Pick your find',
-  'cl.title': 'Challenges', 'cl.tests': 'Tower Tests', 'cl.runs': 'Three-Map Runs', 'cl.weeklyNow': 'This week', 'cl.archive': 'Archive', 'cl.stamps': 'Stamp Book', 'cl.stampSet': '{n} of 4 stamps to the next decoration',
+  'ch.filterReady': 'Ready', 'ch.filterAll': 'All', 'ch.onDisplay': 'Whole collection found', 'ch.where': 'Fits', 'ch.replayAnim': 'Watch Again', 'sk.loadout': 'Tower Skins', 'sk.pick': 'Tap a skin to wear it on that tower.', 'sk.plain': 'Plain', 'sk.d.common': 'A clean new colour for the tower.', 'sk.d.rare': 'Blue shimmer, fine trim and a soft glow in battle.', 'sk.d.epic': 'Purple aura, finials and rising sparkles in battle.', 'sk.d.legendary': 'Golden prismatic rays, halo, crown and orbiting sparks in battle.', 'ch.pickTitle': 'Pick your find',
+  'cl.title': 'Challenges', 'cl.tests': 'Tower Tests', 'cl.runs': 'Three-Map Runs', 'cl.weeklyNow': 'This week', 'cl.archive': 'Archive', 'cl.stamps': 'Stamp Book', 'cl.stampSet': '{n} of 4 stamps to the next valley decoration',
   'cl.runLocked': 'Finish your first finale to open runs.', 'cl.runPick': 'Pick two maps. The finale is always third.', 'cl.runStart': 'Start Run', 'cl.runLeg': 'Leg {a} of 3', 'cl.boon': 'Pick a boost for the next map',
   'cl.best': 'Best: Gate {h} · {s} spent', 'cl.noBest': 'No record yet', 'cl.noRetry': 'No-retry record', 'cl.solved': 'Solved', 'cl.budget': 'Budget {n}', 'cl.testLocked': 'Earn the crew banner first.',
   'boon.move': 'Free Move', 'boon.move.d': 'Move one tower for free.', 'boon.link': 'Third Link', 'boon.link.d': 'Your support building links one more tower.', 'boon.swap': 'Extra Switch', 'boon.swap.d': 'One more free upgrade switch.',
@@ -167,9 +169,9 @@ const ui: Record<string, string> = {
   'cap.supplies': 'Supplies', 'cap.gate': 'Gate', 'cap.speed': 'Speed', 'cap.damage': 'Damage', 'cap.pause': 'Pause',
   // Home
   'home.progress': 'Era progress', 'home.maps': '{a}/{b} maps', 'home.next': 'Next battle', 'home.resume': 'Battle in progress', 'home.finale': 'Finale',
-  'nav.guide': 'Guide',
+  'nav.guide': 'Help',
   // Field Guide
-  'guide.title': 'Field Guide', 'guide.how': 'How to play', 'guide.towers': 'Towers', 'guide.enemies': 'Enemies', 'guide.finals': 'Final upgrades',
+  'guide.title': 'Help & Guide', 'guide.how': 'How to play', 'guide.towers': 'Towers', 'guide.enemies': 'Enemies', 'guide.finals': 'Final upgrades',
   'guide.h.build': 'Tap a tower card, then a glowing spot. Or drag the card onto a spot.',
   'guide.h.wave': 'Planning is free. Press Start Wave when you are ready.',
   'guide.h.upgrade': 'Tap a tower to upgrade it, then pick one of two final upgrades.',
@@ -186,7 +188,7 @@ const ui: Record<string, string> = {
   'tip.hold': 'Hold a tower card to see what it does.',
   // Menu pages: one line under each title saying what the page is for
   'pg.towers': 'Your defenses in each age, their final upgrades and tests.',
-  'pg.chests': 'Open chests to collect finds that decorate the valley.',
+  'pg.chests': 'Open chests to collect tower skins. Rarer skins shine brighter in battle.',
   'pg.challenges': 'Extra battles for skilled players, with their own rewards.',
   'pg.settings': 'Sound, motion and display options.',
   'pg.timeline': 'Pick an age to visit. Finish an age to open the next.',
@@ -432,42 +434,27 @@ export const PROJECT_TEXT: Record<string, [string, string]> = {
   hot_tar: ['Hot Tar Patch', 'Hurts everyone on a stretch of road'],
 };
 
-/** Chest rewards: 5 Common, 4 Rare, 2 Epic, 1 Legendary per era, with where each one goes. */
-export const ITEM_TEXT: Record<EraId, [string, string][]> = {
-  stone: [['Seed Bags', 'By the granary'], ['Hay Cart', 'On the camp path'], ['Fire Pit', 'In the middle of camp'], ['Clay Bowls', 'Outside the huts'], ['Sun Flag', 'On the camp flagpole'],
-    ['Red Tent', 'Tower roofs'], ['Painted Fence', 'Around the fields'], ['Straw Roof', 'On the huts'], ['Green Cloaks', 'Blocking crews'],
-    ['Fireflies', 'Over the reeds at dusk'], ['Deer Herd', 'Grazing on the meadow'], ['Harvest Tree', 'Beside the standing stone']],
-  bronze: [['Reed Basket', 'On the dock'], ['Fish Stall', 'By the river steps'], ['Clay Lamps', 'Along the path'], ['Sun Banner', 'Over the gate'], ['Pottery Stand', 'In the market'],
-    ['Bronze Roof', 'Tower roofs'], ['Striped Sail', 'On the reed boats'], ['Red Shields', 'Blocking crews'], ['Painted Boat', 'At the clay dock'],
-    ['Jumping Fish', 'In the river bend'], ['Duck Pond', 'Beside the fields'], ['Bird Dock', 'On the riverfront']],
-  ancient: [['Olive Trees', 'Along the old road'], ['Stone Bench', 'In the plaza'], ['Red Flag', 'On the city gate'], ['Water Jars', 'By the fountain steps'], ['Market Cart', 'In the east market'],
-    ['White Stone', 'Tower walls'], ['Blue Shields', 'Blocking crews'], ['Red Tiles', 'On the market roofs'], ['Gold Trim', 'On the arches'],
-    ['Fountain', 'In the plaza'], ['Street Parade', 'Marching through town'], ['Grand Arch', 'Over the main road']],
-  norse: [['Mead Barrels', 'Outside the longhouse'], ['Fish Rack', 'On the riverbank'], ['Carved Post', 'By the gate'], ['Wool Bales', 'At the trading post'], ['Rune Stone', 'Beside the old road'],
-    ['Striped Sail', 'On the longships'], ['Round Shields', 'Tower trim'], ['Turf Roof', 'On the longhouses'], ['Fur Cloaks', 'Blocking crews'],
-    ['Northern Lights', 'Glowing over the valley'], ['Ravens', 'Circling the stave church'], ['Dragon Hall', 'Above the boat shed']],
-  middle: [['Orchard Flag', 'On the arrival flagpole'], ['Clay Lanterns', 'On the path'], ['Flower Cart', 'By the orchard'], ['Straw Cover', 'On a stall'], ['Blue Flags', 'Over the entrance'],
-    ['Blue Roof', 'Tower roofs'], ['Bird Crest', 'Blocking crews'], ['Red Sails', 'On the ferry'], ['Copper Roof', 'On the market'],
-    ['Lantern Bridge', 'Floating along the river'], ['Falcon Yard', 'Circling above the castle yard'], ['Golden Mill', 'At Mill Creek']],
-  renaissance: [['Lemon Trees', 'In the formal garden'], ['Paint Easel', 'By the river steps'], ['Lute Bench', 'In the piazza'], ['Spice Stall', 'On the shop bridge'], ['Heraldry Flag', 'Over the city gate'],
-    ['Rose Stucco', 'Tower walls'], ['Gondola', 'On the river'], ['Striped Sleeves', 'Blocking crews'], ['Flying Machine', 'Above the workshop'],
-    ['Marble Fountain', 'In the piazza'], ['Masquerade', 'Dancing through the streets'], ['Great Dome', 'Over the hill city']],
-  sail: [['Rope Coil', 'On the quay'], ['Shell Stall', 'By the harbor steps'], ['Port Flag', 'On the port office'], ['Wood Barrels', 'At the dry dock'], ['Anchor', 'In the harbor square'],
-    ['Black Sails', 'On the moored ships'], ['Blue Coats', 'Blocking crews'], ['Brass Rail', 'Tower trim'], ['Red Hull', 'On the harbor boats'],
-    ['Dolphins', 'Leaping in the river mouth'], ['Boat Race', 'Along the riverfront'], ['Tide Clock', 'Above the harbor']],
-  steam: [['Coal Cart', 'In the brick yard'], ['Gas Lamp', 'On Pump Street'], ['Station Sign', 'On the platform'], ['Tool Rack', 'By the train shed'], ['Iron Bench', 'In the station square'],
-    ['Green Engine', 'On the yard engine'], ['Red Brick', 'Tower walls'], ['Blue Caps', 'Blocking crews'], ['Steel Roof', 'On the station'],
-    ['Steam Whistle', 'Puffing over the works'], ['Clock Tower', 'Chiming in the square'], ['Grand Station', 'At the end of the line']],
-  jazz: [['News Kiosk', 'On the corner'], ['Street Clock', 'In the square'], ['Gramophone', 'At the bandstand'], ['Ice Cream Cart', 'In the park'], ['Sunburst Panel', 'Over the gate'],
-    ['Teal Trim', 'Tower trim'], ['Vintage Car', 'On the avenue'], ['Dancers', 'On the bandstand'], ['Silver Blimp', 'Above the mooring mast'],
-    ['Brass Band', 'Marching through the park'], ['Air Show', 'Looping over the river'], ['Grand Theatre', 'On the riverfront']],
-  modern: [['Bus Stop', 'On Ring Road'], ['Street Lamp', 'Along the promenade'], ['Park Bench', 'In the riverside park'], ['Bike Rack', 'By East Station'], ['Snack Stand', 'Outside the stadium'],
-    ['Team Colors', 'Tower trim'], ['Green Bus', 'On the city bus'], ['Glass Roof', 'On the station'], ['Blue Train', 'On the tram'],
-    ['Night Market', 'Lighting up the square'], ['Street Band', 'Playing by the bridge'], ['River Stage', 'On the riverfront']],
-  future: [['Light Strip', 'Along the sky bridge'], ['Roof Plants', 'On the terraces'], ['Solar Lamp', 'In the river park'], ['Glass Bench', 'By the standing stone'], ['Water Wall', 'At the sea wall'],
-    ['White Panels', 'Tower shells'], ['Sun Wings', 'On the drones'], ['Silver Shell', 'On the tram'], ['Orange Fins', 'Blocking crews'],
-    ['Drone Show', 'Dancing over the city'], ['Star Lights', 'Above the archive'], ['Sky Garden', 'Above the tram line']],
+/** Chest rewards are tower skins: 5 Common, 4 Rare, 2 Epic, 1 Legendary per age. Single-tower skins read "<word> <tower>"; the age livery (4), the two pairs (9, 10) and the legendary (11) carry their own full names. */
+const SKIN_WORDS: Record<EraId, string[]> = {
+  stone: ['Ochre', 'Mossy', 'Amber', 'Berry-Dyed', 'Hearth Livery', 'Antler-Trimmed', 'Feathered', 'Tusked', 'Leaf-Wreathed', 'Firefly Wardens', 'Starlit Totems', 'Great Harvest Spirit'],
+  bronze: ['Teal', 'Copper', 'Clay-Red', 'Reed-Green', 'Harbor Livery', 'Wave-Stamped', 'Sun-Disc', 'Lotus-Crowned', 'Anchor-Marked', 'Tide Spirits', 'Lamplight Pair', 'Golden Sunbarge'],
+  ancient: ['Crimson', 'Marble', 'Lapis', 'Gilded', 'Imperial Livery', 'Laurel-Crowned', 'Eagle-Marked', 'Mosaic', 'Triumphal', 'Legion Honors', 'Forum Splendor', 'Emperor’s Triumph'],
+  norse: ['Fjord', 'Ember', 'Frost', 'Pine', 'Raider Livery', 'Rune-Carved', 'Dragon-Prowed', 'Raven-Marked', 'Wolf-Pelted', 'Aurora Guard', 'Valkyrie Pair', 'Valhalla Ascendant'],
+  middle: ['Crimson', 'Azure', 'Gilt', 'Forest', 'Heraldic Livery', 'Pennon-Flown', 'Lion-Crested', 'Stained-Glass', 'Knightly', 'Royal Tourney', 'Dragonbane Pair', 'Crown of the Realm'],
+  renaissance: ['Rose', 'Cobalt', 'Gilded', 'Laurel', 'Medici Livery', 'Fresco-Painted', 'Marble-Inlaid', 'Sunburst', 'Masquerade', 'Carnival Lights', 'Grand Gala', 'Masterwork Magnifico'],
+  sail: ['Navy', 'Brass', 'Rust', 'Seafoam', 'Admiralty Livery', 'Figurehead', 'Sail-Flown', 'Rope-Wound', 'Compass-Marked', 'Ghost Fleet', 'Storm Chasers', 'Flagship Triumphant'],
+  steam: ['Copper', 'Verdigris', 'Iron', 'Brass', 'Foundry Livery', 'Piston-Driven', 'Gauge-Fitted', 'Boilerplate', 'Flywheel', 'Whistle Wardens', 'Cinder Kings', 'Engine of the Age'],
+  jazz: ['Teal', 'Magenta', 'Champagne', 'Midnight', 'Speakeasy Livery', 'Art Deco', 'Marquee', 'Chrome-Finned', 'Neon Cabaret', 'Blue Note Duo', 'Midnight Marquee', 'Grand Finale Spotlight'],
+  modern: ['Signal Red', 'Cobalt', 'Safety Orange', 'Emerald', 'City Livery', 'Hazard-Striped', 'Chrome', 'LED-Edged', 'Reflective', 'Night Patrol', 'Broadcast Glow', 'Skyline Icon'],
+  future: ['Cyan', 'Amber', 'Violet', 'Aurora', 'Lumen Livery', 'Holo-Plated', 'Circuit-Etched', 'Prism-Finned', 'Plasma-Core', 'Quantum Twins', 'Ion Storm', 'Ascendant Singularity'],
 };
+const tn = (id: string) => (TOWER_TEXT[id] ? TOWER_TEXT[id][0] : id);
+export const ITEM_TEXT: Record<EraId, [string, string][]> = Object.fromEntries(ERA_ORDER.map((e) => [e, SKIN_WORDS[e].map((w, i): [string, string] => {
+  const tw = skinTowers(e, i);
+  const one = tw.length === 1, name = one ? w + ' ' + tn(tw[0]) : w;
+  const where = one ? 'For the ' + tn(tw[0]) : tw.length === 2 ? 'For the ' + tn(tw[0]) + ' and ' + tn(tw[1]) : 'For every tower of the age';
+  return [name, where];
+})])) as Record<EraId, [string, string][]>;
 
 export const ERA_LANDMARK: Record<EraId, [string, string, string]> = {
   stone: ['Raised Granary', 'Painted Posts', 'Woven Thatch'],
